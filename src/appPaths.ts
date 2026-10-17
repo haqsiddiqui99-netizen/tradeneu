@@ -224,8 +224,44 @@ export function normalizeAppPath(pathname: string): string {
   return legacyTarget(pathname) ?? trimPath(pathname)
 }
 
+/**
+ * Public legal pages, readable signed in or out (payment providers and app
+ * stores need a plain URL for each policy):
+ *
+ *   /en-US/terms   /en-US/privacy   /en-US/refund-policy
+ *
+ * Kept apart from `AppPage` because they have no shell, no auth, and no view.
+ * Do not import UI modules here: `vite.config.ts` loads this file in Node.
+ */
+export type LegalPathDoc = 'terms' | 'privacy' | 'refund'
+
+const LEGAL_SEGMENT_BY_DOC: Record<LegalPathDoc, string> = {
+  terms: 'terms',
+  privacy: 'privacy',
+  refund: 'refund-policy',
+}
+
+export function legalPath(localeTag: string, doc: LegalPathDoc): string {
+  return `/${localeTag}/${LEGAL_SEGMENT_BY_DOC[doc]}`
+}
+
+/** Resolve a legal page URL using the URL locale (or the stored preference). */
+export function resolveLegalPath(doc: LegalPathDoc, localeTag?: string): string {
+  return legalPath(localeTag ?? currentLocaleTag() ?? resolveLocaleTagFromStorage(), doc)
+}
+
+export function parseLegalPath(pathname: string): { localeTag: string; doc: LegalPathDoc } | null {
+  const m = /^\/([^/]+)\/([^/]+)$/.exec(trimPath(pathname))
+  if (!m || !isKnownLocaleTag(m[1]!)) return null
+  const segment = m[2]!.toLowerCase()
+  const doc = (Object.keys(LEGAL_SEGMENT_BY_DOC) as LegalPathDoc[]).find(
+    (d) => LEGAL_SEGMENT_BY_DOC[d] === segment,
+  )
+  return doc ? { localeTag: m[1]!, doc } : null
+}
+
 export function isAppShellPath(pathname: string): boolean {
-  return parseAppPath(normalizeAppPath(pathname)) != null
+  return parseAppPath(normalizeAppPath(pathname)) != null || parseLegalPath(pathname) != null
 }
 
 /** Redirect target for legacy, bare, or unknown-locale paths; null when canonical. */
@@ -245,8 +281,10 @@ export function canonicalPathFromLegacy(pathname: string): string | null {
 
 /** Current locale tag from the URL, or the stored preference. */
 export function localeTagFromPath(pathname?: string): string {
+  const path = pathname ?? window.location.pathname
   return (
-    parseAppPath(normalizeAppPath(pathname ?? window.location.pathname))?.localeTag ??
+    parseAppPath(normalizeAppPath(path))?.localeTag ??
+    parseLegalPath(path)?.localeTag ??
     DEFAULT_LOCALE_TAG
   )
 }
@@ -267,7 +305,10 @@ export function appViewFromPath(pathname?: string, search?: string): AppView | n
 }
 
 function currentLocaleTag(): string | undefined {
-  return parseAppPath(normalizeAppPath(window.location.pathname))?.localeTag
+  return (
+    parseAppPath(normalizeAppPath(window.location.pathname))?.localeTag ??
+    parseLegalPath(window.location.pathname)?.localeTag
+  )
 }
 
 /** Build path for `page` using URL locale, an override, or the stored preference. */

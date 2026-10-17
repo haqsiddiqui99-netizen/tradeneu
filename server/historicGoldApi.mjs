@@ -147,12 +147,29 @@ app.get('/health', (_req, res) => {
   res.status(200).json({ ok: true, service: 'tradeneu' })
 })
 
+// One public host for search engines: the bare domain permanently redirects to www.
+app.use((req, res, next) => {
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.hostname === 'tradeneu.com') {
+    res.redirect(301, `https://www.tradeneu.com${req.originalUrl}`)
+    return
+  }
+  next()
+})
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 80 * 1024 * 1024 },
 })
 
-app.use(express.json({ limit: '32kb' }))
+app.use(
+  express.json({
+    limit: '32kb',
+    // The Razorpay webhook signature is computed over the exact bytes sent, so keep them.
+    verify(req, _res, buf) {
+      if (req.originalUrl?.startsWith('/api/billing/razorpay/webhook')) req.rawBody = buf
+    },
+  }),
+)
 
 /**
  * URL migration — permanent redirects to canonical, locale-prefixed paths.

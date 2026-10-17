@@ -1,7 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { BILLING_CYCLES, PAID_PLANS, planLabel, planMrr, periodEndMs } from './planCatalog.mjs'
+import { BILLING_CYCLES, PAID_PLANS, planLabel, planMrr, periodEndMs, quotePlan } from './planCatalog.mjs'
 
 const BILLING_DIR = 'billing'
 const SUBSCRIPTIONS_FILE = 'subscriptions.json'
@@ -233,10 +233,37 @@ export function saveBillingAddress(dataDir, email, address) {
   return { ok: true, address: clean }
 }
 
+const IDEMPOTENCY_FILE = 'idempotency.json'
+
+function idempotencyPath(dataDir) {
+  return path.join(billingDir(dataDir), IDEMPOTENCY_FILE)
+}
+
+function invoiceNumberFrom(id, ts) {
+  const d = new Date(ts)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  const tail = String(id).replace(/[^a-zA-Z0-9]/g, '').slice(-8).toUpperCase()
+  return `TN-${y}${m}${day}-${tail}`
+}
+
+/** @param {string} dataDir @param {string} email @param {string} id */
+export function readTransactionForEmail(dataDir, email, id) {
+  const key = String(email || '').trim().toLowerCase()
+  const wanted = String(id || '')
+  if (!key || !wanted) return null
+  return (
+    readTransactions(dataDir, { limit: 500 }).find(
+      (row) => row?.id === wanted && String(row.email || '').trim().toLowerCase() === key,
+    ) ?? null
+  )
+}
+
 /**
  * @param {string} dataDir
  * @param {string} email
- * @param {{ plan: string, cycle: string, amount: number, baseAmount: number, taxAmount: number, total: number, couponCode?: string|null, discountPct?: number, method?: string }} order
+ * @param {{ plan: string, cycle: string, couponCode?: string|null, method?: string, authorizationId?: string, methodDetail?: string, idempotencyKey?: string, gateway?: { provider: string, orderId: string, paymentId: string, currency: string, amountMinor: number, fxRate: number } }} order
  */
 export function recordCheckout(dataDir, email, order) {
   const key = String(email || '')
@@ -249,7 +276,38 @@ export function recordCheckout(dataDir, email, order) {
   if (!PAID_PLANS.has(plan)) return { ok: false, error: 'invalid_plan' }
   if (!BILLING_CYCLES.has(cycle)) return { ok: false, error: 'invalid_cycle' }
 
+  const quote = quotePlan(plan, cycle, order.couponCode)
+  if (!quote) return { ok: false, error: 'invalid_plan' }
+
+  const idempotencyKey = String(order.idempotencyKey || '').trim().slice(0, 80)
+  if (idempotencyKey) {
+    const seen = readJsonFile(idempotencyPath(dataDir), {})
+    const previousId = seen[`${key}:${idempotencyKey}`]
+    if (previousId) {
+      const previous = readTransactionForEmail(dataDir, key, previousId)
+      if (previous) {
+        return { ok: true, subscription: readSubscriptionsMap(dataDir)[key] ?? null, transaction: previous, replayed: true }
+      }
+    }
+  }
+
   const now = Date.now()
+  const gateway = order.gateway && typeof order.gateway === 'object' ? order.gateway : null
+  // Gateway payments are deduplicated by their payment id (idempotencyKey), not by timing.
+  const recent = gateway
+    ? null
+    : readTransactions(dataDir, { limit: 20 }).find(
+        (row) =>
+          String(row?.email || '').trim().toLowerCase() === key &&
+          row.plan === plan &&
+          row.cycle === cycle &&
+          row.status === 'paid' &&
+          now - Number(row.ts || 0) < 12_000,
+      )
+  if (recent) {
+    return { ok: true, subscription: readSubscriptionsMap(dataDir)[key] ?? null, transaction: recent, replayed: true }
+  }
+
   const mrr = planMrr(plan, cycle)
   const subs = readSubscriptionsMap(dataDir)
   subs[key] = {
@@ -264,25 +322,42 @@ export function recordCheckout(dataDir, email, order) {
   }
   writeSubscriptionsMap(dataDir, subs)
 
+  const id = newId('pay')
   const tx = {
-    id: newId('pay'),
+    id,
+    invoiceNumber: invoiceNumberFrom(id, now),
     email: key,
     plan,
     cycle,
-    amount: Number(order.amount) || 0,
-    baseAmount: Number(order.baseAmount) || 0,
-    taxAmount: Number(order.taxAmount) || 0,
-    total: Number(order.total) || 0,
-    couponCode: order.couponCode || null,
-    discountPct: Number(order.discountPct) || 0,
+    amount: quote.amount,
+    baseAmount: quote.baseAmount,
+    taxAmount: quote.taxAmount,
+    total: quote.total,
+    couponCode: quote.couponCode,
+    discountPct: quote.discountPct,
     method: order.method || 'card',
+    methodDetail: String(order.methodDetail || '').slice(0, 80),
+    authorizationId: String(order.authorizationId || ''),
     status: 'paid',
     ts: now,
+  }
+  if (gateway) {
+    tx.gateway = String(gateway.provider || '').slice(0, 20)
+    tx.gatewayOrderId = String(gateway.orderId || '').slice(0, 60)
+    tx.gatewayPaymentId = String(gateway.paymentId || '').slice(0, 60)
+    tx.chargedCurrency = String(gateway.currency || '').slice(0, 3)
+    tx.chargedAmountMinor = Number(gateway.amountMinor) || 0
+    tx.fxRate = Number(gateway.fxRate) || 0
   }
 
   try {
     fs.mkdirSync(billingDir(dataDir), { recursive: true })
     fs.appendFileSync(transactionsPath(dataDir), `${JSON.stringify(tx)}\n`, 'utf8')
+    if (idempotencyKey) {
+      const seen = readJsonFile(idempotencyPath(dataDir), {})
+      seen[`${key}:${idempotencyKey}`] = id
+      writeJsonFile(idempotencyPath(dataDir), seen)
+    }
   } catch (e) {
     console.warn('[billing] transaction append failed:', e?.message || e)
     return { ok: false, error: 'persist_failed' }

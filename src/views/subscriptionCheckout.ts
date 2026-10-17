@@ -1,8 +1,9 @@
+import { fetchGatewayInfo, formatInr, usdToInr, type GatewayInfo } from '../billing/billingApi'
 import { tradeneuMarkSvg } from '../brand/tradeneuMark'
 
 export type CheckoutPlan = 'intermediate' | 'pro'
 export type CheckoutCycle = 'monthly' | 'quarterly' | 'yearly'
-export type CheckoutPaymentMethod = 'upi' | 'card' | 'paypal'
+export type CheckoutPaymentMethod = 'upi' | 'card' | 'debit' | 'netbanking' | 'paypal'
 
 export type CheckoutOrder = {
   plan: CheckoutPlan
@@ -217,7 +218,13 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
           </div>
         </section>
 
-        <section class="sx-checkout__section" aria-labelledby="sx-checkout-pay-title">
+        <p class="sx-checkout__hosted" data-sx-checkout-hosted hidden>
+          <i class="fa-solid fa-lock" aria-hidden="true"></i>
+          <span>You will choose cards, UPI, net banking or wallets in Razorpay's secure window.</span>
+        </p>
+        <p class="sx-checkout__inr" data-sx-checkout-inr hidden></p>
+
+        <section class="sx-checkout__section" data-sx-checkout-pay-section aria-labelledby="sx-checkout-pay-title">
           <h2 id="sx-checkout-pay-title" class="sx-checkout__section-title">2. Payment method</h2>
           <div class="sx-checkout__pay-list" role="radiogroup" aria-label="Payment method">
             <div class="sx-checkout__pay-option is-open" data-sx-checkout-option="upi">
@@ -302,7 +309,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
         <button type="button" class="sx-checkout__cta" data-sx-checkout-submit>
           <span data-sx-checkout-cta-label>Pay $19.00</span>
         </button>
-        <p class="sx-checkout__secure"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Encrypted demo checkout — no real charge</p>
+        <p class="sx-checkout__secure" data-sx-checkout-secure><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> <span>Encrypted demo checkout — no real charge</span></p>
       </div>
 
       <div class="sx-checkout__done" data-sx-checkout-view="done" hidden>
@@ -332,6 +339,28 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   const donePlan = el.querySelector('[data-sx-checkout-done-plan]')!
   const phoneInput = el.querySelector<HTMLInputElement>('[data-sx-checkout-phone]')!
 
+  /** Set when the server has Razorpay configured: its window replaces our payment fields. */
+  let gateway: GatewayInfo | null = null
+  const hostedNote = el.querySelector<HTMLElement>('[data-sx-checkout-hosted]')!
+  const inrNote = el.querySelector<HTMLElement>('[data-sx-checkout-inr]')!
+  const secureNote = el.querySelector<HTMLElement>('[data-sx-checkout-secure] span')!
+
+  function applyGateway() {
+    const hosted = Boolean(gateway?.razorpay)
+    el.classList.toggle('is-hosted', hosted)
+    hostedNote.hidden = !hosted
+    secureNote.textContent = hosted
+      ? 'Payments are processed by Razorpay. Prices are in USD and charged in INR.'
+      : 'Encrypted demo checkout — no real charge'
+    if (hosted && gateway?.fx) {
+      const inr = formatInr(usdToInr(currentTotal(), gateway.fx.rate))
+      inrNote.textContent = `You pay in INR at 1 USD = ₹${gateway.fx.rate.toFixed(2)}, about ${inr}.`
+      inrNote.hidden = false
+    } else {
+      inrNote.hidden = true
+    }
+  }
+
   function currentAmount(): number {
     return applyDiscount(baseAmount, discountPct)
   }
@@ -357,6 +386,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     totalEl.textContent = totalMoney
     ctaLabel.textContent = `Pay ${totalMoney}`
     orderLine.textContent = `${planDisplayName(plan)} · ${totalMoney} · ${cycleLabel(cycle)}`
+    applyGateway()
     if (discountPct > 0) {
       wasEl.hidden = false
       wasEl.textContent = formatMoney(baseAmount)
@@ -422,6 +452,11 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     donePlan.textContent = `${planFullLabel(plan)} is active`
     setMethod('upi', { scroll: false })
     refreshAmounts()
+    // Learn whether Razorpay is live; until then the demo fields stay as they were.
+    void fetchGatewayInfo().then((info) => {
+      gateway = info
+      applyGateway()
+    })
     showPay()
     payView.scrollTop = 0
     el.scrollTop = 0
@@ -541,6 +576,12 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     const billingErr = requireBilling()
     if (billingErr) {
       errEl.textContent = billingErr
+      return
+    }
+
+    if (gateway?.razorpay) {
+      errEl.textContent = ''
+      finish('card')
       return
     }
 

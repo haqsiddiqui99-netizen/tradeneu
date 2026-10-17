@@ -1,5 +1,5 @@
 import './chartMarketPanel.css'
-import { ASSET_CATALOG, RECENT_SYMBOLS, catalogMarketDataLabel, findAsset, type CatalogAsset } from '../assetCatalog'
+import { ASSET_CATALOG, RECENT_SYMBOLS, assetPlanLabel, catalogMarketDataLabel, findAsset, type CatalogAsset } from '../assetCatalog'
 
 export type ChartMarketPanelOptions = {
   /** Grid parent the panel becomes a column of — `.rw-chart-wrap`. */
@@ -144,14 +144,9 @@ export function createChartMarketPanel(opts: ChartMarketPanelOptions): ChartMark
       ['Category', asset ? CATEGORY_LABELS[asset.category] : '—'],
       ['Data source', catalogMarketDataLabel(symbol)],
     ]
-    const badge = asset?.badge
-    if (badge?.kind === 'pro') {
-      facts.push(['Access', badge.label])
-      if (badge.sub) facts.push(['Market', badge.sub])
-    } else if (badge?.sub) {
-      // A broker badge's label just repeats the data source; only the note adds anything.
-      facts.push(['Coverage', badge.sub])
-    }
+    const plan = asset ? assetPlanLabel(asset) : null
+    if (plan) facts.push(['Plan', plan])
+    if (asset?.note) facts.push(['Feed', asset.note])
     body.innerHTML = `<dl class="rw-mkt-facts">${facts
       .map(
         ([term, value]) =>

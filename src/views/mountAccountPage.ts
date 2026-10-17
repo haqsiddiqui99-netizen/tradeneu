@@ -119,15 +119,51 @@ export type MountAccountPageOptions = {
   adminHref?: string
 }
 
+function tabIcon(body: string): string {
+  return `<svg class="sx-acct__tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+}
+
 const TABS: ReadonlyArray<{ key: AccountTabKey; labelKey: MessageKey; icon: string }> = [
-  { key: 'account', labelKey: 'acct.tab.account', icon: 'fa-regular fa-user' },
-  { key: 'security', labelKey: 'acct.tab.security', icon: 'fa-solid fa-shield-halved' },
-  { key: 'devices', labelKey: 'acct.tab.devices', icon: 'fa-solid fa-desktop' },
-  { key: 'subscription', labelKey: 'acct.tab.subscription', icon: 'fa-regular fa-credit-card' },
-  { key: 'backtesting', labelKey: 'acct.tab.backtesting', icon: 'fa-solid fa-chart-simple' },
-  { key: 'costs', labelKey: 'acct.tab.costs', icon: 'fa-solid fa-percent' },
-  { key: 'usage', labelKey: 'acct.tab.usage', icon: 'fa-solid fa-gauge-high' },
-  { key: 'deleted', labelKey: 'acct.tab.deleted', icon: 'fa-regular fa-trash-can' },
+  {
+    key: 'account',
+    labelKey: 'acct.tab.account',
+    icon: tabIcon('<circle cx="12" cy="8" r="3.25"/><path d="M5.6 19.25c.85-2.85 3.15-4.25 6.4-4.25s5.55 1.4 6.4 4.25"/>'),
+  },
+  {
+    key: 'security',
+    labelKey: 'acct.tab.security',
+    icon: tabIcon('<path d="M12 3.25 19 6.1v5.15c0 4.15-2.75 7.05-7 8.6-4.25-1.55-7-4.45-7-8.6V6.1L12 3.25z"/><path d="m9.1 12.05 1.9 1.9 3.9-4"/>'),
+  },
+  {
+    key: 'devices',
+    labelKey: 'acct.tab.devices',
+    icon: tabIcon('<rect x="3" y="5" width="12.5" height="9" rx="1.6"/><path d="M2.6 17.4h13.2"/><rect x="17" y="8.2" width="4" height="7.2" rx="1"/>'),
+  },
+  {
+    key: 'subscription',
+    labelKey: 'acct.tab.subscription',
+    icon: tabIcon('<rect x="3" y="6" width="18" height="12" rx="2.2"/><path d="M3 10.2h18"/><path d="M6.2 14.2h3.4"/>'),
+  },
+  {
+    key: 'backtesting',
+    labelKey: 'acct.tab.backtesting',
+    icon: tabIcon('<path d="M8 3.5v2.8M8 14.2V18"/><rect x="6.15" y="6.3" width="3.7" height="7.9" rx="0.7"/><path d="M16 6.2v2.2M16 16.2V20.5"/><rect x="14.15" y="8.4" width="3.7" height="7.8" rx="0.7"/>'),
+  },
+  {
+    key: 'costs',
+    labelKey: 'acct.tab.costs',
+    icon: tabIcon('<path d="M7 8h9.5"/><path d="m13.8 5.2 2.7 2.8-2.7 2.8"/><path d="M17 16H7.5"/><path d="m10.2 13.2-2.7 2.8 2.7 2.8"/>'),
+  },
+  {
+    key: 'usage',
+    labelKey: 'acct.tab.usage',
+    icon: tabIcon('<circle cx="12" cy="12" r="8"/><path d="M7.4 12.4h2.1l1.35-2.7 2.15 5.1 1.35-2.4h2.25"/>'),
+  },
+  {
+    key: 'deleted',
+    labelKey: 'acct.tab.deleted',
+    icon: tabIcon('<path d="M4.5 8h15"/><path d="M6 8v9.6c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5V8"/><path d="M9.2 4.6h5.6l.8 3.4H8.4l.8-3.4z"/><path d="M10 12.2h4"/>'),
+  },
 ]
 
 const DEVICE_ICONS: Record<AuthDevice['kind'], string> = {
@@ -373,17 +409,14 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
         aria-selected="false"
         tabindex="-1"
         data-sx-acct-tab="${tab.key}"
-      ><i class="${tab.icon}" aria-hidden="true"></i><span data-i18n="${tab.labelKey}">${te(tab.labelKey)}</span></button>`,
+      >${tab.icon}<span data-i18n="${tab.labelKey}">${te(tab.labelKey)}</span></button>`,
       ).join('')}
     </nav>
 
     <div class="sx-acct__body">
       <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-account" aria-labelledby="sx-acct-tab-account" data-sx-acct-panel="account" hidden tabindex="0">
         <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title" data-i18n="acct.profile.title">${te('acct.profile.title')}</h2>
-            </div>
+          <div class="sx-acct-card sx-acct-card--span sx-acct-card--account">
             <div class="sx-acct-account">
               <div class="sx-acct-identity">
                 <div class="sx-acct-avatar-wrap">
@@ -434,13 +467,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
               </div>`
             }
             <p class="sx-acct-saved" data-sx-acct-email-msg aria-live="polite"></p>
-          </div>
-
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title" data-i18n="acct.regional.title">${te('acct.regional.title')}</h2>
-            </div>
-            <div class="sx-acct-fields sx-acct-fields--2">
+            <div class="sx-acct-account-foot">
               <div class="sx-acct-field">
                 <label class="sx-acct-label" for="sx-acct-timezone" data-i18n="acct.regional.timezone">${te('acct.regional.timezone')}</label>
                 <select id="sx-acct-timezone" class="sx-acct-select" data-sx-acct-timezone>
@@ -457,14 +484,13 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
                   <div class="sx-acct-locale__menu" id="sx-acct-locale-menu" hidden role="listbox" aria-labelledby="sx-acct-locale-label"></div>
                 </div>
               </div>
-            </div>
-          </div>
-
-          <div class="sx-acct-savebar sx-acct-card--span">
-            <p class="sx-acct-saved" data-sx-acct-account-saved aria-live="polite"></p>
-            <div class="sx-acct-savebar__actions">
-              ${isGuest ? `<a class="sx-acct-btn" href="${resolveAppPath('login')}" data-i18n="acct.createAccount">${te('acct.createAccount')}</a>` : ''}
-              <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-save-account data-i18n="acct.saveChanges">${te('acct.saveChanges')}</button>
+              <div class="sx-acct-savebar">
+                <p class="sx-acct-saved" data-sx-acct-account-saved aria-live="polite"></p>
+                <div class="sx-acct-savebar__actions">
+                  ${isGuest ? `<a class="sx-acct-btn" href="${resolveAppPath('login')}" data-i18n="acct.createAccount">${te('acct.createAccount')}</a>` : ''}
+                  <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-save-account data-i18n="acct.saveChanges">${te('acct.saveChanges')}</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

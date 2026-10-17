@@ -1,15 +1,27 @@
 import './legalDocModal.css'
 import { getTradeneuPrivacyHtml, TRADENEU_PRIVACY_TITLE } from './tradeneuPrivacyContent'
+import { getTradeneuRefundHtml, TRADENEU_REFUND_TITLE } from './tradeneuRefundContent'
 import { getTradeneuTermsHtml, TRADENEU_TERMS_TITLE } from './tradeneuTermsContent'
 
-export type LegalDocKind = 'terms' | 'privacy'
+export type LegalDocKind = 'terms' | 'privacy' | 'refund'
+
+/** Title and body HTML for a legal document (shared by the modal and the public pages). */
+export function legalDocContent(kind: LegalDocKind): { title: string; html: string } {
+  switch (kind) {
+    case 'privacy':
+      return { title: TRADENEU_PRIVACY_TITLE, html: getTradeneuPrivacyHtml() }
+    case 'refund':
+      return { title: TRADENEU_REFUND_TITLE, html: getTradeneuRefundHtml() }
+    default:
+      return { title: TRADENEU_TERMS_TITLE, html: getTradeneuTermsHtml() }
+  }
+}
 
 export function openLegalDocModal(kind: LegalDocKind = 'terms'): void {
   const existing = document.querySelector('.sx-legal')
   if (existing) existing.remove()
 
-  const title = kind === 'privacy' ? TRADENEU_PRIVACY_TITLE : TRADENEU_TERMS_TITLE
-  const bodyHtml = kind === 'privacy' ? getTradeneuPrivacyHtml() : getTradeneuTermsHtml()
+  const { title, html: bodyHtml } = legalDocContent(kind)
 
   const root = document.createElement('div')
   root.className = 'sx-legal'

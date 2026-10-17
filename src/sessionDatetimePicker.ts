@@ -41,6 +41,8 @@ let openArgs: OpenArgs | null = null
 let draft: Date = new Date()
 let viewY = 0
 let viewM = 0
+let lastDayKey = ''
+let lastDayAt = 0
 
 function ensureDom(): HTMLElement {
   if (popEl) return popEl
@@ -72,6 +74,7 @@ function ensureDom(): HTMLElement {
         <button type="button" class="sx-dtp__spin" data-dtp="md" aria-label="Minute down">${icons.chevronDown}</button>
       </div>
     </div>
+    <p class="sx-dtp__hint">Double-click a day to set it.</p>
     <div class="sx-dtp__foot">
       <button type="button" class="sx-dtp__btn sx-dtp__btn--primary" data-dtp="choose">Choose</button>
       <button type="button" class="sx-dtp__btn sx-dtp__btn--ghost" data-dtp="cancel">Cancel</button>
@@ -243,6 +246,7 @@ function render() {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'sx-dtp__day'
+    btn.dataset.day = `${c.y}-${c.m}-${c.d}`
     btn.textContent = String(c.d)
     if (!c.inMonth) btn.classList.add('sx-dtp__day--muted')
 
@@ -253,10 +257,23 @@ function render() {
       btn.classList.add('sx-dtp__day--disabled')
       btn.disabled = true
     } else {
-      /* Pick the day only — the value is committed when Choose is pressed. */
+      btn.title = 'Double-click to set this date'
       btn.addEventListener('click', () => {
         if (!openArgs) return
+        const key = `${c.y}-${c.m}-${c.d}`
+        const now = performance.now()
+        const repeat = lastDayKey === key && now - lastDayAt < 500
+        lastDayKey = key
+        lastDayAt = now
         draft = clampInstant(dayInstant(c.y, c.m, c.d, draft), min, max)
+        if (repeat) {
+          onChoose()
+          return
+        }
+        if (c.y === viewY && c.m === viewM) {
+          paintSelectedDay()
+          return
+        }
         setView(c.y, c.m)
       })
     }
@@ -329,8 +346,23 @@ export function closeSessionDatetimePicker() {
   cb?.()
 }
 
+function paintSelectedDay() {
+  const grid = popEl?.querySelector('[data-dtp="grid"]')
+  if (!grid) return
+  const y = draft.getFullYear()
+  const m = draft.getMonth()
+  const d = draft.getDate()
+  for (const btn of grid.querySelectorAll<HTMLButtonElement>('.sx-dtp__day')) {
+    const parts = (btn.dataset.day ?? '').split('-').map(Number)
+    const on = parts[0] === y && parts[1] === m && parts[2] === d
+    btn.classList.toggle('sx-dtp__day--selected', on)
+  }
+}
+
 export function openSessionDatetimePicker(args: OpenArgs) {
   closeSessionDatetimePicker()
+  lastDayKey = ''
+  lastDayAt = 0
   openArgs = args
   const el = ensureDom()
   const { min, max } = getBounds()

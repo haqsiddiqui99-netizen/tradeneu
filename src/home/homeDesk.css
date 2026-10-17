@@ -20,6 +20,13 @@
   color: var(--desk-text);
 }
 
+/* Present only for the paint that applies a new theme, so hover fades don't
+   run between the two palettes. */
+#sx-app-root.sx-theme-switching,
+#sx-app-root.sx-theme-switching * {
+  transition: none !important;
+}
+
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] {
   --desk-bg: #121416;
   background: #121416 !important;
@@ -29,8 +36,8 @@
   --desk-text: #f6f2fb;
   --desk-muted: #c4b5d4;
   --desk-faint: #8d7a9e;
-  --desk-up: #d8b4fe;
-  --desk-down: #f0abfc;
+  --desk-up: #1f9d72;
+  --desk-down: #d2544a;
   --desk-btn: #34383f;
   --desk-btn-ink: #ffffff;
   --desk-hover: rgba(255, 255, 255, 0.06);
@@ -357,7 +364,7 @@
   font-family: var(--desk-font);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.18s ease;
 }
 
 #sx-app-root.sx-desk .sx-dash-path--lead {
@@ -374,7 +381,7 @@
 
 #sx-app-root.sx-desk .sx-dash-path__mark {
   padding-top: 0.2rem;
-  color: #7c3aed;
+  color: #111214;
   font-size: 0.78rem;
   font-weight: 650;
   letter-spacing: 0.08em;
@@ -412,9 +419,13 @@
 }
 
 #sx-app-root.sx-desk .sx-dash-path__link {
-  color: #7c3aed;
+  color: #5c6370;
   font-size: 0.78rem;
   font-weight: 600;
+}
+
+#sx-app-root.sx-desk .sx-dash-path:hover .sx-dash-path__link {
+  color: #111214;
 }
 
 #sx-app-root.sx-desk .sx-dash-path__desc {
@@ -686,13 +697,9 @@
   font-family: Inter, 'Segoe UI', Helvetica, Arial, sans-serif;
   font-weight: 650;
   letter-spacing: -0.05em;
-  background-image: linear-gradient(90deg, #6e9bff 0%, #8f7bff 45%, #c07bff 70%, #5fd8f2 100%);
-  background-size: 200% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: sx-dash-hero-shimmer 8s ease-in-out infinite alternate;
+  background-image: none;
+  color: #5c6370;
+  -webkit-text-fill-color: #5c6370;
 }
 
 #sx-app-root.sx-desk .sx-dash-performance .sx-dash-pulse__kpi-meta {
@@ -889,13 +896,11 @@
   letter-spacing: -0.05em;
   line-height: 1.05;
   text-transform: none;
-  background-image: linear-gradient(90deg, #6e9bff 0%, #8f7bff 45%, #c07bff 70%, #5fd8f2 100%);
-  background-size: 200% 100%;
+  background-image: linear-gradient(180deg, #16181d 12%, #5c6578 100%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  animation: sx-dash-hero-shimmer 8s ease-in-out infinite alternate;
 }
 
 #sx-app-root.sx-desk .sx-dash-partners__rule {
@@ -1501,20 +1506,25 @@
 }
 
 #sx-app-root.sx-desk [data-sxa-mc-reset],
-#sx-app-root.sx-desk [data-sxa-export-csv],
-#sx-app-root.sx-desk [data-sxa-cal-prev],
-#sx-app-root.sx-desk [data-sxa-cal-next] {
+#sx-app-root.sx-desk [data-sxa-export-csv] {
   background: transparent;
   border: 1px solid var(--desk-line);
   color: var(--desk-text);
 }
 
 #sx-app-root.sx-desk [data-sxa-mc-reset]:hover,
-#sx-app-root.sx-desk [data-sxa-export-csv]:hover,
-#sx-app-root.sx-desk [data-sxa-cal-prev]:hover,
-#sx-app-root.sx-desk [data-sxa-cal-next]:hover {
+#sx-app-root.sx-desk [data-sxa-export-csv]:hover {
   background: var(--desk-hover);
   border-color: var(--desk-line-strong);
+  filter: none;
+}
+
+#sx-app-root.sx-desk .sxa-cal-nav__btn,
+#sx-app-root.sx-desk .sxa-cal-nav__btn:hover {
+  background: var(--desk-btn);
+  border-color: var(--desk-btn);
+  color: var(--desk-btn-ink);
+  -webkit-text-fill-color: var(--desk-btn-ink);
   filter: none;
 }
 
@@ -1537,11 +1547,11 @@
   border-left-color: var(--desk-line-strong);
 }
 
-#sx-app-root.sx-desk .sxa-tab-row__btn--active,
 #sx-app-root.sx-desk .sxa-chart-type-toggle__btn--active,
 #sx-app-root.sx-desk .sxa-chart-type-toggle__btn--active.sx-dash-pulse__kpi-info {
   background: var(--desk-hover) !important;
   color: var(--desk-text);
+  -webkit-text-fill-color: var(--desk-text);
 }
 
 #sx-app-root.sx-desk .sxa-how-link {
@@ -2421,6 +2431,7 @@
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-hero__title-lead,
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-partners__title,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-pulse__kpi-label,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-graph__title {
   background-image: linear-gradient(180deg, #ffffff 30%, #c7cee6 100%);
@@ -2443,9 +2454,20 @@
   background: #24282e;
 }
 
-#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__mark,
-#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__link {
-  color: #e9d5ff;
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__mark {
+  color: #f4f5f7;
+}
+
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__link,
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-pulse__kpi-meta,
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-graph__total {
+  color: #b7bcc6;
+  -webkit-text-fill-color: #b7bcc6;
+}
+
+#sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path:hover .sx-dash-path__link {
+  color: #f4f5f7;
+  -webkit-text-fill-color: #f4f5f7;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__badge {
@@ -2814,6 +2836,16 @@
   border-right-color: var(--desk-line);
 }
 
+@media (min-width: 1101px) {
+  #sx-app-root.sx-desk .sxa-kpi-strip {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.3fr) minmax(0, 0.72fr) minmax(0, 0.9fr) minmax(0, 0.95fr) minmax(10.5rem, 1.55fr);
+  }
+}
+
+#sx-app-root.sx-desk .sxa-kpi:nth-child(6) .sxa-kpi-label {
+  white-space: nowrap;
+}
+
 #sx-app-root.sx-desk .sxa-kpi-label,
 #sx-app-root.sx-desk .sxa-card-head h3,
 #sx-app-root.sx-desk .sxa-a-label,
@@ -2909,9 +2941,19 @@
   font-family: var(--desk-font);
 }
 
-#sx-app-root.sx-desk .sxa-tab-row__btn--active {
-  background: var(--desk-btn);
-  color: var(--desk-btn-ink);
+#sx-app-root.sx-desk .sxa-tab-row__btn,
+#sx-app-root.sx-desk .sxa-section-title .sxa-tab-row__btn {
+  -webkit-text-fill-color: currentColor;
+  background-clip: border-box;
+  -webkit-background-clip: border-box;
+}
+
+#sx-app-root.sx-desk .sxa-tab-row__btn--active,
+#sx-app-root.sx-desk .sxa-section-title .sxa-tab-row__btn--active {
+  background: var(--desk-btn) !important;
+  background-image: none !important;
+  color: var(--desk-btn-ink) !important;
+  -webkit-text-fill-color: var(--desk-btn-ink) !important;
   font-weight: 600;
 }
 
@@ -2998,13 +3040,13 @@
 }
 
 #sx-app-root.sx-desk .sx-acct__head {
-  padding: 0.1rem 0 1.05rem;
+  padding: 0 0 0.55rem;
 }
 
 #sx-app-root.sx-desk .sx-acct__title,
 #sx-app-root.sx-desk .sx-acct__title span {
   font-family: Inter, 'Segoe UI', Helvetica, Arial, sans-serif;
-  font-size: clamp(2.15rem, 3.4vw, 3.35rem);
+  font-size: clamp(1.65rem, 2.4vw, 2.05rem);
   font-weight: 650;
   letter-spacing: -0.05em;
   line-height: 0.94;
@@ -3038,9 +3080,12 @@
   -webkit-text-fill-color: currentColor;
 }
 
-#sx-app-root.sx-desk .sx-acct__tab i {
+#sx-app-root.sx-desk .sx-acct__tab i,
+#sx-app-root.sx-desk .sx-acct__tab-ico {
   color: inherit;
   opacity: 1;
+  width: 0.95rem;
+  height: 0.95rem;
   font-size: 0.82rem;
 }
 
@@ -3062,13 +3107,23 @@
 }
 
 #sx-app-root.sx-desk .sx-acct__body {
-  padding: 1.15rem 0 2rem;
+  padding: 0.85rem 0 1rem;
+}
+
+#sx-app-root.sx-desk .sx-acct-card--account {
+  padding: 0.95rem 1.1rem 0.9rem;
+}
+
+#sx-app-root.sx-desk .sx-acct-card--account .sx-acct-account {
+  gap: 14px;
 }
 
 #sx-app-root.sx-desk .sx-acct__grid,
 #sx-app-root.sx-desk .sx-acct__col,
 #sx-app-root.sx-desk .sx-acct-plans {
   gap: 0.95rem;
+  align-items: stretch;
+  width: 100%;
 }
 
 #sx-app-root.sx-desk .sx-acct-card,

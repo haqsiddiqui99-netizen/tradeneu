@@ -1910,12 +1910,12 @@ a.sx-dash-account__item {
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  background: #6d5ce8;
+  background: #2a2e34;
   flex-shrink: 0;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-dash-equity-tip__dot {
-  background: #c084fc;
+  background: #e7e4de;
 }
 
 .sx-dash-time-chart__pan {
@@ -4460,10 +4460,19 @@ a.sx-dash-account__item {
 
 .sx-dash-side__ico {
   width: 1rem;
+  height: 1rem;
   flex-shrink: 0;
   text-align: center;
   font-size: 0.8rem;
   color: #667085;
+}
+
+svg.sx-dash-side__ico {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sx-dash-side__ico--grid {
@@ -9242,6 +9251,15 @@ a.sx-dash-account__item {
   font-weight: 600;
 }
 
+.sxa-kpi-delta.sxa-loss {
+  color: var(--sxa-loss);
+}
+
+.sxa-kpi-delta--plain {
+  color: var(--sxa-ink-500);
+  font-weight: 500;
+}
+
 .sxa-card {
   background: var(--sxa-surface);
   border: 1px solid var(--sxa-line);
@@ -9275,6 +9293,9 @@ a.sx-dash-account__item {
 }
 
 .sxa-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin: 0;
   font-size: 15px;
   font-weight: 700;
@@ -9559,9 +9580,30 @@ a.sx-dash-account__item {
 }
 
 .sxa-radar-card h4 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   margin: 0 0 4px;
   font-size: 13.5px;
   font-weight: 700;
+  text-align: center;
+}
+
+.sxa-session-card {
+  text-align: center;
+  padding: 18px 14px 16px;
+}
+
+.sxa-session-card h4 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sxa-ink-800);
+}
+
+.sxa-session-card .sxa-a-value,
+.sxa-session-card .sxa-dd-sub {
   text-align: center;
 }
 
@@ -9898,6 +9940,17 @@ a.sx-dash-account__item {
   font-weight: 500;
 }
 
+.sxa-dd-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sxa-ink-500);
+}
+
+.sxa-dd-episodes {
+  margin-top: 14px;
+}
+
 .sxa-mae-empty {
   margin-top: 10px;
   padding: 22px 18px;
@@ -9962,11 +10015,43 @@ a.sx-dash-account__item {
   color: #fff;
 }
 
-/* Performance calendar */
+/* Performance calendar. The month slot is a fixed width so the arrows stay put
+   when the label changes from "May 2026" to "September 2026". */
+.sxa-cal-nav {
+  display: grid;
+  grid-template-columns: 2.65rem 15rem 2.65rem;
+  align-items: center;
+  column-gap: 0.7rem;
+  width: max-content;
+  margin-bottom: 16px;
+}
+
+.sxa-cal-nav__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.65rem;
+  height: 2.65rem;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: #111214;
+  color: #f4f5f7;
+  cursor: pointer;
+}
+
+.sxa-cal-nav__btn svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
 .sxa-cal-label {
+  width: 15rem;
+  min-width: 15rem;
   font-size: 16px;
   font-weight: 700;
-  min-width: 150px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .sxa-cal-grid {
@@ -10181,6 +10266,13 @@ a.sx-dash-account__item {
   grid-template-columns: repeat(4, 1fr);
 }
 
+.sxa-mc-note {
+  margin: 10px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--sxa-ink-500);
+}
+
 /* Monte Carlo hover tooltip panel */
 .sxa-mc-tooltip-panel {
   position: absolute;
@@ -10323,7 +10415,7 @@ a.sx-dash-account__item {
 
 .sxa-rr-best-line {
   font-size: 13px;
-  text-align: right;
+  text-align: left;
   margin-top: 10px;
   color: var(--sxa-ink-500);
 }

@@ -2050,6 +2050,22 @@
   margin: 0;
 }
 
+.sx-land__legal {
+  display: flex;
+  gap: 18px;
+  margin-left: auto;
+}
+
+.sx-land__legal a {
+  color: var(--faint);
+  text-decoration: none;
+}
+
+.sx-land__legal a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 /* ——— Responsive ——— */
 
 @media (min-width: 880px) {

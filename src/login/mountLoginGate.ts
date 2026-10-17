@@ -153,6 +153,8 @@ export function mountLoginGate(root: HTMLElement, onEnter?: () => void): void {
               <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-terms">Terms &amp; Condition</button>
               ·
               <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-privacy">Privacy</button>
+              ·
+              <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-refund">Refund</button>
             </p>
           </div>
         </div>
@@ -421,6 +423,9 @@ export function mountLoginGate(root: HTMLElement, onEnter?: () => void): void {
   })
   privacy.addEventListener('click', () => {
     openLegalDocModal('privacy')
+  })
+  wrap.querySelector('#sx-login-refund')?.addEventListener('click', () => {
+    openLegalDocModal('refund')
   })
 
   if (getAuthUser() && authedHintEl) authedHintEl.hidden = false

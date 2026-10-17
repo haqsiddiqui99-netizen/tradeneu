@@ -1,5 +1,5 @@
 import './landingPage.css'
-import { resolveAppPath } from '../appPaths'
+import { resolveAppPath, resolveLegalPath } from '../appPaths'
 import { getLocale, setLocale, te, translateDom, type MessageKey } from '../i18n'
 import { DASH_LOCALES, isDashLocaleCode, type DashLocaleCode } from '../home/dashboardLocales'
 import { dashCodeToLocaleTag } from '../appLocale'
@@ -477,6 +477,11 @@ export function mountLandingPage(root: HTMLElement): void {
       <span class="sx-land__word">Tradeneu</span>
     </a>
     <p data-i18n="landing.footer">${te('landing.footer')}</p>
+    <nav class="sx-land__legal" aria-label="Legal">
+      <a href="${resolveLegalPath('terms')}">Terms</a>
+      <a href="${resolveLegalPath('privacy')}">Privacy</a>
+      <a href="${resolveLegalPath('refund')}">Refund policy</a>
+    </nav>
   </footer>
 </div>`
 

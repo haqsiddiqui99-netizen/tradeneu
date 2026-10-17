@@ -4,20 +4,109 @@ import {
   changeSubscriptionCycle,
   pauseSubscription,
   readBillingForEmail,
+  readTransactionForEmail,
   recordCheckout,
   resumeSubscription,
   saveBillingAddress,
 } from './billingStore.mjs'
+import { invoiceNumberFor, renderInvoicePdf } from './invoicePdf.mjs'
+import { planLabel, quotePlan } from './planCatalog.mjs'
+import { capturePayment } from './paymentProcessor.mjs'
+import {
+  captureRazorpayPayment,
+  createRazorpayOrder,
+  describePayment,
+  fetchRazorpayPayment,
+  getUsdInrRate,
+  markOrderPaid,
+  razorpayConfig,
+  readPendingOrder,
+  savePendingOrder,
+  usdToPaise,
+  verifyPaymentSignature,
+  verifyWebhookSignature,
+} from './razorpay.mjs'
 
 /**
  * The built-in checkout is a demo: it activates a plan without taking any payment. It must
- * never be reachable in production until a real gateway (with a verified webhook) replaces
- * it, so it is only enabled outside production, or when explicitly forced on for staging
- * with ALLOW_DEMO_CHECKOUT=1.
+ * never be reachable in production, and it is switched off whenever a real gateway
+ * (Razorpay) is configured. It is only enabled outside production without a gateway, or
+ * when explicitly forced on for staging with ALLOW_DEMO_CHECKOUT=1.
  */
 function demoCheckoutEnabled() {
   if (String(process.env.ALLOW_DEMO_CHECKOUT || '').trim() === '1') return true
+  if (razorpayConfig()) return false
   return process.env.NODE_ENV !== 'production'
+}
+
+const ORDER_ID_RE = /^order_[A-Za-z0-9]{8,40}$/
+const PAYMENT_ID_RE = /^pay_[A-Za-z0-9]{8,40}$/
+
+/**
+ * Confirms a Razorpay payment with Razorpay itself and, only then, activates the plan.
+ * Shared by the browser callback and the webhook; safe to run twice for one payment
+ * (recordCheckout is idempotent on the payment id).
+ */
+async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedEmail) {
+  let payment
+  try {
+    payment = await fetchRazorpayPayment(cfg, paymentId)
+  } catch (e) {
+    console.warn('[razorpay] payment lookup failed:', e?.message || e)
+    return { ok: false, error: 'gateway_error', retryable: true }
+  }
+  if (payment?.order_id !== orderId || payment?.currency !== 'INR') {
+    return { ok: false, error: 'order_mismatch' }
+  }
+
+  // Our own record of what was asked for. If it was lost (e.g. a wiped disk) fall back to
+  // the notes we attached to the order; they came back from Razorpay's authenticated API.
+  const stored = readPendingOrder(dataDir, orderId)
+  const notes = payment.notes && typeof payment.notes === 'object' ? payment.notes : {}
+  const pending = stored ?? {
+    email: String(notes.email || '').trim().toLowerCase(),
+    plan: String(notes.plan || ''),
+    cycle: String(notes.cycle || ''),
+    couponCode: notes.coupon ? String(notes.coupon) : null,
+    amountPaise: Number(payment.amount),
+    fxRate: Number(notes.fxRate) || 0,
+  }
+  if (!pending.email) return { ok: false, error: 'unknown_order' }
+  if (expectedEmail && pending.email !== String(expectedEmail).trim().toLowerCase()) {
+    return { ok: false, error: 'order_mismatch' }
+  }
+  if (Number(payment.amount) !== Number(pending.amountPaise)) return { ok: false, error: 'amount_mismatch' }
+
+  try {
+    if (payment.status === 'authorized') {
+      payment = await captureRazorpayPayment(cfg, paymentId, Number(pending.amountPaise))
+    }
+  } catch (e) {
+    console.warn('[razorpay] capture failed:', e?.message || e)
+    return { ok: false, error: 'gateway_error', retryable: true }
+  }
+  if (payment.status !== 'captured') return { ok: false, error: 'payment_not_captured' }
+
+  const described = describePayment(payment)
+  const result = recordCheckout(dataDir, pending.email, {
+    plan: pending.plan,
+    cycle: pending.cycle,
+    couponCode: pending.couponCode ?? null,
+    method: described.method,
+    methodDetail: described.detail,
+    authorizationId: paymentId,
+    idempotencyKey: `rzp:${paymentId}`,
+    gateway: {
+      provider: 'razorpay',
+      orderId,
+      paymentId,
+      currency: 'INR',
+      amountMinor: Number(payment.amount),
+      fxRate: Number(pending.fxRate) || 0,
+    },
+  })
+  if (result.ok) markOrderPaid(dataDir, orderId, paymentId)
+  return result
 }
 
 export function mountBillingRoutes(app, { dataDir }) {
@@ -46,22 +135,200 @@ export function mountBillingRoutes(app, { dataDir }) {
       return
     }
     const body = req.body ?? {}
+    const captured = capturePayment({ method: body.method, instrument: body.instrument })
+    if (!captured.ok) {
+      res.status(400).json(captured)
+      return
+    }
     const result = recordCheckout(dataDir, email, {
       plan: body.plan,
       cycle: body.cycle,
-      amount: body.amount,
-      baseAmount: body.baseAmount,
-      taxAmount: body.taxAmount,
-      total: body.total,
       couponCode: body.couponCode ?? null,
-      discountPct: body.discountPct ?? 0,
       method: body.method ?? 'card',
+      authorizationId: captured.authorizationId,
+      methodDetail: captured.methodDetail,
+      idempotencyKey: body.idempotencyKey,
     })
     if (!result.ok) {
       res.status(400).json(result)
       return
     }
-    res.json({ ok: true, subscription: result.subscription })
+    res.json({ ok: true, subscription: result.subscription, transaction: result.transaction })
+  })
+
+  // What the browser needs to choose between Razorpay and the dev-only demo checkout.
+  app.get('/api/billing/gateway', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const cfg = razorpayConfig()
+    if (!cfg) {
+      res.json({ ok: true, razorpay: null, demoCheckout: demoCheckoutEnabled() })
+      return
+    }
+    const fx = await getUsdInrRate()
+    res.json({
+      ok: true,
+      razorpay: { keyId: cfg.keyId, testMode: cfg.testMode },
+      fx: fx ? { currency: 'INR', rate: fx.rate } : null,
+      demoCheckout: demoCheckoutEnabled(),
+    })
+  })
+
+  // Prices the plan in USD, converts to INR at a rate locked on the order, and opens a
+  // Razorpay order. The amount is entirely server-derived.
+  app.post('/api/billing/razorpay/order', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const cfg = razorpayConfig()
+    if (!cfg) {
+      res.status(503).json({ ok: false, error: 'gateway_unavailable' })
+      return
+    }
+    const body = req.body ?? {}
+    const plan = String(body.plan || '')
+    const cycle = String(body.cycle || '')
+    const quote = quotePlan(plan, cycle, body.couponCode)
+    if (!quote) {
+      res.status(400).json({ ok: false, error: 'invalid_plan' })
+      return
+    }
+    const fx = await getUsdInrRate()
+    if (!fx) {
+      res.status(503).json({ ok: false, error: 'fx_unavailable' })
+      return
+    }
+    const amountPaise = usdToPaise(quote.total, fx.rate)
+    if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+      res.status(400).json({ ok: false, error: 'invalid_amount' })
+      return
+    }
+    try {
+      const order = await createRazorpayOrder(cfg, {
+        amountPaise,
+        receipt: `tn_${Date.now().toString(36)}`,
+        notes: {
+          email,
+          plan,
+          cycle,
+          coupon: quote.couponCode || '',
+          usdTotal: String(quote.total),
+          fxRate: String(fx.rate),
+        },
+      })
+      savePendingOrder(dataDir, order.id, {
+        email: email.trim().toLowerCase(),
+        plan,
+        cycle,
+        couponCode: quote.couponCode,
+        usdTotal: quote.total,
+        amountPaise,
+        fxRate: fx.rate,
+      })
+      res.json({
+        ok: true,
+        orderId: order.id,
+        keyId: cfg.keyId,
+        amountPaise,
+        currency: 'INR',
+        usdTotal: quote.total,
+        fxRate: fx.rate,
+        description: `${planLabel(plan)} · ${cycle}`,
+        prefillEmail: email,
+      })
+    } catch (e) {
+      console.warn('[razorpay] order create failed:', e?.message || e)
+      res.status(502).json({ ok: false, error: 'gateway_error' })
+    }
+  })
+
+  // Browser callback after Razorpay Checkout succeeds. The signature proves the ids came
+  // from Razorpay; settleRazorpayPayment then confirms the payment with Razorpay directly.
+  app.post('/api/billing/razorpay/verify', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const cfg = razorpayConfig()
+    if (!cfg) {
+      res.status(503).json({ ok: false, error: 'gateway_unavailable' })
+      return
+    }
+    const body = req.body ?? {}
+    const orderId = String(body.razorpay_order_id || '')
+    const paymentId = String(body.razorpay_payment_id || '')
+    const signature = String(body.razorpay_signature || '')
+    if (!ORDER_ID_RE.test(orderId) || !PAYMENT_ID_RE.test(paymentId)) {
+      res.status(400).json({ ok: false, error: 'invalid_payment' })
+      return
+    }
+    if (!verifyPaymentSignature(cfg, orderId, paymentId, signature)) {
+      res.status(400).json({ ok: false, error: 'bad_signature' })
+      return
+    }
+    const result = await settleRazorpayPayment(cfg, dataDir, orderId, paymentId, email)
+    if (!result.ok) {
+      res.status(result.retryable ? 502 : 400).json({ ok: false, error: result.error })
+      return
+    }
+    res.json({ ok: true, subscription: result.subscription, transaction: result.transaction })
+  })
+
+  // Server-to-server confirmation. Covers the customer closing the tab after paying.
+  // Needs the raw body (captured in historicGoldApi.mjs) to check the signature.
+  app.post('/api/billing/razorpay/webhook', async (req, res) => {
+    const cfg = razorpayConfig()
+    if (!cfg || !cfg.webhookSecret) {
+      res.status(503).json({ ok: false, error: 'webhook_unavailable' })
+      return
+    }
+    const signature = String(req.get('x-razorpay-signature') || '')
+    if (!verifyWebhookSignature(cfg, req.rawBody, signature)) {
+      res.status(400).json({ ok: false, error: 'bad_signature' })
+      return
+    }
+    const event = String(req.body?.event || '')
+    if (event === 'payment.captured' || event === 'order.paid') {
+      const payment = req.body?.payload?.payment?.entity
+      const orderId = String(payment?.order_id || '')
+      const paymentId = String(payment?.id || '')
+      if (ORDER_ID_RE.test(orderId) && PAYMENT_ID_RE.test(paymentId)) {
+        const result = await settleRazorpayPayment(cfg, dataDir, orderId, paymentId, null)
+        // A transient failure asks Razorpay to retry; anything else is final.
+        if (!result.ok && result.retryable) {
+          res.status(500).json({ ok: false, error: result.error })
+          return
+        }
+        if (!result.ok) console.warn('[razorpay] webhook not applied:', result.error, orderId)
+      }
+    }
+    res.json({ ok: true })
+  })
+
+  app.get('/api/billing/invoices/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const tx = readTransactionForEmail(dataDir, email, req.params.id)
+    if (!tx) {
+      res.status(404).json({ ok: false, error: 'invoice_not_found' })
+      return
+    }
+    const billing = readBillingForEmail(dataDir, email)
+    const address = billing.address
+    const billedAddress = [address?.line1, address?.line2, address?.city, address?.region, address?.postalCode, address?.country]
+      .map((part) => String(part || '').trim())
+      .filter(Boolean)
+      .join(', ')
+    const pdf = renderInvoicePdf({
+      ...tx,
+      planLabel: planLabel(tx.plan),
+      billedName: address?.fullName || '',
+      billedAddress,
+      billedEmail: email,
+    })
+    const filename = `${invoiceNumberFor(tx)}.pdf`
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.send(Buffer.from(pdf))
   })
 
   app.post('/api/billing/change-cycle', (req, res) => {

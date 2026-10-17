@@ -240,12 +240,12 @@ body.sx-modal-open {
   margin-left: 0.3rem;
   padding: 0.05rem 0.35rem;
   border-radius: 999px;
-  background: rgba(224, 161, 90, 0.16);
+  background: var(--sm-btn);
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--sm-pro);
+  color: var(--sm-btn-ink);
   vertical-align: 1px;
 }
 
@@ -729,7 +729,7 @@ body.sx-modal-open {
   right: 0;
   top: calc(100% + 4px);
   z-index: 50;
-  max-height: 320px;
+  max-height: min(440px, 58vh);
 }
 
 .sx-assetdd__sheet {
@@ -741,7 +741,7 @@ body.sx-modal-open {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  max-height: 320px;
+  max-height: min(440px, 58vh);
 }
 
 .sx-assetdd__sheet-sticky {
@@ -755,23 +755,32 @@ body.sx-modal-open {
   border: 1px solid var(--sm-line);
   background: var(--sm-field);
   color: var(--sm-text);
-  border-radius: 0.5rem;
-  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  padding: 0.55rem 0.7rem;
   font-size: 0.8125rem;
   margin-bottom: 0.5rem;
+}
+.sx-assetdd__search::placeholder {
+  color: var(--sm-faint);
 }
 
 .sx-assetdd__pills {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sx-assetdd__pills::-webkit-scrollbar {
+  display: none;
 }
 
 .sx-assetdd__pill {
+  flex: none;
   border: 1px solid var(--sm-line);
   background: var(--sm-field);
   border-radius: 9999px;
-  padding: 0.2rem 0.55rem;
+  padding: 0.22rem 0.6rem;
   font-size: 0.6875rem;
   font-weight: 600;
   color: var(--sm-muted);
@@ -799,12 +808,15 @@ body.sx-modal-open {
 }
 
 .sx-assetdd__row {
-  width: 100%;
-  display: flex;
+  width: calc(100% - 0.7rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  gap: 0.75rem;
+  margin: 0 0.35rem;
+  padding: 0.55rem 0.65rem;
   border: none;
+  border-radius: 0.65rem;
   background: transparent;
   color: var(--sm-text);
   cursor: pointer;
@@ -817,6 +829,7 @@ body.sx-modal-open {
 
 .sx-assetdd__row--picked {
   background: var(--sm-hover);
+  box-shadow: inset 2px 0 0 var(--sm-btn);
 }
 .sx-assetdd__row--picked:hover {
   background: var(--sm-panel-2);
@@ -840,31 +853,48 @@ body.sx-modal-open {
   text-overflow: ellipsis;
 }
 
-.sx-assetdd__meta {
-  margin-left: auto;
+.sx-assetdd__side {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 0.15rem;
-  flex-shrink: 0;
+  min-width: 0;
 }
-.sx-assetdd__broker {
-  font-size: 0.65rem;
-  font-weight: 600;
+.sx-assetdd__side-top {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.sx-assetdd__provider {
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--sm-text);
+  white-space: nowrap;
+}
+.sx-assetdd__note {
+  font-size: 0.68rem;
   color: var(--sm-faint);
+  white-space: nowrap;
 }
-.sx-assetdd__badge-pro {
+.sx-assetdd__plan {
+  display: inline-flex;
+  align-items: center;
+  height: 1.15rem;
+  padding: 0 0.42rem;
+  border-radius: 999px;
   font-size: 0.6rem;
-  font-weight: 700;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+.sx-assetdd__plan--premium {
+  background: var(--sm-btn);
+  color: var(--sm-btn-ink);
+}
+.sx-assetdd__plan--ultra {
+  background: color-mix(in srgb, var(--sm-pro) 18%, transparent);
   color: var(--sm-pro);
-}
-.sx-assetdd__proline {
-  font-size: 0.65rem;
-  color: var(--sm-muted);
-}
-.sx-assetdd__prosub {
-  font-size: 0.6rem;
-  color: var(--sm-faint);
 }
 
 .sx-modal__foot {
@@ -1163,6 +1193,13 @@ body.sx-modal-open {
   width: 10px;
   height: 10px;
 }
+.sx-dtp__hint {
+  margin: 0 0 0.55rem;
+  text-align: center;
+  font-size: 0.7rem;
+  color: var(--sm-faint);
+}
+
 .sx-dtp__foot {
   display: flex;
   justify-content: space-between;

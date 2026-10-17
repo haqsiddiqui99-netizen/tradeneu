@@ -1,4 +1,4 @@
-import { findAsset, type CatalogAsset } from '../assetCatalog'
+import { assetProviderLabel, findAsset, type CatalogAsset } from '../assetCatalog'
 import { fetchMarketBarsSeries } from '../data/marketDataClient'
 import type { Bar } from '../types'
 import type { TvQuoteData } from './tradingViewTypes'
@@ -16,9 +16,7 @@ type QuoteListener = {
 const quoteListeners = new Map<string, QuoteListener>()
 
 function catalogExchange(asset: CatalogAsset): string {
-  if (asset.badge?.kind === 'broker') return asset.badge.label
-  if (asset.badge?.kind === 'pro') return asset.badge.sub ?? asset.badge.label
-  return 'Tradeneu'
+  return assetProviderLabel(asset)
 }
 
 function quoteValuesFromBars(symbol: string, bars: Bar[]): TvQuoteData['v'] | null {

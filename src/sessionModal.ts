@@ -8,6 +8,8 @@ import {
   ASSET_CATALOG,
   ASSET_PILLS,
   RECENT_SYMBOLS,
+  assetPlanLabel,
+  assetProviderLabel,
   findAsset,
   type AssetCategory,
   type CatalogAsset,
@@ -219,7 +221,7 @@ export function createSessionModal(options?: {
           <button type="button" class="sx-modal__seg-btn" data-seg="prop">
             <span class="sx-modal__seg-ico" aria-hidden="true">${icons.bolt}</span>
             <span class="sx-modal__seg-copy">
-              <strong>Target challenge <span class="sx-pro-mini" title="Pro feature"><span>Pro</span></span></strong>
+              <strong>Target challenge <span class="sx-pro-mini" title="Premium plan"><span>Premium</span></span></strong>
               <small>Same replay, with a profit target and loss limits.</small>
             </span>
           </button>
@@ -326,7 +328,7 @@ export function createSessionModal(options?: {
                       <input
                         type="text"
                         class="sx-assetdd__search"
-                        placeholder="Type to search for assets"
+                        placeholder="Search symbol, name, or provider"
                         autocomplete="off"
                         aria-label="Search assets"
                       />
@@ -700,8 +702,17 @@ export function createSessionModal(options?: {
   function sectionsToRender(): { heading: string; rows: CatalogAsset[] }[] {
     const q = assetSearch.value.trim().toLowerCase()
     const matchCat = (a: CatalogAsset) => activePill === 'all' || a.category === activePill
-    const matchQ = (a: CatalogAsset) =>
-      !q || a.symbol.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)
+    const matchQ = (a: CatalogAsset) => {
+      if (!q) return true
+      const plan = assetPlanLabel(a)?.toLowerCase() ?? ''
+      return (
+        a.symbol.toLowerCase().includes(q) ||
+        a.name.toLowerCase().includes(q) ||
+        assetProviderLabel(a).toLowerCase().includes(q) ||
+        plan.includes(q) ||
+        (a.note?.toLowerCase().includes(q) ?? false)
+      )
+    }
     const filtered = ASSET_CATALOG.filter((a) => matchCat(a) && matchQ(a))
 
     if (activePill === 'all' && !q) {
@@ -735,37 +746,30 @@ export function createSessionModal(options?: {
     return [{ heading, rows: filtered }]
   }
 
-  function renderBadge(a: CatalogAsset): HTMLElement | null {
-    if (!a.badge) return null
-    const wrapB = document.createElement('span')
-    wrapB.className = 'sx-assetdd__meta'
-    if (a.badge.kind === 'broker') {
-      const sp = document.createElement('span')
-      sp.className = 'sx-assetdd__broker'
-      sp.textContent = a.badge.label
-      wrapB.appendChild(sp)
-      if (a.badge.sub) {
-        const sub = document.createElement('span')
-        sub.className = 'sx-assetdd__prosub'
-        sub.textContent = a.badge.sub
-        wrapB.appendChild(sub)
-      }
-      return wrapB
+  function renderAssetSide(a: CatalogAsset): HTMLElement {
+    const side = document.createElement('span')
+    side.className = 'sx-assetdd__side'
+    const top = document.createElement('span')
+    top.className = 'sx-assetdd__side-top'
+    const provider = document.createElement('span')
+    provider.className = 'sx-assetdd__provider'
+    provider.textContent = assetProviderLabel(a)
+    top.appendChild(provider)
+    const plan = assetPlanLabel(a)
+    if (plan && a.plan) {
+      const pill = document.createElement('span')
+      pill.className = `sx-assetdd__plan sx-assetdd__plan--${a.plan}`
+      pill.textContent = plan
+      top.appendChild(pill)
     }
-    const pro = document.createElement('span')
-    pro.className = 'sx-assetdd__proline'
-    const badge = document.createElement('span')
-    badge.className = 'sx-assetdd__badge-pro'
-    badge.innerHTML = `${icons.bolt}<span>Pro</span>`
-    pro.appendChild(badge)
-    if (a.badge.sub) {
-      const sub = document.createElement('span')
-      sub.className = 'sx-assetdd__prosub'
-      sub.textContent = a.badge.sub
-      pro.appendChild(sub)
+    side.appendChild(top)
+    if (a.note) {
+      const note = document.createElement('span')
+      note.className = 'sx-assetdd__note'
+      note.textContent = a.note
+      side.appendChild(note)
     }
-    wrapB.appendChild(pro)
-    return wrapB
+    return side
   }
 
   function renderAssetList() {
@@ -793,8 +797,7 @@ export function createSessionModal(options?: {
         main.appendChild(sym)
         main.appendChild(nm)
         btn.appendChild(main)
-        const badge = renderBadge(r)
-        if (badge) btn.appendChild(badge)
+        btn.appendChild(renderAssetSide(r))
         btn.addEventListener('click', () => addAsset(r.symbol))
         assetList.appendChild(btn)
       }

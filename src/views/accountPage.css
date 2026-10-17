@@ -150,9 +150,13 @@
   cursor: pointer;
 }
 
-.sx-acct__tab i {
+.sx-acct__tab i,
+.sx-acct__tab-ico {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
   font-size: 14.5px;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .sx-acct__tab:hover {
@@ -224,6 +228,29 @@
   grid-template-columns: auto minmax(0, 1fr);
   gap: 18px;
   align-items: end;
+}
+
+.sx-acct-card--account {
+  display: grid;
+  gap: 12px;
+}
+
+.sx-acct-account-foot {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) auto;
+  gap: 14px;
+  align-items: end;
+}
+
+.sx-acct-account-foot .sx-acct-savebar {
+  margin: 0;
+  align-self: end;
+}
+
+@media (max-width: 760px) {
+  .sx-acct-account-foot {
+    grid-template-columns: 1fr;
+  }
 }
 
 .sx-acct-account .sx-acct-identity {

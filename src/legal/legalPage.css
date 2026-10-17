@@ -1,0 +1,112 @@
+.sx-legalpage {
+  min-height: 100dvh;
+  background: #f5f6fa;
+  color: #1f2937;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.sx-legalpage__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem clamp(1rem, 4vw, 2.5rem);
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.sx-legalpage__brand {
+  display: inline-flex;
+  color: #0f172a;
+  text-decoration: none;
+}
+
+.sx-legalpage__brand .sx-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+.sx-legalpage__brand .sx-brand__mark {
+  width: 1.7rem;
+  height: 1.7rem;
+}
+
+.sx-legalpage__back {
+  color: #4f46e5;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sx-legalpage__back:hover {
+  text-decoration: underline;
+}
+
+.sx-legalpage__main {
+  width: min(100% - 2rem, 52rem);
+  margin: 0 auto;
+  padding: 1.5rem 0 3rem;
+}
+
+.sx-legalpage__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.sx-legalpage__tab {
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sx-legalpage__tab:hover {
+  border-color: #c7d2fe;
+  color: #3730a3;
+}
+
+.sx-legalpage__tab.is-active {
+  border-color: transparent;
+  background: linear-gradient(105deg, #4f46e5 0%, #6366f1 40%, #a855f7 100%);
+  color: #fff;
+}
+
+.sx-legalpage__card {
+  padding: clamp(1.1rem, 3vw, 2rem);
+  border-radius: 1.1rem;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.05);
+}
+
+.sx-legalpage__title {
+  margin: 0 0 1rem;
+  font-size: clamp(1.25rem, 3vw, 1.6rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+}
+
+.sx-legalpage__body {
+  overflow: visible;
+  padding: 0;
+  font-size: 0.93rem;
+  line-height: 1.65;
+}
+
+.sx-legalpage__body h3 {
+  margin: 1.4rem 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #0f172a;
+}

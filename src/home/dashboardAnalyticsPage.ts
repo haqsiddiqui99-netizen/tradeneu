@@ -449,6 +449,7 @@ export function buildAnalyticsPageHtml(): string {
           <canvas data-sxa-pnl-canvas></canvas>
           <div class="sxa-pnl-tooltip" data-sxa-pnl-tooltip></div>
         </div>
+        <p class="sxa-mc-note" data-sxa-pnl-note></p>
 
         <div class="sxa-section-title" data-i18n="analytics.riskReward">${te('analytics.riskReward')}</div>
         <div class="sxa-grid-3">
@@ -462,7 +463,7 @@ export function buildAnalyticsPageHtml(): string {
           <div class="sxa-card">
             <div class="sxa-rr-label"><span data-i18n="analytics.averageRisk">${te('analytics.averageRisk')}</span> ${infoDot('analytics.tip.averageRisk')}</div>
             <div class="sxa-rr-value" data-sxa-stat="avgrisk" style="margin-top:6px;">\u2013</div>
-            <div class="sxa-hint" data-i18n="analytics.tip.averageRisk">${te('analytics.tip.averageRisk')}</div>
+            <div class="sxa-hint" data-sxa-stat="avgriskhint" data-i18n="analytics.tip.averageRisk">${te('analytics.tip.averageRisk')}</div>
           </div>
           <div class="sxa-card">
             <div class="sxa-rr-label"><span data-i18n="analytics.winRRvsLossRR">${te('analytics.winRRvsLossRR')}</span> ${infoDot('analytics.tip.winRRvsLossRR')}</div>
@@ -470,6 +471,7 @@ export function buildAnalyticsPageHtml(): string {
               <div class="sxa-rr-item"><div class="sxa-rr-label" data-i18n="analytics.outcome.wins">${te('analytics.outcome.wins')}</div><div class="sxa-rr-value" style="color:${GAIN};" data-sxa-stat="winrr">\u2013</div></div>
               <div class="sxa-rr-item"><div class="sxa-rr-label" data-i18n="analytics.outcome.losses">${te('analytics.outcome.losses')}</div><div class="sxa-rr-value" style="color:${LOSS};" data-sxa-stat="lossrr">\u2013</div></div>
             </div>
+            <div class="sxa-hint" data-sxa-stat="payoffhint"></div>
           </div>
         </div>
 
@@ -482,6 +484,7 @@ export function buildAnalyticsPageHtml(): string {
             <svg class="sxa-rr-spark" data-sxa-spark-idealrr viewBox="0 0 200 60" preserveAspectRatio="none"></svg>
             <div class="sxa-rr-label"><span data-i18n="analytics.idealAverageRR">${te('analytics.idealAverageRR')}</span> ${infoDot('analytics.tip.idealAverageRR')}</div>
             <div class="sxa-kpi-value" data-sxa-stat="idealavgrr" style="margin-top:6px;">\u2013</div>
+            <div class="sxa-hint" data-sxa-stat="idealgap">&nbsp;</div>
           </div>
           <div class="sxa-card">
             <div class="sxa-rr-label"><span data-i18n="analytics.maxIdealRR">${te('analytics.maxIdealRR')}</span> ${infoDot('analytics.tip.maxIdealRR')}</div>
@@ -504,6 +507,7 @@ export function buildAnalyticsPageHtml(): string {
             <div class="sxa-kpi-value" data-sxa-stat="expectancy">\u2013</div>
             <div class="sxa-exp-track"><div class="sxa-exp-seg-win" data-sxa-exp-win></div><div class="sxa-exp-seg-loss" data-sxa-exp-loss></div></div>
             <div class="sxa-exp-labels"><span class="sxa-win" data-sxa-exp-win-label>\u2013</span><span class="sxa-loss" data-sxa-exp-loss-label>\u2013</span></div>
+            <div class="sxa-hint" data-sxa-exp-read></div>
           </div>
           <div class="sxa-card sxa-pf-card">
             <div>
@@ -523,24 +527,14 @@ export function buildAnalyticsPageHtml(): string {
         <div class="sxa-streak-strip" data-sxa-streak-strip></div>
 
         <div class="sxa-section-title" data-i18n="analytics.performanceBySide">${te('analytics.performanceBySide')}</div>
-        <div class="sxa-grid-2">
-          <div class="sxa-card">
-            <div class="sxa-card-head"><h3><span data-i18n="analytics.totalTradesBySide">${te('analytics.totalTradesBySide')}</span> ${infoDot('analytics.totalTradesBySide.tip')}</h3></div>
-            <div class="sxa-donut-legend"><span><i class="sxa-dot" style="background:${GAIN}"></i><span data-i18n="analytics.buy">${te('analytics.buy')}</span></span><span><i class="sxa-dot" style="background:${BRAND}"></i><span data-i18n="analytics.sell">${te('analytics.sell')}</span></span></div>
-            <canvas data-sxa-side-total-canvas></canvas>
-          </div>
-          <div class="sxa-card">
-            <div class="sxa-card-head"><h3><span data-i18n="analytics.kpi.winRate">${te('analytics.kpi.winRate')}</span> ${infoDot('analytics.tip.winRateBySide')}</h3></div>
-            <div class="sxa-donut-legend"><span><i class="sxa-dot" style="background:${GAIN}"></i><span data-i18n="analytics.buy">${te('analytics.buy')}</span></span><span><i class="sxa-dot" style="background:${BRAND}"></i><span data-i18n="analytics.sell">${te('analytics.sell')}</span></span></div>
-            <canvas data-sxa-side-win-canvas></canvas>
-          </div>
-        </div>
+        <div class="sxa-grid-2" data-sxa-side-cards></div>
 
         <div class="sxa-section-title">
           <span data-i18n="analytics.performanceBySession">${te('analytics.performanceBySession')}</span>
           ${infoDot('analytics.tip.performanceBySession')}
         </div>
         <div class="sxa-grid-4" data-sxa-session-radars></div>
+        <p class="sxa-mc-note" data-sxa-session-note></p>
 
         <div class="sxa-section-title">
           <span data-i18n="analytics.performanceByTime">${te('analytics.performanceByTime')}</span>
@@ -567,6 +561,7 @@ export function buildAnalyticsPageHtml(): string {
           </div>
         </div>
         <div class="sxa-card" style="padding-left:8px;"><canvas data-sxa-time-bar-canvas></canvas></div>
+        <p class="sxa-mc-note" data-sxa-time-note></p>
 
         <div class="sxa-section-title">
           <span data-i18n="analytics.performanceByDay">${te('analytics.performanceByDay')}</span>
@@ -593,6 +588,7 @@ export function buildAnalyticsPageHtml(): string {
           </div>
         </div>
         <div class="sxa-card"><canvas data-sxa-day-bar-canvas></canvas></div>
+        <p class="sxa-mc-note" data-sxa-day-note></p>
 
         <div class="sxa-section-title">
           <span data-i18n="analytics.performanceByMonth">${te('analytics.performanceByMonth')}</span>
@@ -605,6 +601,7 @@ export function buildAnalyticsPageHtml(): string {
         <div class="sxa-card" style="overflow-x:auto;">
           <table class="sxa-month-grid" data-sxa-month-grid></table>
         </div>
+        <p class="sxa-mc-note" data-sxa-month-note></p>
 
         <div class="sxa-section-title">
           <span data-i18n="analytics.performanceCalendar">${te('analytics.performanceCalendar')}</span>
@@ -633,12 +630,17 @@ export function buildAnalyticsPageHtml(): string {
           </div>
         </div>
         <div class="sxa-card">
-          <div style="display:inline-flex; align-items:center; gap:12px; margin-bottom:16px;">
-            <button type="button" class="sxa-export-btn" data-sxa-cal-prev style="padding:6px 10px;" aria-label="${te('analytics.prevPeriod')}" data-i18n-aria-label="analytics.prevPeriod">\u2190</button>
-            <div class="sxa-cal-label" data-sxa-cal-label style="min-width:120px; text-align:center;"></div>
-            <button type="button" class="sxa-export-btn" data-sxa-cal-next style="padding:6px 10px;" aria-label="${te('analytics.nextPeriod')}" data-i18n-aria-label="analytics.nextPeriod">\u2192</button>
+          <div class="sxa-cal-nav">
+            <button type="button" class="sxa-cal-nav__btn" data-sxa-cal-prev aria-label="${te('analytics.prevPeriod')}" data-i18n-aria-label="analytics.prevPeriod">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.2 3.1 5.3 8l4.9 4.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="sxa-cal-label" data-sxa-cal-label></div>
+            <button type="button" class="sxa-cal-nav__btn" data-sxa-cal-next aria-label="${te('analytics.nextPeriod')}" data-i18n-aria-label="analytics.nextPeriod">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.8 3.1 10.7 8l-4.9 4.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
           <div data-sxa-cal-container></div>
+          <p class="sxa-mc-note" data-sxa-cal-read></p>
         </div>
       </div>
 
@@ -656,19 +658,17 @@ export function buildAnalyticsPageHtml(): string {
           </div>
         </div>
         <div class="sxa-card"><canvas data-sxa-drawdown-canvas></canvas></div>
+        <p class="sxa-mc-note" data-i18n="analytics.dd.curveNote">${te('analytics.dd.curveNote')}</p>
         <div class="sxa-grid-4" data-sxa-drawdown-stats style="margin-top:14px;"></div>
+        <div class="sxa-dd-episodes" data-sxa-dd-episodes></div>
 
         <div class="sxa-section-title"><span data-i18n="analytics.mae">${te('analytics.mae')}</span> ${infoDot('analytics.tip.mae')}</div>
         <div class="sxa-card">
           <canvas data-sxa-mae-canvas></canvas>
         </div>
-
-        <div class="sxa-section-title" data-i18n="analytics.drawdownOnWinners">${te('analytics.drawdownOnWinners')}</div>
-        <div class="sxa-grid-4" data-sxa-mae-stats style="margin-top:0;">
-          <div class="sxa-accent-card"><div class="sxa-a-label"><span data-i18n="analytics.avgDrawdownRR">${te('analytics.avgDrawdownRR')}</span> ${infoDot('analytics.tip.avgDrawdownRR')}</div><div class="sxa-a-value" data-sxa-mae-avg>0.00</div></div>
-          <div class="sxa-accent-card"><div class="sxa-a-label"><span data-i18n="analytics.minDrawdownRR">${te('analytics.minDrawdownRR')}</span> ${infoDot('analytics.tip.minDrawdownRR')}</div><div class="sxa-a-value" data-sxa-mae-min>\u221e</div></div>
-          <div class="sxa-accent-card"><div class="sxa-a-label"><span data-i18n="analytics.maxDrawdownRR">${te('analytics.maxDrawdownRR')}</span> ${infoDot('analytics.tip.maxDrawdownRR')}</div><div class="sxa-a-value" data-sxa-mae-max>\u2212\u221e</div></div>
-        </div>
+        <p class="sxa-mc-note" data-sxa-mae-note></p>
+        <div class="sxa-grid-4" data-sxa-mae-stats style="margin-top:14px;"></div>
+        <div class="sxa-dd-episodes" data-sxa-mae-trades></div>
       </div>
 
       <div class="sxa-tab-panel" data-sxa-panel="simulation">
@@ -679,6 +679,7 @@ export function buildAnalyticsPageHtml(): string {
             <canvas data-sxa-mc-canvas style="margin-top:18px;"></canvas>
             <div class="sxa-mc-tooltip-panel" data-sxa-mc-tooltip></div>
           </div>
+          <p class="sxa-mc-note" data-i18n="analytics.mc.chartNote">${te('analytics.mc.chartNote')}</p>
           <div class="sxa-section-title" style="margin:18px 0 10px;" data-i18n="analytics.simulationResults">${te('analytics.simulationResults')}</div>
           <div class="sxa-sim-stats sxa-sim-stats--wide" data-sxa-mc-stats></div>
         </div>
@@ -1439,18 +1440,20 @@ export function initAnalyticsPage(
     const totalPnl = trades.reduce((s, t) => s + t.pnl, 0)
     const startingBalance = opts.getStartingBalance()
     const balance = startingBalance + totalPnl
-    const wins = trades.filter((t) => t.pnl >= 0)
+    const wins = trades.filter((t) => t.pnl > 0)
+    const losses = trades.filter((t) => t.pnl < 0)
     const winRate = trades.length ? (wins.length / trades.length) * 100 : 0
     const avgDurationMin = trades.length ? trades.reduce((s, t) => s + t.durationMin, 0) / trades.length : 0
     const breakeven = trades.filter((t) => (t.returnR != null ? Math.abs(t.returnR) <= breakevenThresholdR : Math.abs(t.pnl) < 1)).length
 
-    const items: [string, string, string, string | null, string][] = [
+    const items: [string, string, string, string | null, string, string][] = [
       [
         translate('analytics.kpi.totalPnl'),
         fmtMoney(totalPnl),
         totalPnl >= 0 ? 'sxa-gain' : 'sxa-loss',
         startingBalance > 0 ? `${((totalPnl / startingBalance) * 100).toFixed(2)}%` : null,
         translate('analytics.kpi.totalPnl.tip'),
+        totalPnl >= 0 ? 'sxa-gain' : 'sxa-loss',
       ],
       [
         translate('analytics.kpi.accountBalance'),
@@ -1458,22 +1461,25 @@ export function initAnalyticsPage(
         '',
         null,
         translate('analytics.kpi.accountBalance.tip'),
+        '',
       ],
       [
         translate('analytics.kpi.winRate'),
         `${winRate.toFixed(0)}%`,
-        winRate >= 50 ? 'sxa-gain' : 'sxa-loss',
-        null,
+        winRate > 50 ? 'sxa-gain' : winRate < 50 ? 'sxa-loss' : '',
+        trades.length ? translate('analytics.kpi.winLoss', { wins: wins.length, losses: losses.length }) : null,
         translate('analytics.kpi.winRate.tip'),
+        'sxa-kpi-delta--plain',
       ],
-      [translate('analytics.kpi.totalTrades'), String(trades.length), '', null, translate('analytics.kpi.totalTrades.tip')],
-      [translate('analytics.kpi.avgDuration'), fmtDuration(avgDurationMin), '', null, translate('analytics.kpi.avgDuration.tip')],
+      [translate('analytics.kpi.totalTrades'), String(trades.length), '', null, translate('analytics.kpi.totalTrades.tip'), ''],
+      [translate('analytics.kpi.avgDuration'), fmtDuration(avgDurationMin), '', null, translate('analytics.kpi.avgDuration.tip'), ''],
       [
         translate('analytics.kpi.breakevenTrades'),
         String(breakeven),
         '',
         null,
         translate('analytics.kpi.breakevenTrades.tip', { threshold: breakevenThresholdR }),
+        '',
       ],
     ]
 
@@ -1481,14 +1487,14 @@ export function initAnalyticsPage(
     if (host) {
       host.innerHTML = items
         .map(
-          ([label, value, cls, delta, tip]) => `
+          ([label, value, cls, delta, tip, deltaCls]) => `
         <div class="sxa-kpi">
           <div class="sxa-kpi-label">
             ${label}
             <button type="button" class="sx-dash-pulse__kpi-info" data-tip="${escapeAttr(tip)}" aria-label="${escapeAttr(translate('common.aboutLabel', { label }))}"><img src="/icons/kpi-info.png" alt="" aria-hidden="true" /></button>
           </div>
           <div class="sxa-kpi-value ${cls}">${value}</div>
-          ${delta ? `<div class="sxa-kpi-delta">${delta}</div>` : ''}
+          ${delta ? `<div class="sxa-kpi-delta ${deltaCls}">${delta}</div>` : ''}
         </div>`,
         )
         .join('')
@@ -1502,49 +1508,40 @@ export function initAnalyticsPage(
     const tooltipPanel = root.querySelector<HTMLElement>('[data-sxa-pnl-tooltip]')
     if (!canvas) return
     const startingBalance = opts.getStartingBalance()
-    let labels: string[]
-    let data: number[]
-    let pointTimesMs: number[]
+    const when = (ms: number) =>
+      new Date(ms).toLocaleString(activeLocaleTag(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
+    // The first point is the account before any close. Without it, a loss then a
+    // smaller win draws as a rising line and hides that the account is still down.
+    const points: { t: number; balance: number; tradePnl: number | null }[] = [
+      { t: trades[0]?.entryTimeMs ?? Date.now(), balance: startingBalance, tradePnl: null },
+    ]
     if (currentGranularity === 'all') {
-      let running = startingBalance
-      data = trades.map((t) => {
-        running += t.pnl
-        return running
-      })
-      labels = trades.map((_, i) => `#${i + 1}`)
-      pointTimesMs = trades.map((t) => t.exitTimeMs)
-    } else {
-      const bucketMs = currentGranularity === 'day' ? 86_400_000 : currentGranularity === 'hour' ? 3_600_000 : 900_000
-      const buckets = new Map<number, number>()
       let running = startingBalance
       for (const t of trades) {
         running += t.pnl
-        const key = Math.floor(t.exitTimeMs / bucketMs) * bucketMs
-        buckets.set(key, running)
+        points.push({ t: t.exitTimeMs || t.entryTimeMs, balance: running, tradePnl: t.pnl })
       }
-      const sortedKeys = Array.from(buckets.keys()).sort((a, b) => a - b)
-      labels = sortedKeys.map((k) => {
-        const d = new Date(k)
-        return currentGranularity === 'day'
-          ? d.toLocaleDateString(activeLocaleTag(), { month: 'short', day: 'numeric' })
-          : d.toLocaleString(activeLocaleTag(), { month: 'short', day: 'numeric', hour: 'numeric', minute: currentGranularity === '15min' ? '2-digit' : undefined })
-      })
-      data = sortedKeys.map((k) => buckets.get(k)!)
-      pointTimesMs = sortedKeys
+    } else {
+      const bucketMs = currentGranularity === 'day' ? 86_400_000 : currentGranularity === 'hour' ? 3_600_000 : 900_000
+      const bucketPnl = new Map<number, number>()
+      for (const t of trades) {
+        const key = Math.floor(t.exitTimeMs / bucketMs) * bucketMs
+        bucketPnl.set(key, (bucketPnl.get(key) ?? 0) + t.pnl)
+      }
+      let running = startingBalance
+      for (const key of Array.from(bucketPnl.keys()).sort((a, b) => a - b)) {
+        const pnl = bucketPnl.get(key) ?? 0
+        running += pnl
+        points.push({ t: key, balance: running, tradePnl: pnl })
+      }
     }
 
-    // Running PnL = cumulative net P&L up to (and including) this point.
-    // Closed PnL = just the P&L realized at this specific point (the delta since the
-    // previous point) — i.e. the trade(s) that closed exactly at this point in time.
-    const cumulativePnl = data.map((v) => v - startingBalance)
-    const closedPnl = cumulativePnl.map((v, i) => (i > 0 ? v - cumulativePnl[i - 1]! : v))
+    const labels = points.map((p, i) => (i === 0 ? translate('analytics.pnl.start') : when(p.t)))
+    const data = points.map((p) => p.balance)
+    const showPoints = points.length <= 24
+    const pointColor = (pnl: number | null) => (pnl == null ? axisColor : pnl > 0 ? GAIN : pnl < 0 ? LOSS : AMBER)
 
-    // With no trades yet (or a flat balance across the whole period), every point sits on
-    // the exact same value — left to its own devices Chart.js auto-scales a near-zero span
-    // into a cramped axis with sub-$1 steps, which then round-trip through the whole-dollar
-    // label formatter as a run of duplicate "$0"/"$1" ticks. Give it the same explicit
-    // "nice ±band around the flat value" fallback the other empty-state charts use instead.
     const dataMin = data.length ? Math.min(...data) : 0
     const dataMax = data.length ? Math.max(...data) : 0
     const isFlat = dataMax - dataMin < 1e-9
@@ -1552,39 +1549,41 @@ export function initAnalyticsPage(
     const yMin = isFlat ? dataMin - flatBand : undefined
     const yMax = isFlat ? dataMax + flatBand : undefined
 
-    function fmtTooltipNum(v: number): string {
-      return `${v < 0 ? '-' : ''}${Math.abs(v).toFixed(2)}`
-    }
-
-    function fmtTooltipTime(ms: number): string {
-      const d = new Date(ms)
-      const pad = (n: number) => String(n).padStart(2, '0')
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    function fmtBalanceTick(v: number, stepAbs: number): string {
+      const abs = Math.abs(v)
+      const digits = stepAbs > 0 && stepAbs < 1 ? 2 : 0
+      const body = abs.toLocaleString(activeLocaleTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+      return `${v < 0 ? '-' : ''}$${body}`
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function pnlExternalTooltip(context: any) {
       if (!tooltipPanel) return
       const { tooltip, chart } = context
-      if (tooltip.opacity === 0 || !tooltip.dataPoints || !tooltip.dataPoints.length) {
+      const hit = tooltip.dataPoints?.find((p: { datasetIndex: number }) => p.datasetIndex === 0)
+      if (tooltip.opacity === 0 || !hit) {
         tooltipPanel.classList.remove('sxa-pnl-tooltip--visible')
         return
       }
-      const idx = tooltip.dataPoints[0].dataIndex as number
-      const timeLabel = pointTimesMs[idx] != null ? fmtTooltipTime(pointTimesMs[idx]!) : String(tooltip.dataPoints[0].label)
+      const idx = hit.dataIndex as number
+      const point = points[idx]
+      if (!point) return
+      const vsStart = point.balance - startingBalance
+      const closeRow =
+        point.tradePnl == null
+          ? ''
+          : `<div class="sxa-pnl-tooltip__row"><span class="sxa-dot" style="background:${pointColor(point.tradePnl)}"></span>${te('analytics.pnl.thisClose')}: <b>${fmtMoney(point.tradePnl)}</b></div>`
       tooltipPanel.innerHTML = `
-        <div class="sxa-pnl-tooltip__time">${escapeAttr(timeLabel)}</div>
-        <div class="sxa-pnl-tooltip__row"><span class="sxa-dot" style="background:${BRAND}"></span>${te('analytics.runningPnl')}: <b>${fmtTooltipNum(cumulativePnl[idx] ?? 0)}</b></div>
-        <div class="sxa-pnl-tooltip__row"><span class="sxa-dot" style="background:${BRAND}"></span>Closed PnL: <b>${fmtTooltipNum(closedPnl[idx] ?? 0)}</b></div>`
+        <div class="sxa-pnl-tooltip__time">${escapeAttr(labels[idx] ?? '')}</div>
+        <div class="sxa-pnl-tooltip__row"><span class="sxa-dot" style="background:${axisColor}"></span>${te('analytics.pnl.balance')}: <b>${fmtPlain(point.balance)}</b></div>
+        ${closeRow}
+        <div class="sxa-pnl-tooltip__row"><span class="sxa-dot" style="background:${vsStart >= 0 ? GAIN : LOSS}"></span>${te('analytics.pnl.vsStart')}: <b>${fmtMoney(vsStart)}</b></div>`
 
       const chartRect = chart.canvas.getBoundingClientRect()
       const tipRect = tooltipPanel.getBoundingClientRect()
       const gap = 14
-      // Center horizontally on the point, clamped so it doesn't overflow the chart edges.
       let left = tooltip.caretX - tipRect.width / 2
       left = Math.max(4, Math.min(chartRect.width - tipRect.width - 4, left))
-      // Sit above the point by default (so the point itself stays visible), flipping
-      // below the point only if there isn't enough room above it.
       let top = tooltip.caretY - tipRect.height - gap
       if (top < 4) top = tooltip.caretY + gap
       tooltipPanel.style.left = `${left}px`
@@ -1599,16 +1598,39 @@ export function initAnalyticsPage(
         datasets: [
           {
             data,
-            borderColor: BRAND,
-            backgroundColor: 'rgba(54,82,246,0.07)',
-            fill: true,
-            tension: 0.25,
-            pointRadius: 0,
-            pointHoverRadius: 7,
-            pointHoverBackgroundColor: BRAND,
+            borderColor: axisColor,
+            borderWidth: 2,
+            tension: 0,
+            fill: {
+              target: { value: startingBalance },
+              above: 'rgba(31, 157, 114, 0.16)',
+              below: 'rgba(210, 84, 74, 0.14)',
+            },
+            pointRadius: showPoints ? 4 : 0,
+            pointHoverRadius: 6,
+            pointBackgroundColor: points.map((p) => pointColor(p.tradePnl)),
+            pointBorderColor: '#fff',
+            pointBorderWidth: showPoints ? 1.5 : 0,
             pointHoverBorderColor: '#fff',
             pointHoverBorderWidth: 2,
-            borderWidth: 2,
+            segment: {
+              borderColor: (ctx) => {
+                const prev = ctx.p0.parsed.y
+                const next = ctx.p1.parsed.y
+                if (prev == null || next == null) return axisColor
+                return next >= prev ? GAIN : LOSS
+              },
+            },
+          },
+          {
+            data: points.map(() => startingBalance),
+            borderColor: axisColor,
+            borderDash: [5, 4],
+            borderWidth: 1.25,
+            pointRadius: 0,
+            pointHoverRadius: 0,
+            fill: false,
+            tension: 0,
           },
         ],
       },
@@ -1618,14 +1640,14 @@ export function initAnalyticsPage(
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },
-          tooltip: { enabled: false, external: pnlExternalTooltip },
+          tooltip: { enabled: false, external: pnlExternalTooltip, filter: (item) => item.datasetIndex === 0 },
         },
         scales: {
           y: {
             min: yMin,
             max: yMax,
             afterFit: (scale) => {
-              scale.width += 4
+              scale.width += 8
             },
             ticks: {
               font: { family: 'IBM Plex Mono', size: 10.5 },
@@ -1633,15 +1655,14 @@ export function initAnalyticsPage(
               stepSize: isFlat ? flatBand : undefined,
               callback: (v, _idx, ticks) => {
                 const stepAbs = ticks.length > 1 ? Math.abs(Number(ticks[1]!.value) - Number(ticks[0]!.value)) : 0
-                return sxaAxisMoneyLabel(Number(v), stepAbs)
+                return fmtBalanceTick(Number(v), stepAbs)
               },
             },
-            // The gridlines are drawn dotted by sxaDashedGridPlugin below instead.
             grid: { display: false },
             border: { display: false },
           },
           x: {
-            ticks: { font: { size: 10 }, color: axisColor, maxTicksLimit: 10, maxRotation: 0 },
+            ticks: { font: { size: 10 }, color: axisColor, maxTicksLimit: 8, maxRotation: 0 },
             grid: { display: false },
             border: { display: false },
           },
@@ -1650,6 +1671,19 @@ export function initAnalyticsPage(
       plugins: [sxaDashedGridPlugin],
     }
     charts.pnl = new Chart(canvas, config)
+
+    const note = root.querySelector<HTMLElement>('[data-sxa-pnl-note]')
+    if (note) {
+      if (!trades.length) {
+        note.textContent = translate('analytics.pnl.noTrades')
+      } else {
+        const net = points[points.length - 1]!.balance - startingBalance
+        const up = points.filter((p) => (p.tradePnl ?? 0) > 0.005).length
+        const down = points.filter((p) => (p.tradePnl ?? 0) < -0.005).length
+        const readKey = Math.abs(net) < 0.005 ? 'analytics.pnl.readFlat' : net > 0 ? 'analytics.pnl.readAbove' : 'analytics.pnl.readBelow'
+        note.textContent = `${translate('analytics.pnl.note')} ${translate(readKey, { delta: fmtPlain(Math.abs(net)), up, down })}`
+      }
+    }
   }
 
   function sparklinePath(values: number[], w: number, h: number): string {
@@ -1672,18 +1706,52 @@ export function initAnalyticsPage(
     const avgRR = rValues.length ? rValues.reduce((a, b) => a + b, 0) / rValues.length : 0
     const maxRR = rValues.length ? Math.max(...rValues) : 0
     const winR = rValues.filter((v) => v > 0)
-    const lossR = rValues.filter((v) => v <= 0)
+    const lossR = rValues.filter((v) => v < 0)
     const avgWinR = winR.length ? winR.reduce((a, b) => a + b, 0) / winR.length : 0
     const avgLossR = lossR.length ? lossR.reduce((a, b) => a + b, 0) / lossR.length : 0
+    const dash = '\u2013'
 
-    setStat('avgrr', avgRR.toFixed(2) + 'R')
-    setStat('maxrr', maxRR.toFixed(2) + 'R')
-    setStat('avgrisk', rValues.length ? '1.00R' : '\u2013')
-    setStat('winrr', winR.length ? '+' + avgWinR.toFixed(2) + 'R' : '\u2013')
-    setStat('lossrr', lossR.length ? avgLossR.toFixed(2) + 'R' : '\u2013')
+    setStat('avgrr', rValues.length ? avgRR.toFixed(2) + 'R' : dash)
+    setStat('maxrr', rValues.length ? maxRR.toFixed(2) + 'R' : dash)
+    const avgEl = root.querySelector<HTMLElement>('[data-sxa-stat="avgrr"]')
+    if (avgEl) avgEl.className = 'sxa-rr-value' + (rValues.length ? (avgRR > 0 ? ' sxa-gain' : avgRR < 0 ? ' sxa-loss' : '') : '')
+
+    const risks = trades
+      .map((t) => (t.returnR != null && Math.abs(t.returnR) > 1e-6 ? Math.abs(t.pnl / t.returnR) : null))
+      .filter((v): v is number => v != null)
+    const avgRisk = risks.length ? risks.reduce((a, b) => a + b, 0) / risks.length : 0
+    const startingBalance = opts.getStartingBalance()
+    const riskPct = startingBalance > 0 ? (avgRisk / startingBalance) * 100 : 0
+    setStat('avgrisk', risks.length ? `${riskPct.toFixed(2)}%` : dash)
+    setStat('avgriskhint', risks.length ? translate('analytics.risk.perTrade', { money: fmtPlain(avgRisk) }) : translate('analytics.tip.averageRisk'))
+
+    setStat('winrr', winR.length ? '+' + avgWinR.toFixed(2) + 'R' : dash)
+    setStat('lossrr', lossR.length ? avgLossR.toFixed(2) + 'R' : dash)
+    const payoff = winR.length && lossR.length && avgLossR !== 0 ? avgWinR / Math.abs(avgLossR) : null
+    setStat(
+      'payoffhint',
+      payoff == null ? (rValues.length ? translate('analytics.risk.noPayoff') : '') : translate('analytics.risk.payoff', { value: payoff.toFixed(2) }),
+    )
 
     const spark = root.querySelector<SVGElement>('[data-sxa-spark-avgrr]')
-    if (spark) spark.innerHTML = `<path d="${sparklinePath(rValues, 200, 60)}" fill="none" stroke="${BRAND}" stroke-width="2"/>`
+    if (spark) {
+      if (rValues.length < 1) spark.innerHTML = ''
+      else {
+        const cum = [0]
+        for (const v of rValues) cum.push(cum[cum.length - 1]! + v)
+        const end = cum[cum.length - 1]!
+        spark.innerHTML = sparkWithZero(cum, end >= 0 ? GAIN : LOSS)
+      }
+    }
+  }
+
+  function sparkWithZero(values: number[], color: string): string {
+    if (values.length < 2) return ''
+    const min = Math.min(...values, 0)
+    const max = Math.max(...values, 0)
+    const range = max - min || 1
+    const y0 = (60 - ((0 - min) / range) * 60).toFixed(1)
+    return `<line x1="0" y1="${y0}" x2="200" y2="${y0}" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 3" stroke-width="1"/><path d="${sparklinePath(values, 200, 60)}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
   }
 
   // Ideal RR looks ahead up to a week after each trade's entry to find the best price it
@@ -1704,20 +1772,35 @@ export function initAnalyticsPage(
     const idealValues = trades.map((t) => idealRCache.get(t.id)).filter((v): v is number => v != null)
     const avgIdeal = idealValues.length ? idealValues.reduce((a, b) => a + b, 0) / idealValues.length : 0
     const maxIdeal = idealValues.length ? Math.max(...idealValues) : 0
-    const eligible = trades.filter((t) => idealRCache.has(t.id))
-    const couldHaveProfit = eligible.filter((t) => t.pnl < 0 && (idealRCache.get(t.id) ?? -Infinity) > 1.2)
-    const couldHavePct = eligible.length ? (couldHaveProfit.length / eligible.length) * 100 : 0
+    const pricedLosers = trades.filter((t) => t.pnl < 0 && idealRCache.get(t.id) != null)
+    const couldHave = pricedLosers.filter((t) => (idealRCache.get(t.id) ?? 0) > 1.2)
+    const paired = trades.filter((t) => t.returnR != null && idealRCache.get(t.id) != null)
+    const avgRealized = paired.length ? paired.reduce((s, t) => s + (t.returnR ?? 0), 0) / paired.length : 0
+    const avgIdealPaired = paired.length ? paired.reduce((s, t) => s + (idealRCache.get(t.id) ?? 0), 0) / paired.length : 0
 
     setStat('idealavgrr', idealValues.length ? avgIdeal.toFixed(2) + 'R' : '\u2013')
     setStat('maxidealrr', idealValues.length ? maxIdeal.toFixed(2) + 'R' : '\u2013')
-    setStat('couldhaveprofit', eligible.length ? couldHavePct.toFixed(0) + '%' : '\u2013')
+    setStat('couldhaveprofit', pricedLosers.length ? `${Math.round((couldHave.length / pricedLosers.length) * 100)}%` : '\u2013')
     setStat(
       'couldhaveprofithint',
-      eligible.length ? `${couldHaveProfit.length} of ${eligible.length} trades with price data` : '\u00a0',
+      pricedLosers.length
+        ? couldHave.length
+          ? translate('analytics.ideal.couldHint', { n: couldHave.length, losses: pricedLosers.length })
+          : translate('analytics.ideal.noRoom')
+        : '\u00a0',
+    )
+    setStat(
+      'idealgap',
+      paired.length
+        ? translate('analytics.ideal.left', {
+            realized: `${avgRealized >= 0 ? '+' : ''}${avgRealized.toFixed(2)}R`,
+            gap: `${Math.max(0, avgIdealPaired - avgRealized).toFixed(2)}R`,
+          })
+        : '\u00a0',
     )
 
     const spark = root.querySelector<SVGElement>('[data-sxa-spark-idealrr]')
-    if (spark) spark.innerHTML = `<path d="${sparklinePath(idealValues, 200, 60)}" fill="none" stroke="${BRAND}" stroke-width="2"/>`
+    if (spark) spark.innerHTML = idealValues.length >= 3 ? sparkWithZero(idealValues, AMBER) : ''
   }
 
   async function computeIdealRrStats(trades: SxaTrade[]) {
@@ -1815,58 +1898,113 @@ export function initAnalyticsPage(
   // (unlike Ideal RR above, this never looks past the trade's real exit - it's asking
   // "how much heat did this trade take before it worked out", not "what could have been").
   const maeRCache = new Map<string, number | null>()
+  const mfeRCache = new Map<string, number | null>()
   let maeRrGeneration = 0
-  const MAE_BUCKET_LABELS = ['0.0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '\u22651.0']
 
   function applyMaeStats(trades: SxaTrade[]) {
-    const maeValues = trades.map((t) => maeRCache.get(t.id)).filter((v): v is number => v != null)
+    const rows = trades
+      .map((trade) => {
+        const mae = maeRCache.get(trade.id)
+        const mfe = mfeRCache.get(trade.id)
+        if (mae == null || mfe == null) return null
+        return { trade, mae, mfe }
+      })
+      .filter((row): row is { trade: SxaTrade; mae: number; mfe: number } => row != null)
+      .sort((a, b) => a.trade.entryTimeMs - b.trade.entryTimeMs)
 
-    const counts = new Array(MAE_BUCKET_LABELS.length).fill(0) as number[]
-    for (const v of maeValues) {
-      const idx = v >= 1 ? counts.length - 1 : Math.min(Math.floor(v * 10), counts.length - 2)
-      counts[idx]++
+    const when = (ms: number) =>
+      new Date(ms).toLocaleString(activeLocaleTag(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    const rText = (n: number) => `${n.toFixed(2)}R`
+    const resultText = (t: SxaTrade) => {
+      const money = fmtMoney(t.pnl)
+      return t.returnR != null ? `${t.returnR >= 0 ? '+' : ''}${t.returnR.toFixed(2)}R \u00b7 ${money}` : money
     }
+    const avgOf = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+
+    destroyChart('mae')
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-mae-canvas]')
-    if (canvas) {
-      destroyChart('mae')
-      const ctx = canvas.getContext('2d')
-      let fill: string | CanvasGradient = LOSS
-      if (ctx) {
-        const gradient = ctx.createLinearGradient(0, 0, 0, 220)
-        gradient.addColorStop(0, '#e2585f')
-        gradient.addColorStop(1, '#fce7e8')
-        fill = gradient
+    if (canvas && rows.length) {
+      const axisColor = sxaAxisLabelColor(root)
+      const labels = rows.map((row) => when(row.trade.entryTimeMs))
+      const showStop = rows.some((row) => row.mae >= 0.5)
+      const barColor = (pnl: number) => (pnl > 0 ? GAIN : pnl < 0 ? LOSS : AMBER)
+      // A Chart.js line series needs two points, so a single trade would hide the 1R stop.
+      const maeStopLine = {
+        id: 'sxaMaeStopLine',
+        afterDraw(chart: { scales?: { y?: { getPixelForValue: (v: number) => number } }; chartArea?: { top: number; bottom: number; left: number; right: number }; ctx: CanvasRenderingContext2D }) {
+          const yScale = chart.scales?.y
+          const area = chart.chartArea
+          if (!showStop || !yScale || !area) return
+          const y = yScale.getPixelForValue(1)
+          if (y < area.top || y > area.bottom) return
+          const ctx = chart.ctx
+          ctx.save()
+          ctx.strokeStyle = AMBER
+          ctx.globalAlpha = 1
+          ctx.setLineDash([6, 4])
+          ctx.lineWidth = 1.75
+          ctx.beginPath()
+          ctx.moveTo(area.left, y)
+          ctx.lineTo(area.right, y)
+          ctx.stroke()
+          ctx.restore()
+        },
       }
       charts.mae = new Chart(canvas, {
         type: 'bar',
+        plugins: [sxAxisLinePlugin, maeStopLine],
         data: {
-          labels: MAE_BUCKET_LABELS,
-          datasets: [{ data: counts, backgroundColor: fill, borderColor: LOSS, borderWidth: 1, borderRadius: 3, barPercentage: 0.6, categoryPercentage: 0.7 }],
+          labels,
+          datasets: [
+            {
+              data: rows.map((row) => row.mae),
+              backgroundColor: rows.map((row) => barColor(row.trade.pnl)),
+              borderColor: rows.map((row) => barColor(row.trade.pnl)),
+              borderWidth: 1,
+              borderRadius: 3,
+              maxBarThickness: 36,
+            },
+          ],
         },
         options: {
           responsive: true,
-          // Without this, Chart.js only shows a tooltip when hovering directly over a bar's
-          // rectangle - so a bucket with 0 trades (zero-height bar) is un-hoverable and looks
-          // like missing data. Index-mode hover makes the whole category column hoverable,
-          // so empty buckets still report "Frequency: 0" (matches the fxreplay reference).
           interaction: { mode: 'index', intersect: false },
           plugins: {
             legend: { display: false },
-            tooltip: { callbacks: { label: (i) => `Frequency: ${i.parsed.y}` } },
+            tooltip: {
+              filter: (item) => item.datasetIndex === 0,
+              callbacks: {
+                title: (items) => labels[items[0]?.dataIndex ?? 0] ?? '',
+                label: (item) => {
+                  const row = rows[item.dataIndex]
+                  if (!row) return ''
+                  return [
+                    `${te('analytics.mae.heat')} ${rText(row.mae)}`,
+                    `${te('analytics.mae.best')} ${rText(row.mfe)}`,
+                    `${te('analytics.mae.result')} ${resultText(row.trade)}`,
+                  ]
+                },
+              },
+            },
           },
           scales: {
             y: {
               beginAtZero: true,
-              ticks: { font: { family: 'IBM Plex Mono', size: 10.5 }, color: AXIS, precision: 0 },
-              grid: { color: GRID },
-              border: { display: false },
-              afterFit: (scale) => {
-                scale.width += 4
+              suggestedMax: showStop ? Math.max(1, ...rows.map((row) => row.mae)) : undefined,
+              title: { display: true, text: te('analytics.mae.axis'), color: axisColor, font: { size: 11 } },
+              ticks: {
+                font: { family: 'IBM Plex Mono', size: 10.5 },
+                color: axisColor,
+                callback: (v) => {
+                  const n = Number(v)
+                  return Number.isFinite(n) ? rText(n) : ''
+                },
               },
+              grid: { color: sxaFaintGridColor(root), lineWidth: 1, drawTicks: false },
+              border: { display: false },
             },
             x: {
-              title: { display: true, text: 'Adverse excursion (R)', color: AXIS, font: { size: 10.5 } },
-              ticks: { font: { size: 10.5 }, color: AXIS },
+              ticks: { font: { size: 10.5 }, color: axisColor, maxTicksLimit: 8, maxRotation: 0 },
               grid: { display: false },
               border: { display: false },
             },
@@ -1875,23 +2013,63 @@ export function initAnalyticsPage(
       })
     }
 
-    // "Drawdown on Winning Trades" only looks at MAE for trades that ended up winners \u2014
-    // i.e. how much heat a trade took before it turned around and closed in profit.
-    const winnerMae = trades.filter((t) => t.pnl > 0).map((t) => maeRCache.get(t.id)).filter((v): v is number => v != null)
-    const avg = winnerMae.length ? winnerMae.reduce((a, b) => a + b, 0) / winnerMae.length : 0
-    const min = winnerMae.length ? Math.min(...winnerMae) : Infinity
-    const max = winnerMae.length ? Math.max(...winnerMae) : -Infinity
+    const note = root.querySelector<HTMLElement>('[data-sxa-mae-note]')
+    if (note) {
+      if (!rows.length) note.textContent = translate('analytics.mae.none')
+      else if (rows.length < trades.length)
+        note.textContent = `${translate('analytics.mae.note')} ${translate('analytics.mae.coverage', { with: rows.length, total: trades.length })}`
+      else note.textContent = translate('analytics.mae.note')
+    }
 
-    const avgEl = root.querySelector<HTMLElement>('[data-sxa-mae-avg]')
-    const minEl = root.querySelector<HTMLElement>('[data-sxa-mae-min]')
-    const maxEl = root.querySelector<HTMLElement>('[data-sxa-mae-max]')
-    if (avgEl) avgEl.textContent = avg.toFixed(2)
-    if (minEl) minEl.textContent = Number.isFinite(min) ? min.toFixed(2) : '\u221e'
-    if (maxEl) maxEl.textContent = Number.isFinite(max) ? max.toFixed(2) : '\u2212\u221e'
+    const winners = rows.filter((row) => row.trade.pnl > 0)
+    const losers = rows.filter((row) => row.trade.pnl < 0)
+    const past = rows.filter((row) => row.mae >= 0.995)
+    const pastWins = past.filter((row) => row.trade.pnl > 0).length
+    const avgWin = avgOf(winners.map((row) => row.mae))
+    const avgLoss = avgOf(losers.map((row) => row.mae))
+    const avgMfe = avgOf(rows.map((row) => row.mfe))
+    const avgWinMfe = avgOf(winners.map((row) => row.mfe))
+    const dash = '\u2014'
+    const statsHost = root.querySelector<HTMLElement>('[data-sxa-mae-stats]')
+    if (statsHost) {
+      statsHost.innerHTML = `
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.mae.heatWinners')} ${infoDot('analytics.tip.heatWinners')}</div><div class="sxa-a-value">${avgWin == null ? dash : rText(avgWin)}</div><div class="sxa-dd-sub">${tCount('unit.trades', winners.length)}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.mae.heatLosers')} ${infoDot('analytics.tip.heatLosers')}</div><div class="sxa-a-value">${avgLoss == null ? dash : rText(avgLoss)}</div><div class="sxa-dd-sub">${tCount('unit.trades', losers.length)}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.mae.pastStop')} ${infoDot('analytics.tip.pastStop')}</div><div class="sxa-a-value">${past.length}</div><div class="sxa-dd-sub">${past.length ? te('analytics.mae.stillWon', { n: pastWins }) : dash}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.mae.avgMfe')} ${infoDot('analytics.tip.avgMfe')}</div><div class="sxa-a-value">${avgMfe == null ? dash : rText(avgMfe)}</div><div class="sxa-dd-sub">${avgWinMfe == null ? dash : te('analytics.mae.winnersMfe', { value: rText(avgWinMfe) })}</div></div>`
+    }
 
-    // Also refresh the Stop Loss Simulator (Simulation tab), which depends on this same
-    // maeRCache data, so newly-arrived price data updates it too, wherever it's visible.
+    const listHost = root.querySelector<HTMLElement>('[data-sxa-mae-trades]')
+    if (listHost) {
+      if (!rows.length) listHost.innerHTML = ''
+      else {
+        const body = rows
+          .map((row) => {
+            const outcome = row.trade.pnl > 0 ? te('analytics.outcome.wins') : row.trade.pnl < 0 ? te('analytics.outcome.losses') : te('trades.filter.breakeven')
+            return `<tr>
+              <td>${when(row.trade.entryTimeMs)}</td>
+              <td>${row.trade.side === 'Buy' ? te('analytics.buy') : te('analytics.sell')}</td>
+              <td>${rText(row.mae)}</td>
+              <td>${rText(row.mfe)}</td>
+              <td>${resultText(row.trade)}</td>
+              <td>${outcome}</td>
+            </tr>`
+          })
+          .join('')
+        listHost.innerHTML = `
+          <div class="sxa-section-title" style="margin:18px 0 10px;">${te('analytics.mae.tradeTitle')}</div>
+          <div style="overflow-x:auto;">
+            <table class="sxa-rr-results-table">
+              <thead><tr><th>${te('analytics.mae.opened')}</th><th>${te('analytics.filter.side')}</th><th>${te('analytics.mae.heat')}</th><th>${te('analytics.mae.best')}</th><th>${te('analytics.mae.result')}</th><th>${te('analytics.dd.status')}</th></tr></thead>
+              <tbody>${body}</tbody>
+            </table>
+          </div>`
+      }
+    }
+
+    // Both simulators read this price-path cache, so a finished fetch updates them in place.
     renderSlSimulator(trades)
+    renderRRSimulator(trades)
   }
 
   async function computeMaeStats(trades: SxaTrade[]) {
@@ -1929,6 +2107,7 @@ export function initAnalyticsPage(
         for (const t of assetTrades) {
           if (!series || !series.bars.length || t.entryPrice == null || t.initialStopLoss == null) {
             maeRCache.set(t.id, null)
+            mfeRCache.set(t.id, null)
             continue
           }
           const risk = Math.abs(t.entryPrice - t.initialStopLoss)
@@ -1938,15 +2117,16 @@ export function initAnalyticsPage(
           const windowBars = series.bars.filter((b) => b.time >= windowStartSec && b.time <= windowEndSec)
           if (!windowBars.length || risk <= minRisk) {
             maeRCache.set(t.id, null)
+            mfeRCache.set(t.id, null)
             continue
           }
-          // Worst price seen against the trade during its own real holding window - never
-          // looks past the actual exit, so this reflects true in-trade "heat", not hindsight.
-          const worstAdverse =
-            t.side === 'Buy'
-              ? Math.max(0, t.entryPrice - Math.min(...windowBars.map((b) => b.low)))
-              : Math.max(0, Math.max(...windowBars.map((b) => b.high)) - t.entryPrice)
+          // Heat and the best open profit, both measured only while the trade was actually open.
+          const lows = windowBars.map((b) => b.low)
+          const highs = windowBars.map((b) => b.high)
+          const worstAdverse = t.side === 'Buy' ? Math.max(0, t.entryPrice - Math.min(...lows)) : Math.max(0, Math.max(...highs) - t.entryPrice)
+          const bestFavorable = t.side === 'Buy' ? Math.max(0, Math.max(...highs) - t.entryPrice) : Math.max(0, t.entryPrice - Math.min(...lows))
           maeRCache.set(t.id, worstAdverse / risk)
+          mfeRCache.set(t.id, bestFavorable / risk)
         }
       }),
     )
@@ -1981,6 +2161,15 @@ export function initAnalyticsPage(
     if (winLbl) winLbl.textContent = fmtPlain(grossProfit)
     if (lossLbl) lossLbl.textContent = '-' + fmtPlain(grossLoss)
 
+    const read = root.querySelector<HTMLElement>('[data-sxa-exp-read]')
+    if (read) {
+      read.textContent = !trades.length
+        ? ''
+        : expectancy >= 0
+          ? translate('analytics.exp.readUp', { money: fmtPlain(expectancy) })
+          : translate('analytics.exp.readDown', { money: fmtPlain(Math.abs(expectancy)) })
+    }
+
     const pfDisplay = Number.isFinite(profitFactor) ? profitFactor.toFixed(2) : '\u221e'
     const pfEl = root.querySelector<HTMLElement>('[data-sxa-stat="pf"]')
     if (pfEl) {
@@ -1994,28 +2183,37 @@ export function initAnalyticsPage(
     const circumference = 2 * Math.PI * r
     const dash = circumference * pct
     const color = profitFactor >= 1.5 ? GAIN : profitFactor >= 1 ? AMBER : LOSS
+    const track = sxaLineColor(root)
+    const tick = sxaAxisLabelColor(root)
     const gauge = root.querySelector<SVGElement>('[data-sxa-pf-gauge]')
     if (gauge) {
+      const tickAngle = -Math.PI / 2 + (1 / 5) * 2 * Math.PI
+      const x1 = 55 + Math.cos(tickAngle) * 38
+      const y1 = 55 + Math.sin(tickAngle) * 38
+      const x2 = 55 + Math.cos(tickAngle) * 54
+      const y2 = 55 + Math.sin(tickAngle) * 54
       gauge.innerHTML = `
-        <circle cx="55" cy="55" r="${r}" fill="none" stroke="${GRID}" stroke-width="10"/>
+        <circle cx="55" cy="55" r="${r}" fill="none" stroke="${track}" stroke-width="10"/>
         <circle cx="55" cy="55" r="${r}" fill="none" stroke="${color}" stroke-width="10"
           stroke-dasharray="${dash} ${circumference}" stroke-linecap="round"
-          transform="rotate(-90 55 55)"/>`
+          transform="rotate(-90 55 55)"/>
+        <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${tick}" stroke-width="2"/>`
     }
   }
 
   function renderWinnersLosers(trades: SxaTrade[]) {
     const wins = trades.filter((t) => t.pnl > 0)
     const losses = trades.filter((t) => t.pnl < 0)
-
-    const winPcts = wins.map(pctMove)
-    const lossPcts = losses.map(pctMove)
-    const bestWinPct = winPcts.length ? Math.max(...winPcts) : 0
-    const avgWinPct = winPcts.length ? winPcts.reduce((a, b) => a + b, 0) / winPcts.length : 0
+    const startingBalance = opts.getStartingBalance()
+    const moneyPct = (v: number) => {
+      const pct = startingBalance > 0 ? (v / startingBalance) * 100 : 0
+      return `${fmtMoney(v)} \u00b7 ${fmtPct(pct)}`
+    }
+    const bestWin = wins.length ? Math.max(...wins.map((t) => t.pnl)) : 0
+    const avgWin = wins.length ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : 0
     const avgWinDur = wins.length ? wins.reduce((s, t) => s + t.durationMin, 0) / wins.length : 0
-
-    const worstLossPct = lossPcts.length ? Math.min(...lossPcts) : 0
-    const avgLossPct = lossPcts.length ? lossPcts.reduce((a, b) => a + b, 0) / lossPcts.length : 0
+    const worstLoss = losses.length ? Math.min(...losses.map((t) => t.pnl)) : 0
+    const avgLoss = losses.length ? losses.reduce((s, t) => s + t.pnl, 0) / losses.length : 0
     const avgLossDur = losses.length ? losses.reduce((s, t) => s + t.durationMin, 0) / losses.length : 0
 
     let curWinStreak = 0
@@ -2047,8 +2245,8 @@ export function initAnalyticsPage(
       winnersHost.innerHTML = `
         <h4>${te('analytics.winners')}</h4>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.totalWinners')} ${infoDot('analytics.tip.totalWinners')}</span><span class="sxa-wl-val">${wins.length}</span></div>
-        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.bestWin')} ${infoDot('analytics.tip.bestWin')}</span><span class="sxa-wl-val">${fmtPct(bestWinPct)}</span></div>
-        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageWin')} ${infoDot('analytics.tip.averageWin')}</span><span class="sxa-wl-val">${fmtPct(avgWinPct)}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.bestWin')} ${infoDot('analytics.tip.bestWin')}</span><span class="sxa-wl-val">${wins.length ? moneyPct(bestWin) : '\u2013'}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageWin')} ${infoDot('analytics.tip.averageWin')}</span><span class="sxa-wl-val">${wins.length ? moneyPct(avgWin) : '\u2013'}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageDuration')} ${infoDot('analytics.tip.averageDurationWin')}</span><span class="sxa-wl-val">${fmtDuration(avgWinDur)}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.maxConsecutiveWins')} ${infoDot('analytics.tip.maxConsecutiveWins')}</span><span class="sxa-wl-val">${maxWinStreak}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.avgConsecutiveWins')} ${infoDot('analytics.tip.avgConsecutiveWins')}</span><span class="sxa-wl-val">${avgWinStreak.toFixed(1)}</span></div>`
@@ -2058,8 +2256,8 @@ export function initAnalyticsPage(
       losersHost.innerHTML = `
         <h4>${te('analytics.losers')}</h4>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.totalLosers')} ${infoDot('analytics.tip.totalLosers')}</span><span class="sxa-wl-val">${losses.length}</span></div>
-        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.worstLoss')} ${infoDot('analytics.tip.worstLoss')}</span><span class="sxa-wl-val">${fmtPct(worstLossPct)}</span></div>
-        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageLoss')} ${infoDot('analytics.tip.averageLoss')}</span><span class="sxa-wl-val">${fmtPct(avgLossPct)}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.worstLoss')} ${infoDot('analytics.tip.worstLoss')}</span><span class="sxa-wl-val">${losses.length ? moneyPct(worstLoss) : '\u2013'}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageLoss')} ${infoDot('analytics.tip.averageLoss')}</span><span class="sxa-wl-val">${losses.length ? moneyPct(avgLoss) : '\u2013'}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.averageDuration')} ${infoDot('analytics.tip.averageDurationLoss')}</span><span class="sxa-wl-val">${fmtDuration(avgLossDur)}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.maxConsecutiveLosses')} ${infoDot('analytics.tip.maxConsecutiveLosses')}</span><span class="sxa-wl-val">${maxLossStreak}</span></div>
         <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.avgConsecutiveLosses')} ${infoDot('analytics.tip.avgConsecutiveLosses')}</span><span class="sxa-wl-val">${avgLossStreak.toFixed(1)}</span></div>`
@@ -2067,141 +2265,116 @@ export function initAnalyticsPage(
 
     const streakHost = root.querySelector<HTMLElement>('[data-sxa-streak-strip]')
     if (streakHost) {
-      const buys = trades.filter((t) => t.side === 'Buy').length
-      const sells = trades.filter((t) => t.side === 'Sell').length
+      const payoff = avgLoss < 0 ? avgWin / Math.abs(avgLoss) : null
       streakHost.innerHTML = `
         <div class="sxa-streak-pill"><div class="sxa-sp-label">${te('analytics.longestWinStreak')}</div><div class="sxa-sp-value" style="color:${GAIN}">${sxaEscapeAttrTopLevel(tCount('unit.trades', maxWinStreak, { count: maxWinStreak }))}</div></div>
         <div class="sxa-streak-pill"><div class="sxa-sp-label">${te('analytics.longestLossStreak')}</div><div class="sxa-sp-value" style="color:${LOSS}">${sxaEscapeAttrTopLevel(tCount('unit.trades', maxLossStreak, { count: maxLossStreak }))}</div></div>
-        <div class="sxa-streak-pill"><div class="sxa-sp-label">${te('analytics.buySellSplit')}</div><div class="sxa-sp-value">${buys} / ${sells}</div></div>`
+        <div class="sxa-streak-pill"><div class="sxa-sp-label">${te('analytics.streak.payoff')}</div><div class="sxa-sp-value">${payoff == null ? '\u2013' : payoff.toFixed(2)}</div></div>`
     }
   }
 
   function renderSideDonuts(trades: SxaTrade[]) {
-    const buy = trades.filter((t) => t.side === 'Buy')
-    const sell = trades.filter((t) => t.side === 'Sell')
-    const buyWinRate = buy.length ? (buy.filter((t) => t.pnl > 0).length / buy.length) * 100 : 0
-    const sellWinRate = sell.length ? (sell.filter((t) => t.pnl > 0).length / sell.length) * 100 : 0
-
     destroyChart('sideTotal')
     destroyChart('sideWin')
-    const totalCanvas = root.querySelector<HTMLCanvasElement>('[data-sxa-side-total-canvas]')
-    const winCanvas = root.querySelector<HTMLCanvasElement>('[data-sxa-side-win-canvas]')
-    if (totalCanvas) {
-      charts.sideTotal = new Chart(totalCanvas, {
-        type: 'doughnut',
-        data: { labels: ['Buy', 'Sell'], datasets: [{ data: [buy.length, sell.length], backgroundColor: [GAIN, BRAND], borderWidth: 0 }] },
-        options: {
-          responsive: true,
-          cutout: '68%',
-          plugins: {
-            legend: { display: false },
-            tooltip: { callbacks: { label: (i) => `${i.label}: ${i.parsed} (${trades.length ? ((Number(i.parsed) / trades.length) * 100).toFixed(0) : 0}%)` } },
-          },
-        },
-      })
+    const host = root.querySelector<HTMLElement>('[data-sxa-side-cards]')
+    if (!host) return
+    const card = (side: 'Buy' | 'Sell') => {
+      const list = trades.filter((t) => t.side === side)
+      const label = side === 'Buy' ? te('analytics.buy') : te('analytics.sell')
+      if (!list.length) {
+        return `<div class="sxa-card"><div class="sxa-card-head"><h3>${label}</h3></div><p class="sxa-hint">${te('analytics.side.none', { side: label })}</p></div>`
+      }
+      const wins = list.filter((t) => t.pnl > 0)
+      const losses = list.filter((t) => t.pnl < 0)
+      const net = list.reduce((s, t) => s + t.pnl, 0)
+      const rs = list.map((t) => t.returnR).filter((v): v is number => v != null)
+      const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null
+      const grossWin = wins.reduce((s, t) => s + t.pnl, 0)
+      const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0))
+      const factor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? Infinity : 0
+      const factorText = Number.isFinite(factor) ? factor.toFixed(2) : '\u221e'
+      const winRate = Math.round((wins.length / list.length) * 100)
+      return `<div class="sxa-card">
+        <div class="sxa-card-head"><h3>${label}</h3></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.side.trades')}</span><span class="sxa-wl-val">${list.length}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.side.winRate')}</span><span class="sxa-wl-val">${winRate}% \u00b7 ${te('analytics.kpi.winLoss', { wins: wins.length, losses: losses.length })}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.side.net')}</span><span class="sxa-wl-val ${net >= 0 ? 'sxa-gain' : 'sxa-loss'}">${fmtMoney(net)}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.side.avgR')}</span><span class="sxa-wl-val">${avgR == null ? '\u2013' : `${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)}R`}</span></div>
+        <div class="sxa-wl-row"><span class="sxa-wl-lbl">${te('analytics.side.factor')}</span><span class="sxa-wl-val">${factorText}</span></div>
+      </div>`
     }
-    if (winCanvas) {
-      charts.sideWin = new Chart(winCanvas, {
-        type: 'doughnut',
-        data: { labels: ['Buy win rate', 'Sell win rate'], datasets: [{ data: [buyWinRate, sellWinRate], backgroundColor: [GAIN, BRAND], borderWidth: 0 }] },
-        options: {
-          responsive: true,
-          cutout: '68%',
-          circumference: 360,
-          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (i) => `${i.label}: ${Number(i.parsed).toFixed(0)}%` } } },
-        },
-      })
-    }
+    host.innerHTML = card('Buy') + card('Sell')
   }
 
   function renderSessionRadars(trades: SxaTrade[]) {
+    for (const key of ['radarWinRate', 'radarTotalTrades', 'radarAvgRR', 'radarProfit']) destroyChart(key)
     const sessions: Array<'London' | 'New York' | 'Asia' | 'Out Of Session'> = ['London', 'New York', 'Asia', 'Out Of Session']
-    // Radar point labels are looked up by session key, but "Out Of Session" is rendered
-    // wrapped onto two lines (as an array) so it doesn't get clipped at the edge of the card.
-    const sessionLabels: Record<string, string | string[]> = {
-      London: translate('analytics.session.london'),
-      'New York': translate('analytics.session.newYork'),
-      Asia: translate('analytics.session.asia'),
-      'Out Of Session': [translate('analytics.session.outOf1'), translate('analytics.session.outOf2')],
+    const sessionName = (s: (typeof sessions)[number]): string => {
+      if (s === 'London') return translate('analytics.session.london')
+      if (s === 'New York') return translate('analytics.session.newYork')
+      if (s === 'Asia') return translate('analytics.session.asia')
+      return `${translate('analytics.session.outOf1')} ${translate('analytics.session.outOf2')}`
     }
-    const bySession: Record<string, SxaTrade[]> = {}
-    for (const s of sessions) bySession[s] = trades.filter((t) => sessionForHour(new Date(t.entryTimeMs).getUTCHours()) === s)
-
-    // Radar id stays English so the value formatters and chart keys are stable; the
-    // heading and tooltip come from the message catalog.
-    const metrics: Array<{ id: string; labelKey: MessageKey; tipKey: MessageKey; calc: (s: string) => number; color: string }> = [
-      { id: 'Win Rate', labelKey: 'analytics.winRate', tipKey: 'analytics.tip.radarWinRate', calc: (s) => (bySession[s]!.length ? (bySession[s]!.filter((t) => t.pnl > 0).length / bySession[s]!.length) * 100 : 0), color: BRAND },
-      { id: 'Total Trades', labelKey: 'analytics.totalTrades', tipKey: 'analytics.tip.radarTotalTrades', calc: (s) => bySession[s]!.length, color: GAIN },
-      {
-        id: 'Avg RR',
-        labelKey: 'analytics.avgRR',
-        tipKey: 'analytics.tip.radarAvgRR',
-        calc: (s) => {
-          const rs = bySession[s]!.map((t) => t.returnR).filter((v): v is number => v != null)
-          return rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0
-        },
-        color: AMBER,
-      },
-      { id: 'Profit', labelKey: 'analytics.profit', tipKey: 'analytics.tip.radarProfit', calc: (s) => bySession[s]!.reduce((a, t) => a + t.pnl, 0), color: LOSS },
-    ]
+    const rows = sessions.map((s) => {
+      const list = trades.filter((t) => sessionForHour(new Date(t.entryTimeMs).getUTCHours()) === s)
+      const wins = list.filter((t) => t.pnl > 0).length
+      const losses = list.filter((t) => t.pnl < 0).length
+      const net = list.reduce((sum, t) => sum + t.pnl, 0)
+      const rs = list.map((t) => t.returnR).filter((v): v is number => v != null)
+      const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null
+      return { name: sessionName(s), n: list.length, wins, losses, net, avgR }
+    })
 
     const host = root.querySelector<HTMLElement>('[data-sxa-session-radars]')
-    if (!host) return
-    host.innerHTML = metrics
-      .map(
-        (m) =>
-          `<div class="sxa-card sxa-radar-card"><h4>${te(m.labelKey)} ${infoDot(m.tipKey)}</h4><canvas data-sxa-radar="${m.id.replace(/\s/g, '')}"></canvas></div>`,
-      )
-      .join('')
-
-    const formatRadarValue = (id: string, v: number): string => {
-      if (id === 'Win Rate') return v.toFixed(0) + '%'
-      if (id === 'Total Trades') return String(Math.round(v))
-      if (id === 'Avg RR') return v.toFixed(2) + 'R'
-      return fmtMoney(v)
+    if (host) {
+      host.innerHTML = rows
+        .map((row) => {
+          const title = sxaEscapeAttrTopLevel(row.name)
+          if (!row.n) {
+            return `<div class="sxa-card sxa-session-card">
+              <h4>${title}</h4>
+              <div class="sxa-a-value">\u2013</div>
+              <div class="sxa-dd-sub">${te('analytics.session.none')}</div>
+            </div>`
+          }
+          const winRate = Math.round((row.wins / row.n) * 100)
+          const avgText = row.avgR == null ? '\u2013' : `${row.avgR >= 0 ? '+' : ''}${row.avgR.toFixed(2)}R`
+          const avgClass = row.avgR == null || Math.abs(row.avgR) < 0.005 ? '' : row.avgR > 0 ? 'sxa-gain' : 'sxa-loss'
+          const netClass = row.net > 0.005 ? 'sxa-gain' : row.net < -0.005 ? 'sxa-loss' : ''
+          return `<div class="sxa-card sxa-session-card">
+            <h4>${title}</h4>
+            <div class="sxa-a-value ${netClass}">${fmtMoney(row.net)}</div>
+            <div class="sxa-dd-sub">${sxaEscapeAttrTopLevel(tCount('unit.trades', row.n, { count: row.n }))} \u00b7 ${winRate}%</div>
+            <div class="sxa-dd-sub">${te('analytics.side.avgR')} <span class="${avgClass}">${avgText}</span></div>
+          </div>`
+        })
+        .join('')
     }
 
-    const radarLineColor = sxaLineColor(root)
-    const radarLabelColor = sxaAxisLabelColor(root)
-    for (const { id, labelKey, calc: fn, color } of metrics) {
-      const label = translate(labelKey)
-      const key = 'radar' + id.replace(/\s/g, '')
-      destroyChart(key)
-      const canvas = host.querySelector<HTMLCanvasElement>(`[data-sxa-radar="${id.replace(/\s/g, '')}"]`)
-      if (!canvas) continue
-      charts[key] = new Chart(canvas, {
-        type: 'radar',
-        data: {
-          labels: sessions.map((s) => sessionLabels[s] ?? s),
-          datasets: [{ label, data: sessions.map(fn), backgroundColor: color + '22', borderColor: color, pointBackgroundColor: color, borderWidth: 1.5 }],
-        },
-        options: {
-          responsive: true,
-          layout: { padding: 6 },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              callbacks: {
-                title: (items) => {
-                  const s = sessions[items[0]?.dataIndex ?? 0]
-                  const l = s ? sessionLabels[s] : undefined
-                  return Array.isArray(l) ? l.join(' ') : (l ?? s ?? '')
-                },
-                label: (i) => `${label}: ${formatRadarValue(id, Number(i.parsed.r))}`,
-              },
-            },
-          },
-          scales: {
-            r: {
-              grid: { color: radarLineColor },
-              angleLines: { color: radarLineColor },
-              ticks: { display: false },
-              pointLabels: { font: { size: 9.5 }, color: radarLabelColor },
-            },
-          },
-        },
-      })
+    const note = root.querySelector<HTMLElement>('[data-sxa-session-note]')
+    if (!note) return
+    const active = rows.filter((row) => row.n > 0)
+    if (!active.length) {
+      note.textContent = translate('analytics.bucket.empty')
+      return
     }
+    if (active.length === 1) {
+      const only = active[0]!
+      note.textContent = translate('analytics.session.readOne', { session: only.name, money: fmtMoney(only.net) })
+      return
+    }
+    const best = active.reduce((a, b) => (b.net > a.net ? b : a))
+    const worst = active.reduce((a, b) => (b.net < a.net ? b : a))
+    if (Math.abs(best.net - worst.net) < 0.005) {
+      note.textContent = translate('analytics.session.readTied', { n: active.length, money: fmtMoney(best.net) })
+      return
+    }
+    note.textContent = translate('analytics.session.readBest', {
+      best: best.name,
+      bestMoney: fmtMoney(best.net),
+      worst: worst.name,
+      worstMoney: fmtMoney(worst.net),
+    })
   }
 
   function computeHourMetric(list: SxaTrade[], metric: typeof timeMetric): number {
@@ -2213,6 +2386,57 @@ export function initAnalyticsPage(
     }
     if (metric === 'winrate') return (list.filter((t) => t.pnl > 0).length / list.length) * 100
     return list.reduce((s, t) => s + pctMove(t), 0) / list.length
+  }
+
+  type BucketMetric = 'pnl' | 'rr' | 'pct' | 'winrate'
+
+  function fmtBucketValue(metric: BucketMetric, v: number): string {
+    if (metric === 'pnl') return fmtMoney(v)
+    if (metric === 'rr') return `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`
+    if (metric === 'winrate') return `${Math.round(v)}%`
+    return fmtPct(v)
+  }
+
+  /** Names the hours or weekdays that actually have trades, so a chart full of empty buckets still has a readable result. */
+  function writeBucketNote(selector: string, labels: string[], lists: SxaTrade[][], values: number[], metric: BucketMetric, unitKey: MessageKey) {
+    const note = root.querySelector<HTMLElement>(selector)
+    if (!note) return
+    const active = labels.map((label, i) => ({ label, n: lists[i]?.length ?? 0, v: values[i] ?? 0 })).filter((b) => b.n > 0)
+    if (!active.length) {
+      note.textContent = translate('analytics.bucket.empty')
+      return
+    }
+    const best = active.reduce((a, b) => (b.v > a.v ? b : a))
+    const worst = active.reduce((a, b) => (b.v < a.v ? b : a))
+    if (active.length === 1) {
+      const only = active[0]!
+      note.textContent = translate('analytics.bucket.only', {
+        label: only.label,
+        value: fmtBucketValue(metric, only.v),
+        count: tCount('unit.trades', only.n, { count: only.n }),
+      })
+      return
+    }
+    if (Math.abs(best.v - worst.v) < (metric === 'winrate' ? 0.5 : 0.005)) {
+      note.textContent = translate('analytics.bucket.tied', { n: active.length, unit: translate(unitKey), value: fmtBucketValue(metric, best.v) })
+      return
+    }
+    note.textContent = translate('analytics.bucket.spread', {
+      n: active.length,
+      unit: translate(unitKey),
+      best: best.label,
+      bestValue: fmtBucketValue(metric, best.v),
+      worst: worst.label,
+      worstValue: fmtBucketValue(metric, worst.v),
+    })
+  }
+
+  function chartGridColors(): { zero: string; faint: string } {
+    const theme = root.closest('[data-dashboard-theme]')?.getAttribute('data-dashboard-theme')
+    return {
+      zero: theme === 'dark' ? 'rgba(255, 255, 255, 0.38)' : 'rgba(17, 18, 20, 0.28)',
+      faint: sxaFaintGridColor(root),
+    }
   }
 
   // Rounds a step size up to a "nice" round number (1/2/5 \u00d7 10^n) so axis ticks
@@ -2250,6 +2474,7 @@ export function initAnalyticsPage(
 
   function renderTimeBarChart(trades: SxaTrade[]) {
     const axisColor = sxaAxisLabelColor(root)
+    const grid = chartGridColors()
     const buckets: SxaTrade[][] = Array.from({ length: 24 }, () => [])
     for (const t of trades) buckets[new Date(t.entryTimeMs).getUTCHours()]!.push(t)
     const values = buckets.map((list) => computeHourMetric(list, timeMetric))
@@ -2268,7 +2493,7 @@ export function initAnalyticsPage(
     destroyChart('timeBar')
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-time-bar-canvas]')
     if (!canvas) return
-    const barDataset = { data: values, backgroundColor: values.map((v) => (isWinRate ? BRAND : v >= 0 ? GAIN : LOSS)), borderRadius: 3, barPercentage: 0.7, categoryPercentage: 0.85 }
+    const barDataset = { data: values, backgroundColor: values.map((v) => (isWinRate ? BRAND : v >= 0 ? GAIN : LOSS)), borderRadius: 3, maxBarThickness: 22, barPercentage: 0.7, categoryPercentage: 0.85 }
     const lineDataset = {
       data: values,
       borderColor: BRAND,
@@ -2293,7 +2518,14 @@ export function initAnalyticsPage(
         responsive: true,
         plugins: {
           legend: { display: false },
-          tooltip: { callbacks: { label: (i) => (timeMetric === 'pnl' ? fmtMoney(Number(i.parsed.y)) : timeMetric === 'rr' ? Number(i.parsed.y).toFixed(2) + 'R' : Number(i.parsed.y).toFixed(2) + '%') } },
+          tooltip: {
+            callbacks: {
+              label: (i) => {
+                const n = buckets[i.dataIndex]?.length ?? 0
+                return `${fmtBucketValue(timeMetric, Number(i.parsed.y))} \u00b7 ${tCount('unit.trades', n, { count: n })}`
+              },
+            },
+          },
         },
         scales: {
           y: {
@@ -2318,7 +2550,7 @@ export function initAnalyticsPage(
             // `drawTicks` is off so no tick stubs poke out to the left of the
             // y-axis line into the label gutter.
             grid: {
-              color: (ctx) => (ctx.tick?.value === 0 ? '#9aa0ac' : '#d7dae1'),
+              color: (ctx) => (ctx.tick?.value === 0 ? grid.zero : grid.faint),
               lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
               drawTicks: false,
             },
@@ -2328,11 +2560,15 @@ export function initAnalyticsPage(
         },
       },
     })
+    writeBucketNote('[data-sxa-time-note]', Array.from({ length: 24 }, (_, h) => `${h}:00`), buckets, values, timeMetric, 'analytics.bucket.hours')
   }
 
   function renderDayBarChart(trades: SxaTrade[]) {
     const axisColor = sxaAxisLabelColor(root)
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    const grid = chartGridColors()
+    const dowFmt = new Intl.DateTimeFormat(activeLocaleTag(), { weekday: 'short' })
+    // Jan 7 2024 was a Sunday, so index 0 matches getUTCDay().
+    const days = Array.from({ length: 7 }, (_, i) => dowFmt.format(new Date(2024, 0, 7 + i)))
     const dayBuckets = days.map((_, i) => trades.filter((t) => new Date(t.entryTimeMs).getUTCDay() === i))
     const totals = dayBuckets.map((list) => computeHourMetric(list, dayMetric))
     // Win rate is always 0-100%, so it gets a fixed 0-100 axis instead of the
@@ -2348,7 +2584,7 @@ export function initAnalyticsPage(
     destroyChart('dayBar')
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-day-bar-canvas]')
     if (!canvas) return
-    const dayBarDataset = { data: totals, backgroundColor: totals.map((v) => (isWinRate ? BRAND : v >= 0 ? GAIN : LOSS)), borderRadius: 4, barPercentage: 0.6, categoryPercentage: 0.8 }
+    const dayBarDataset = { data: totals, backgroundColor: totals.map((v) => (isWinRate ? BRAND : v >= 0 ? GAIN : LOSS)), borderRadius: 6, maxBarThickness: 48, barPercentage: 0.6, categoryPercentage: 0.8 }
     const dayLineDataset = {
       data: totals,
       borderColor: BRAND,
@@ -2370,7 +2606,10 @@ export function initAnalyticsPage(
           legend: { display: false },
           tooltip: {
             callbacks: {
-              label: (i) => (dayMetric === 'pnl' ? fmtMoney(Number(i.parsed.y)) : dayMetric === 'rr' ? Number(i.parsed.y).toFixed(2) + 'R' : Number(i.parsed.y).toFixed(2) + '%'),
+              label: (i) => {
+                const n = dayBuckets[i.dataIndex]?.length ?? 0
+                return `${fmtBucketValue(dayMetric, Number(i.parsed.y))} \u00b7 ${tCount('unit.trades', n, { count: n })}`
+              },
             },
           },
         },
@@ -2393,7 +2632,7 @@ export function initAnalyticsPage(
             // `drawTicks` is off so no tick stubs poke out to the left of the
             // y-axis line into the label gutter.
             grid: {
-              color: (ctx) => (ctx.tick?.value === 0 ? '#9aa0ac' : '#d7dae1'),
+              color: (ctx) => (ctx.tick?.value === 0 ? grid.zero : grid.faint),
               lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
               drawTicks: false,
             },
@@ -2403,6 +2642,7 @@ export function initAnalyticsPage(
         },
       },
     })
+    writeBucketNote('[data-sxa-day-note]', days, dayBuckets, totals, dayMetric, 'analytics.bucket.days')
   }
 
   function renderMonthGrid(trades: SxaTrade[]) {
@@ -2447,18 +2687,49 @@ export function initAnalyticsPage(
       const ytdPct = startingBalance !== 0 ? (ytdPnl / startingBalance) * 100 : 0
       html +=
         `<tr><td class="sxa-year-label">${y}</td>` +
-        monthlyPct[y]!.map((pct) => `<td><div class="sxa-month-cell${pct === null ? ' sxa-month-cell--empty' : ''}" style="${cellColor(pct)}">${pct === null ? '\u2013' : (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%'}</div></td>`).join('') +
-        `<td><div class="sxa-month-cell sxa-month-cell--ytd">${(ytdPct >= 0 ? '+' : '') + ytdPct.toFixed(2)}%</div></td></tr>`
+        monthlyPct[y]!.map((pct) => `<td><div class="sxa-month-cell${pct === null ? ' sxa-month-cell--empty' : ''}" style="${cellColor(pct)}">${pct === null ? '\u2013' : fmtPct(pct)}</div></td>`).join('') +
+        `<td><div class="sxa-month-cell" style="${cellColor(ytdPct)}">${fmtPct(ytdPct)}</div></td></tr>`
     }
     const grandTotalPnl = trades.reduce((s, t) => s + t.pnl, 0)
     const grandTotalPct = startingBalance !== 0 ? (grandTotalPnl / startingBalance) * 100 : 0
     html +=
       `<tr><td></td><td colspan="12" class="sxa-month-total-label">${te('analytics.total')}</td>` +
-      `<td><div class="sxa-month-cell sxa-month-cell--ytd" style="background:${BRAND};">${(grandTotalPct >= 0 ? '+' : '') + grandTotalPct.toFixed(2)}%</div></td></tr>`
+      `<td><div class="sxa-month-cell" style="${cellColor(grandTotalPct)}">${fmtPct(grandTotalPct)}</div></td></tr>`
     html += '</tbody>'
 
     const table = root.querySelector<HTMLElement>('[data-sxa-month-grid]')
-    if (table) table.innerHTML = html
+    if (table) table.innerHTML = years.length ? html : ''
+
+    const note = root.querySelector<HTMLElement>('[data-sxa-month-note]')
+    if (!note) return
+    const active: Array<{ label: string; pct: number }> = []
+    for (const y of years) {
+      for (let m = 0; m < 12; m++) {
+        const pct = monthlyPct[y]![m]
+        if (pct == null) continue
+        active.push({ label: `${monthNames[m]} ${y}`, pct })
+      }
+    }
+    if (!active.length) {
+      note.textContent = translate('analytics.bucket.empty')
+      return
+    }
+    const best = active.reduce((a, b) => (b.pct > a.pct ? b : a))
+    const worst = active.reduce((a, b) => (b.pct < a.pct ? b : a))
+    if (active.length === 1) {
+      note.textContent = translate('analytics.month.only', { month: best.label, pct: fmtPct(best.pct) })
+      return
+    }
+    if (Math.abs(best.pct - worst.pct) < 0.005) {
+      note.textContent = translate('analytics.month.tied', { n: active.length, pct: fmtPct(best.pct) })
+      return
+    }
+    note.textContent = translate('analytics.month.spread', {
+      best: best.label,
+      bestPct: fmtPct(best.pct),
+      worst: worst.label,
+      worstPct: fmtPct(worst.pct),
+    })
   }
 
   function tradesOnDay(trades: SxaTrade[], y: number, m: number, d: number): SxaTrade[] {
@@ -2542,31 +2813,53 @@ export function initAnalyticsPage(
     if (!container || !label) return
     const monthNames = sxaMonthNames('long')
 
+    const year = calDate.getUTCFullYear()
+    const month = calDate.getUTCMonth()
     if (calView === 'month') {
-      label.textContent = `${monthNames[calDate.getMonth()]} ${calDate.getFullYear()}`
-      renderCalendarMonth(trades, trades, calDate.getFullYear(), calDate.getMonth(), container, false)
+      label.textContent = `${monthNames[month]} ${year}`
+      renderCalendarMonth(trades, trades, year, month, container, false)
     } else {
-      label.textContent = `${calDate.getFullYear()}`
-      const year = calDate.getFullYear()
+      label.textContent = `${year}`
       container.innerHTML = `<div class="sxa-cal-year-grid">${monthNames.map((_, m) => `<div class="sxa-cal-mini-month"><h5>${monthNames[m]}</h5><div class="sxa-cal-mini-grid" data-sxa-mini-cal="${m}"></div></div>`).join('')}</div>`
       monthNames.forEach((_, m) => {
         const host = container.querySelector<HTMLElement>(`[data-sxa-mini-cal="${m}"]`)
         if (host) renderCalendarMonth(trades, trades, year, m, host, true)
       })
     }
+
+    const read = root.querySelector<HTMLElement>('[data-sxa-cal-read]')
+    if (read) {
+      const periodTrades = trades.filter((t) => {
+        const d = new Date(t.entryTimeMs)
+        if (d.getUTCFullYear() !== year) return false
+        return calView === 'year' || d.getUTCMonth() === month
+      })
+      const period = calView === 'month' ? `${monthNames[month]} ${year}` : String(year)
+      if (!periodTrades.length) {
+        read.textContent = translate('analytics.cal.empty', { period })
+      } else {
+        const net = periodTrades.reduce((s, t) => s + t.pnl, 0)
+        read.textContent = translate('analytics.cal.read', {
+          count: tCount('unit.trades', periodTrades.length, { count: periodTrades.length }),
+          period,
+          money: fmtMoney(net),
+        })
+      }
+    }
   }
 
   type DrawdownEpisode = {
     peakTimeMs: number
+    troughTimeMs: number
+    endTimeMs: number
     depthPct: number
     depthDollar: number
-    recoveredTimeMs: number | null
     recovered: boolean
   }
 
   /** Splits the equity curve into drawdown episodes: each run from a peak down
    * to its deepest point, ending either when a new equity high is made
-   * (recovered) or at the end of the dataset (still open). */
+   * (recovered) or at the last trade (still open). */
   function detectDrawdownEpisodes(trades: SxaTrade[], startingBalance: number): DrawdownEpisode[] {
     let equity = startingBalance
     let peak = startingBalance
@@ -2574,101 +2867,208 @@ export function initAnalyticsPage(
     let inEpisode = false
     let troughDepthPct = 0
     let troughDepthDollar = 0
+    let troughTimeMs = peakTimeMs
     const episodes: DrawdownEpisode[] = []
+    const stamp = (t: SxaTrade) => t.exitTimeMs || t.entryTimeMs
 
     for (const t of trades) {
       equity += t.pnl
+      const at = stamp(t)
       if (equity >= peak) {
         if (inEpisode) {
-          episodes.push({ peakTimeMs, depthPct: troughDepthPct, depthDollar: troughDepthDollar, recoveredTimeMs: t.entryTimeMs, recovered: true })
+          episodes.push({ peakTimeMs, troughTimeMs, endTimeMs: at, depthPct: troughDepthPct, depthDollar: troughDepthDollar, recovered: true })
         }
         peak = equity
-        peakTimeMs = t.entryTimeMs
+        peakTimeMs = at
         inEpisode = false
+        troughDepthPct = 0
+        troughDepthDollar = 0
       } else {
         const depthDollar = peak - equity
         const depthPct = peak > 0 ? (depthDollar / peak) * 100 : 0
         if (!inEpisode || depthPct > troughDepthPct) {
           troughDepthPct = depthPct
           troughDepthDollar = depthDollar
+          troughTimeMs = at
         }
         inEpisode = true
       }
     }
-    if (inEpisode) {
-      episodes.push({ peakTimeMs, depthPct: troughDepthPct, depthDollar: troughDepthDollar, recoveredTimeMs: null, recovered: false })
+    if (inEpisode && trades.length) {
+      episodes.push({
+        peakTimeMs,
+        troughTimeMs,
+        endTimeMs: stamp(trades[trades.length - 1]!),
+        depthPct: troughDepthPct,
+        depthDollar: troughDepthDollar,
+        recovered: false,
+      })
     }
     return episodes
+  }
+
+  function fmtDrawdownSpan(ms: number): string {
+    const abs = Math.max(0, ms)
+    const min = abs / 60_000
+    if (min < 90) return `${Math.max(1, Math.round(min))}m`
+    const hr = abs / 3_600_000
+    if (hr < 48) return `${hr < 10 ? hr.toFixed(1) : Math.round(hr)}h`
+    return `${(abs / 86_400_000).toFixed(1)}d`
   }
 
   function renderDrawdown(trades: SxaTrade[]) {
     const startingBalance = opts.getStartingBalance()
     const episodes = detectDrawdownEpisodes(trades, startingBalance)
+    let equity = startingBalance
+    let peak = startingBalance
+    const curve = [{ t: trades[0]?.entryTimeMs ?? Date.now(), ddPct: 0, ddDollar: 0, equity }]
+    for (const t of trades) {
+      equity += t.pnl
+      peak = Math.max(peak, equity)
+      const ddDollar = Math.max(0, peak - equity)
+      const ddPct = peak > 0 ? (ddDollar / peak) * 100 : 0
+      curve.push({ t: t.exitTimeMs || t.entryTimeMs, ddPct, ddDollar, equity })
+    }
+    const last = curve[curve.length - 1]!
 
     destroyChart('drawdown')
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-drawdown-canvas]')
     if (canvas) {
-      const labels = episodes.map((e) => {
-        const d = new Date(e.peakTimeMs)
-        return `${d.toLocaleDateString(activeLocaleTag(), { month: 'short', day: 'numeric' })} \u2013 ${d.toLocaleTimeString(activeLocaleTag(), { hour: 'numeric', minute: '2-digit' })}`
-      })
-      const values = episodes.map((e) => -(ddUnit === 'pct' ? e.depthPct : e.depthDollar))
-      const ctx = canvas.getContext('2d')
-      let fill: string | CanvasGradient = LOSS
-      if (ctx) {
-        const gradient = ctx.createLinearGradient(0, 0, 0, 220)
-        gradient.addColorStop(0, '#e2585f')
-        gradient.addColorStop(1, '#fce7e8')
-        fill = gradient
-      }
+      const axisColor = sxaAxisLabelColor(root)
+      const labels = curve.map((p) =>
+        new Date(p.t).toLocaleString(activeLocaleTag(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+      )
+      const values = curve.map((p) => -(ddUnit === 'pct' ? p.ddPct : p.ddDollar))
+      const showPoints = curve.length <= 12
       charts.drawdown = new Chart(canvas, {
-        type: 'bar',
+        type: 'line',
+        plugins: [sxAxisLinePlugin],
         data: {
           labels,
-          datasets: [{ data: values, backgroundColor: fill, borderColor: LOSS, borderWidth: 1, borderRadius: 3, barPercentage: 0.5, categoryPercentage: 0.7 }],
+          datasets: [
+            {
+              data: values,
+              borderColor: LOSS,
+              backgroundColor: 'rgba(210, 84, 74, 0.16)',
+              borderWidth: 2,
+              pointRadius: showPoints ? 3 : 0,
+              pointHoverRadius: 4,
+              pointBackgroundColor: LOSS,
+              fill: 'origin',
+              tension: 0,
+            },
+          ],
         },
         options: {
           responsive: true,
+          interaction: { mode: 'index', intersect: false },
           plugins: {
             legend: { display: false },
-            tooltip: { callbacks: { label: (i) => `Drawdown: ${ddUnit === 'pct' ? Math.abs(Number(i.parsed.y)).toFixed(2) + '%' : fmtPlain(-Math.abs(Number(i.parsed.y)))}` } },
+            tooltip: {
+              callbacks: {
+                title: (items) => labels[items[0]?.dataIndex ?? 0] ?? '',
+                label: (item) => {
+                  const p = curve[item.dataIndex]
+                  if (!p) return ''
+                  return [`${p.ddPct.toFixed(2)}%`, fmtPlain(p.ddDollar), `${te('analytics.kpi.accountBalance')} ${fmtPlain(p.equity)}`]
+                },
+              },
+            },
           },
           scales: {
             y: {
               max: 0,
               afterFit: (scale) => {
-                scale.width += 4
+                scale.width += 8
               },
-              ticks: { font: { family: 'IBM Plex Mono', size: 10.5 }, color: AXIS, callback: (v) => (ddUnit === 'pct' ? Math.abs(Number(v)) + '%' : '$' + Math.abs(Number(v)).toLocaleString()) },
-              grid: { color: GRID },
+              ticks: {
+                font: { family: 'IBM Plex Mono', size: 10.5 },
+                color: axisColor,
+                callback: (v) => {
+                  const n = Math.abs(Number(v))
+                  if (ddUnit === 'pct') return n === 0 ? '0%' : `${n.toFixed(n >= 10 ? 1 : 2)}%`
+                  if (n === 0) return '$0'
+                  const digits = n >= 1000 ? 0 : 2
+                  return '$' + n.toLocaleString(activeLocaleTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+                },
+              },
+              grid: { color: sxaFaintGridColor(root), lineWidth: 1, drawTicks: false },
               border: { display: false },
             },
-            x: { ticks: { font: { size: 10.5 }, color: AXIS }, grid: { display: false }, border: { display: false } },
+            x: {
+              ticks: { font: { size: 10.5 }, color: axisColor, maxTicksLimit: 6, maxRotation: 0 },
+              grid: { display: false },
+              border: { display: false },
+            },
           },
         },
       })
     }
 
     const maxDD = episodes.length ? Math.max(...episodes.map((e) => e.depthPct)) : 0
+    const maxDDDollar = episodes.length ? Math.max(...episodes.map((e) => e.depthDollar)) : 0
     const avgDD = episodes.length ? episodes.reduce((s, e) => s + e.depthPct, 0) / episodes.length : 0
+    const avgDDDollar = episodes.length ? episodes.reduce((s, e) => s + e.depthDollar, 0) / episodes.length : 0
     const recovered = episodes.filter((e) => e.recovered)
-    const avgRecoveryDays = recovered.length
-      ? recovered.reduce((s, e) => s + (e.recoveredTimeMs! - e.peakTimeMs) / 86_400_000, 0) / recovered.length
-      : 0
-    const spanDays = trades.length ? (trades[trades.length - 1]!.entryTimeMs - trades[0]!.entryTimeMs) / 86_400_000 : 1
-    const frequencyPerWeek = spanDays > 0 ? (episodes.length / spanDays) * 7 : 0
+    const openCount = episodes.length - recovered.length
+    const avgRecoveryMs = recovered.length ? recovered.reduce((s, e) => s + (e.endTimeMs - e.troughTimeMs), 0) / recovered.length : 0
+    const spanDays = trades.length > 1 ? (curve[curve.length - 1]!.t - curve[0]!.t) / 86_400_000 : 0
+    const weekly = spanDays >= 1 ? (episodes.length / spanDays) * 7 : null
+    const moneyShort = (n: number) => {
+      const digits = Math.abs(n) >= 1000 ? 0 : 2
+      return '$' + Math.abs(n).toLocaleString(activeLocaleTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    }
+    const recoveryLabel = !episodes.length ? '\u2014' : recovered.length ? fmtDrawdownSpan(avgRecoveryMs) : te('analytics.dd.stillOpen')
+    const episodeSub = openCount
+      ? te('analytics.dd.openCount', { n: openCount }) + (weekly != null ? ` \u00b7 ${weekly.toFixed(1)}/${te('analytics.unitWeek')}` : '')
+      : weekly != null
+        ? `${weekly.toFixed(1)}/${te('analytics.unitWeek')}`
+        : te('analytics.dd.recovered')
 
     const statsHost = root.querySelector<HTMLElement>('[data-sxa-drawdown-stats]')
     if (statsHost) {
+      const atHigh = last.ddDollar <= 0.005
+      const primaryMax = maxDD <= 0 ? (ddUnit === 'pct' ? '0%' : '$0') : ddUnit === 'pct' ? `-${maxDD.toFixed(2)}%` : `-${moneyShort(maxDDDollar)}`
+      const subMax = ddUnit === 'pct' ? moneyShort(maxDDDollar) : `${maxDD.toFixed(2)}%`
+      const subAvg = avgDD <= 0 ? (ddUnit === 'pct' ? '$0' : '0%') : ddUnit === 'pct' ? moneyShort(avgDDDollar) : `${avgDD.toFixed(2)}%`
+      const primaryNow = atHigh ? (ddUnit === 'pct' ? '0%' : '$0') : ddUnit === 'pct' ? `-${last.ddPct.toFixed(2)}%` : `-${moneyShort(last.ddDollar)}`
+      const subNow = atHigh ? te('analytics.dd.atHigh') : ddUnit === 'pct' ? moneyShort(last.ddDollar) : `${last.ddPct.toFixed(2)}%`
       statsHost.innerHTML = `
-        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.maxDrawdown')} ${infoDot('analytics.tip.maxDrawdown')}</div><div class="sxa-a-value">-${maxDD.toFixed(2)}%</div></div>
-        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.avgDrawdownEquity')} ${infoDot('analytics.tip.avgDrawdownEquity')}</div><div class="sxa-a-value">-${avgDD.toFixed(2)}%</div></div>
-        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.timeToRecovery')} ${infoDot('analytics.tip.timeToRecovery')}</div><div class="sxa-a-value">${avgRecoveryDays.toFixed(1)}</div></div>
-        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.drawdownFrequency')} ${infoDot('analytics.tip.drawdownFrequency')}</div><div class="sxa-a-value">${frequencyPerWeek.toFixed(1)}<span class="sxa-a-unit">/${te('analytics.unitWeek')}</span></div></div>`
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.maxDrawdown')} ${infoDot('analytics.tip.maxDrawdown')}</div><div class="sxa-a-value">${primaryMax}</div><div class="sxa-dd-sub">${subMax}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.dd.current')} ${infoDot('analytics.tip.currentDrawdown')}</div><div class="sxa-a-value">${primaryNow}</div><div class="sxa-dd-sub">${subNow}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.timeToRecovery')} ${infoDot('analytics.tip.timeToRecovery')}</div><div class="sxa-a-value">${recoveryLabel}</div><div class="sxa-dd-sub">${te('analytics.avgDrawdownEquity')} ${subAvg}</div></div>
+        <div class="sxa-accent-card"><div class="sxa-a-label">${te('analytics.drawdownFrequency')} ${infoDot('analytics.tip.drawdownFrequency')}</div><div class="sxa-a-value">${episodes.length}</div><div class="sxa-dd-sub">${episodes.length ? episodeSub : '\u2014'}</div></div>`
+    }
+
+    const listHost = root.querySelector<HTMLElement>('[data-sxa-dd-episodes]')
+    if (listHost) {
+      if (!episodes.length) {
+        listHost.innerHTML = `<p class="sxa-mc-note">${te('analytics.dd.none')}</p>`
+      } else {
+        const when = (ms: number) => new Date(ms).toLocaleString(activeLocaleTag(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+        const rows = episodes
+          .map(
+            (e) => `
+          <tr>
+            <td>${when(e.peakTimeMs)}</td>
+            <td>-${e.depthPct.toFixed(2)}%</td>
+            <td>${fmtPlain(-e.depthDollar)}</td>
+            <td>${fmtDrawdownSpan(e.endTimeMs - e.peakTimeMs)}</td>
+            <td>${e.recovered ? te('analytics.dd.recovered') : te('analytics.dd.stillOpen')}</td>
+          </tr>`,
+          )
+          .join('')
+        listHost.innerHTML = `
+          <div class="sxa-section-title" style="margin:18px 0 10px;">${te('analytics.dd.episodeTitle')}</div>
+          <div style="overflow-x:auto;">
+            <table class="sxa-rr-results-table">
+              <thead><tr><th>${te('analytics.dd.started')}</th><th>${te('analytics.dd.depth')}</th><th>${te('analytics.dd.loss')}</th><th>${te('analytics.dd.length')}</th><th>${te('analytics.dd.status')}</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>`
+      }
     }
   }
-
-  const MC_PALETTE = [BRAND, GAIN, LOSS, AMBER, '#8b5cf6', '#0ea5b4', '#e0a012', '#ec4899', '#22c55e', '#64748b']
 
   function computeMcDefaults(trades: SxaTrade[]) {
     const wins = trades.filter((t) => t.pnl > 0)
@@ -2695,7 +3095,7 @@ export function initAnalyticsPage(
     const host = root.querySelector<HTMLElement>('[data-sxa-mc-input-grid]')
     if (!host) return
     host.innerHTML = `
-      <div class="sxa-mc-field sxa-mc-field--nsim"><label>${te('analytics.mc.nSimulations')}</label>${mcNumField('data-sxa-mc-nsim', 10, 'min="1" max="50" step="1"')}</div>
+      <div class="sxa-mc-field sxa-mc-field--nsim"><label>${te('analytics.mc.nSimulations')}</label>${mcNumField('data-sxa-mc-nsim', 200, 'min="1" max="1000" step="10"')}</div>
       <div class="sxa-mc-field"><label>${te('analytics.mc.tradesPerSim')}</label>${mcNumField('data-sxa-mc-trades', 200, 'min="10" max="1000" step="10"')}</div>
       <div class="sxa-mc-field"><label>${te('analytics.mc.startBalance')}</label>${mcNumField('data-sxa-mc-start', startingBalance, 'step="1000"')}</div>
       <div class="sxa-mc-field"><label>${te('analytics.mc.avgGain')}</label>${mcNumField('data-sxa-mc-gain', d.avgGain.toFixed(2), 'step="1"')}</div>
@@ -2706,65 +3106,103 @@ export function initAnalyticsPage(
   }
 
   function runMonteCarloFromInputs() {
+    const trades = getFilteredTrades()
     const startingBalance = opts.getStartingBalance()
-    const nSim = parseInt(root.querySelector<HTMLInputElement>('[data-sxa-mc-nsim]')?.value ?? '10', 10) || 10
-    const tradesPerSim = parseInt(root.querySelector<HTMLInputElement>('[data-sxa-mc-trades]')?.value ?? '200', 10) || 200
-    const startBalance = parseFloat(root.querySelector<HTMLInputElement>('[data-sxa-mc-start]')?.value ?? String(startingBalance)) || startingBalance
-    const avgGain = parseFloat(root.querySelector<HTMLInputElement>('[data-sxa-mc-gain]')?.value ?? '500') || 500
-    const avgLoss = parseFloat(root.querySelector<HTMLInputElement>('[data-sxa-mc-loss]')?.value ?? '300') || 300
-    const winRate = (parseFloat(root.querySelector<HTMLInputElement>('[data-sxa-mc-winrate]')?.value ?? '50') || 50) / 100
+    const readNum = (sel: string, fallback: number) => {
+      const raw = root.querySelector<HTMLInputElement>(sel)?.value ?? ''
+      const n = Number(raw)
+      return Number.isFinite(n) ? n : fallback
+    }
+    const nSim = Math.min(1000, Math.max(1, Math.round(readNum('[data-sxa-mc-nsim]', 200))))
+    const tradesPerSim = Math.min(1000, Math.max(2, Math.round(readNum('[data-sxa-mc-trades]', 200))))
+    const startBalance = readNum('[data-sxa-mc-start]', startingBalance)
+    const avgGain = Math.max(0, readNum('[data-sxa-mc-gain]', 500))
+    const avgLoss = Math.max(0, readNum('[data-sxa-mc-loss]', 300))
+    const winRate = Math.min(1, Math.max(0, readNum('[data-sxa-mc-winrate]', 50) / 100))
     const rand = mulberry32(mcSeed++)
+    const winPool = trades.filter((t) => t.pnl > 0).map((t) => t.pnl)
+    const lossPool = trades.filter((t) => t.pnl < 0).map((t) => Math.abs(t.pnl))
+    const poolMean = (pool: number[]) => (pool.length ? pool.reduce((a, b) => a + b, 0) / pool.length : 0)
+    const winMean = poolMean(winPool)
+    const lossMean = poolMean(lossPool)
+    const pickSize = (pool: number[], mean: number, target: number) => {
+      if (!pool.length || mean <= 0 || target === 0) return target
+      return pool[Math.floor(rand() * pool.length)]! * (target / mean)
+    }
 
     const paths: number[][] = []
     const finals: number[] = []
-    let totalWins = 0
-    let totalLosses = 0
-    let sumMaxWinStreak = 0
-    let sumMaxLossStreak = 0
-    let sumProfitFactor = 0
+    const maxDrawdowns: number[] = []
+    const profitFactors: number[] = []
+    const maxLossStreaks: number[] = []
 
     for (let p = 0; p < nSim; p++) {
       let equity = startBalance
+      let peak = startBalance
+      let maxDd = 0
       const path = [equity]
       let grossProfit = 0
       let grossLoss = 0
-      let curWinStreak = 0
       let curLossStreak = 0
-      let maxWinStreak = 0
       let maxLossStreak = 0
 
       for (let i = 0; i < tradesPerSim; i++) {
         const isWin = rand() < winRate
-        if (isWin) {
-          equity += avgGain
-          grossProfit += avgGain
-          totalWins++
-          curWinStreak++
-          maxWinStreak = Math.max(maxWinStreak, curWinStreak)
+        const delta = isWin ? pickSize(winPool, winMean, avgGain) : -pickSize(lossPool, lossMean, avgLoss)
+        equity += delta
+        if (delta > 0) {
+          grossProfit += delta
           curLossStreak = 0
-        } else {
-          equity -= avgLoss
-          grossLoss += avgLoss
-          totalLosses++
+        } else if (delta < 0) {
+          grossLoss += -delta
           curLossStreak++
           maxLossStreak = Math.max(maxLossStreak, curLossStreak)
-          curWinStreak = 0
+        } else {
+          curLossStreak = 0
         }
+        peak = Math.max(peak, equity)
+        maxDd = Math.max(maxDd, peak > 0 ? ((peak - equity) / peak) * 100 : 0)
         path.push(equity)
       }
       paths.push(path)
       finals.push(equity)
-      sumMaxWinStreak += maxWinStreak
-      sumMaxLossStreak += maxLossStreak
-      sumProfitFactor += grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 5 : 0
+      maxDrawdowns.push(maxDd)
+      profitFactors.push(grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Number.POSITIVE_INFINITY : 0)
+      maxLossStreaks.push(maxLossStreak)
     }
 
+    const percentile = (sorted: number[], p: number) => {
+      if (!sorted.length) return 0
+      const idx = (sorted.length - 1) * p
+      const lo = Math.floor(idx)
+      const hi = Math.ceil(idx)
+      if (lo === hi) return sorted[lo]!
+      return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo)
+    }
+    const steps = tradesPerSim + 1
+    const band = (p: number) => {
+      const out = new Array<number>(steps)
+      for (let i = 0; i < steps; i++) {
+        const col = paths.map((path) => path[i]!).sort((a, b) => a - b)
+        out[i] = percentile(col, p)
+      }
+      return out
+    }
+    const p05 = band(0.05)
+    const p25 = band(0.25)
+    const medianPath = band(0.5)
+    const p75 = band(0.75)
+    const p95 = band(0.95)
+    const sortedFinals = [...finals].sort((a, b) => a - b)
     const avgFinal = finals.reduce((a, b) => a + b, 0) / finals.length
-    const maxFinal = Math.max(...finals)
-    const minFinal = Math.min(...finals)
-    const avgProfitFactor = sumProfitFactor / nSim
-    const avgMaxWinStreak = sumMaxWinStreak / nSim
-    const avgMaxLossStreak = sumMaxLossStreak / nSim
+    const medianFinal = percentile(sortedFinals, 0.5)
+    const p05Final = percentile(sortedFinals, 0.05)
+    const p95Final = percentile(sortedFinals, 0.95)
+    const chanceOfProfit = (finals.filter((v) => v > startBalance).length / finals.length) * 100
+    const medianDrawdown = percentile([...maxDrawdowns].sort((a, b) => a - b), 0.5)
+    const sortedPf = [...profitFactors].sort((a, b) => a - b)
+    const medianPf = percentile(sortedPf, 0.5)
+    const medianLossStreak = percentile([...maxLossStreaks].sort((a, b) => a - b), 0.5)
 
     destroyChart('mc')
     const axisColor = sxaAxisLabelColor(root)
@@ -2784,15 +3222,46 @@ export function initAnalyticsPage(
     }
     if (canvas) {
       const labels = Array.from({ length: tradesPerSim + 1 }, (_, i) => i)
-      const datasets = paths.map((path, i) => ({
-        label: `Simulation ${i + 1}`,
-        data: path,
-        borderColor: MC_PALETTE[i % MC_PALETTE.length],
-        borderWidth: 1.5,
+      const appRoot = root.closest('#sx-app-root') ?? document.getElementById('sx-app-root')
+      const dark = appRoot?.getAttribute('data-dashboard-theme') === 'dark'
+      const ink = dark ? '#e7e4de' : '#2a2e34'
+      const bandOuter = dark ? 'rgba(231,228,222,0.14)' : 'rgba(42,46,52,0.10)'
+      const bandInner = dark ? 'rgba(231,228,222,0.30)' : 'rgba(42,46,52,0.18)'
+      const sampleInk = dark ? 'rgba(231,228,222,0.32)' : 'rgba(42,46,52,0.22)'
+      const tipInk = dark ? '#b7bcc6' : '#5c6370'
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const datasets: any[] = []
+      const sampleCount = Math.min(8, paths.length)
+      const sampleStep = Math.max(1, Math.floor(paths.length / sampleCount))
+      for (let s = 0; s < sampleCount; s++) {
+        datasets.push({
+          data: paths[Math.min(paths.length - 1, s * sampleStep)],
+          borderColor: sampleInk,
+          borderWidth: 1,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          order: 3,
+        })
+      }
+      const bandLine = (data: number[], role: string, label: string, fill: false | string, background: string, tipColor: string) => ({
+        mcRole: role,
+        label,
+        data,
+        borderColor: role === 'median' ? ink : 'transparent',
+        borderWidth: role === 'median' ? 2.4 : 0,
         pointRadius: 0,
-        fill: false,
-        tension: 0.15,
-      }))
+        backgroundColor: background,
+        fill,
+        tension: 0,
+        order: role === 'median' ? 0 : 1,
+        tipColor,
+      })
+      datasets.push(bandLine(p95, 'p95', te('analytics.mc.p95'), false, 'transparent', tipInk))
+      datasets.push(bandLine(p05, 'p05', te('analytics.mc.p05'), '-1', bandOuter, tipInk))
+      datasets.push(bandLine(p75, 'p75', te('analytics.mc.p75'), false, 'transparent', tipInk))
+      datasets.push(bandLine(p25, 'p25', te('analytics.mc.p25'), '-1', bandInner, tipInk))
+      datasets.push(bandLine(medianPath, 'median', te('analytics.mc.median'), false, 'transparent', ink))
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       function mcExternalTooltip(context: any) {
         if (!tooltipPanel) return
@@ -2804,15 +3273,16 @@ export function initAnalyticsPage(
           tooltipPanel.classList.remove('sxa-mc-tooltip-panel--visible')
           return
         }
-        const points = [...tooltip.dataPoints].sort((a: any, b: any) => b.parsed.y - a.parsed.y)
+        const roleOrder = ['p95', 'p75', 'median', 'p25', 'p05']
+        const points = tooltip.dataPoints
+          .filter((p: any) => p.dataset?.mcRole)
+          .sort((a: any, b: any) => roleOrder.indexOf(a.dataset.mcRole) - roleOrder.indexOf(b.dataset.mcRole))
         const rows = points
           .map((p: any) => {
-            const dsIndex = p.datasetIndex
-            const color = MC_PALETTE[dsIndex % MC_PALETTE.length]
             return `<div class="sxa-mc-tip-row">
-              <span class="sxa-dot" style="background:${color}"></span>
-              <span class="sxa-mc-tip-lbl">${te('analytics.mc.simulationN', { n: dsIndex + 1 })}</span>
-              <span class="sxa-mc-tip-val">$${Number(p.parsed.y).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <span class="sxa-dot" style="background:${p.dataset.tipColor}"></span>
+              <span class="sxa-mc-tip-lbl">${p.dataset.label}</span>
+              <span class="sxa-mc-tip-val">$${Number(p.parsed.y).toLocaleString(activeLocaleTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>`
           })
           .join('')
@@ -2871,15 +3341,21 @@ export function initAnalyticsPage(
 
     const statsHost = root.querySelector<HTMLElement>('[data-sxa-mc-stats]')
     if (statsHost) {
+      const money = (n: number) => {
+        const digits = Math.abs(n) >= 1000 ? 0 : 2
+        return '$' + n.toLocaleString(activeLocaleTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+      }
+      const balanceColor = (n: number) => (n > startBalance ? GAIN : n < startBalance ? LOSS : 'inherit')
+      const pfText = Number.isFinite(medianPf) ? medianPf.toFixed(2) : '\u221e'
       statsHost.innerHTML = `
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.averageBalance')}</div><div class="sxa-s-value">$${avgFinal.toLocaleString(activeLocaleTag(), { maximumFractionDigits: 2 })}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.maxBalance')}</div><div class="sxa-s-value" style="color:${GAIN}">$${maxFinal.toLocaleString(activeLocaleTag(), { maximumFractionDigits: 2 })}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.minBalance')}</div><div class="sxa-s-value" style="color:${LOSS}">$${minFinal.toLocaleString(activeLocaleTag(), { maximumFractionDigits: 2 })}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.avgProfitFactor')}</div><div class="sxa-s-value">${avgProfitFactor.toFixed(2)}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.maxConsecutiveWins')}</div><div class="sxa-s-value" style="color:${GAIN}">${avgMaxWinStreak.toFixed(0)}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.maxConsecutiveLosses')}</div><div class="sxa-s-value" style="color:${LOSS}">${avgMaxLossStreak.toFixed(0)}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.totalWins')}</div><div class="sxa-s-value" style="color:${GAIN}">${totalWins.toLocaleString(activeLocaleTag())}</div></div>
-        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.totalLosses')}</div><div class="sxa-s-value" style="color:${LOSS}">${totalLosses.toLocaleString(activeLocaleTag())}</div></div>`
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.medianBalance')}</div><div class="sxa-s-value" style="color:${balanceColor(medianFinal)}">${money(medianFinal)}</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.averageBalance')}</div><div class="sxa-s-value">${money(avgFinal)}</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.p95')}</div><div class="sxa-s-value" style="color:${balanceColor(p95Final)}">${money(p95Final)}</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.p05')}</div><div class="sxa-s-value" style="color:${balanceColor(p05Final)}">${money(p05Final)}</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.chanceOfProfit')}</div><div class="sxa-s-value" style="color:${chanceOfProfit >= 50 ? GAIN : LOSS}">${chanceOfProfit.toFixed(1)}%</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.medianDrawdown')}</div><div class="sxa-s-value" style="color:${medianDrawdown > 0 ? LOSS : 'inherit'}">${medianDrawdown > 0 ? '-' : ''}${medianDrawdown.toFixed(1)}%</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.avgProfitFactor')}</div><div class="sxa-s-value">${pfText}</div></div>
+        <div class="sxa-sim-stat"><div class="sxa-s-label">${te('analytics.mc.typicalLossStreak')}</div><div class="sxa-s-value" style="color:${medianLossStreak > 0 ? LOSS : 'inherit'}">${medianLossStreak.toFixed(0)}</div></div>`
     }
   }
 
@@ -2897,9 +3373,26 @@ export function initAnalyticsPage(
     ]
   }
 
-  /** Replays trades capping every winner at `targetR` (as if a take-profit sat there);
-   * losers are unaffected since a different exit target doesn't change how a loser plays
-   * out. The "current" scenario reproduces the actual realized result exactly. */
+  function simInk(): string {
+    const app = root.closest('#sx-app-root') ?? document.getElementById('sx-app-root')
+    return app?.getAttribute('data-dashboard-theme') === 'dark' ? '#e7e4de' : '#2a2e34'
+  }
+
+  function distinctCell(val: number, best: number, worst: number, format: (v: number) => string) {
+    return best !== worst && val === best ? `<span class="sxa-best-cell">${format(val)}</span>` : format(val)
+  }
+
+  function deltaText(profit: number, base: number, isCurrent: boolean) {
+    if (isCurrent) return '\u2014'
+    const d = profit - base
+    if (Math.abs(d) < 0.005) return fmtPlain(0)
+    const color = d > 0 ? GAIN : LOSS
+    return `<span style="color:${color}">${d > 0 ? '+' : ''}${fmtPlain(d)}</span>`
+  }
+
+  /** Replays a take-profit at `targetR`. When the trade's own price path reached that
+   * target before the real exit, it books the target. Otherwise the real result stands.
+   * Trades with no path data only shrink winners that already closed beyond the target. */
   function computeRRScenario(trades: SxaTrade[], targetR: number, isCurrent: boolean) {
     const startingBalance = opts.getStartingBalance()
     let equity = startingBalance
@@ -2910,14 +3403,22 @@ export function initAnalyticsPage(
     let grossProfit = 0
     let grossLoss = 0
     let wins = 0
+    let hits = 0
+    let priced = 0
 
     for (const t of trades) {
-      const r = t.returnR
-      let effectiveR = r ?? 0
+      let effectiveR = t.returnR ?? 0
       let dollar = t.pnl
-      if (!isCurrent && r != null && r > 0) {
-        effectiveR = Math.min(r, targetR)
-        dollar = effectiveR * (Math.abs(t.pnl) / Math.max(r, 0.0001))
+      if (!isCurrent && t.returnR != null && t.returnR !== 0) {
+        const riskDollar = Math.abs(t.pnl / t.returnR)
+        const mfe = mfeRCache.get(t.id)
+        const reached = mfe != null ? mfe >= targetR : t.pnl > 0 && t.returnR > targetR
+        if (mfe != null) priced++
+        if (reached) {
+          effectiveR = targetR
+          dollar = targetR * riskDollar
+          hits++
+        }
       }
       cumR += effectiveR
       cumRSeries.push(cumR)
@@ -2927,7 +3428,7 @@ export function initAnalyticsPage(
       if (dollar > 0) {
         grossProfit += dollar
         wins++
-      } else {
+      } else if (dollar < 0) {
         grossLoss += Math.abs(dollar)
       }
     }
@@ -2935,7 +3436,8 @@ export function initAnalyticsPage(
     const winRate = trades.length ? (wins / trades.length) * 100 : 0
     const profit = equity - startingBalance
     const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0
-    return { cumRSeries, winRate, profit, profitFactor, avgDrawdown: maxDD }
+    const avgR = trades.length ? cumR / trades.length : 0
+    return { cumRSeries, winRate, profit, profitFactor, avgDrawdown: maxDD, avgR, hits, priced }
   }
 
   function fmtRR(v: number): string {
@@ -2950,7 +3452,7 @@ export function initAnalyticsPage(
         (c, i) => `
       <button type="button" class="sxa-rr-chip${c.active ? ' sxa-rr-chip--active' : ''}${c.isCurrent ? ' sxa-rr-chip--current' : ''}" data-sxa-rr-chip="${i}" style="${c.active ? `border-color:${c.color}; background:${c.color}18;` : ''}">
         <span class="sxa-rr-chip-dot" style="background:${c.color}"></span>
-        ${fmtRR(c.value)}${c.isCurrent ? ' (Current RR)' : ''}
+        ${fmtRR(c.value)}${c.isCurrent ? ` ${te('analytics.currentRR')}` : ''}
       </button>`,
       )
       .join('')
@@ -2963,36 +3465,46 @@ export function initAnalyticsPage(
 
     destroyChart('rrMulti')
     const axisColor = sxaAxisLabelColor(root)
+    const ink = simInk()
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-rr-multi-canvas]')
-    if (canvas) {
+    if (canvas && scenarios.length) {
       const maxLen = Math.max(1, ...scenarios.map((s) => s.cumRSeries.length))
-      const labels: (string | number)[] = ['']
-      for (let i = 1; i < maxLen; i++) labels.push(i)
+      const labels = Array.from({ length: maxLen }, (_, i) => String(i))
+      const showPoints = maxLen <= 12
       charts.rrMulti = new Chart(canvas, {
         type: 'line',
         plugins: [sxAxisLinePlugin],
         data: {
           labels,
           datasets: scenarios.map((s) => ({
+            label: s.chip.isCurrent ? te('analytics.current') : `${fmtRR(s.chip.value)}R`,
             data: s.cumRSeries,
-            borderColor: s.chip.color,
-            borderWidth: s.chip.isCurrent ? 2.5 : 2,
-            pointRadius: 0,
+            borderColor: s.chip.isCurrent ? ink : s.chip.color,
+            borderWidth: s.chip.isCurrent ? 2.6 : 1.75,
+            pointRadius: showPoints ? 3 : 0,
+            pointHoverRadius: 4,
+            pointBackgroundColor: s.chip.isCurrent ? ink : s.chip.color,
             fill: false,
-            tension: 0.25,
+            tension: 0,
           })),
         },
         options: {
           responsive: true,
-          plugins: { legend: { display: false } },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => te('analytics.mc.tradeN', { n: items[0]?.label ?? '0' }),
+                label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(2)}R`,
+              },
+            },
+          },
           scales: {
             y: {
+              title: { display: true, text: 'Cumulative R', color: axisColor, font: { size: 11 } },
               ticks: { font: { family: 'IBM Plex Mono', size: 10.5 }, color: axisColor },
-              grid: {
-                color: sxaFaintGridColor(root),
-                lineWidth: 1,
-                drawTicks: false,
-              },
+              grid: { color: sxaFaintGridColor(root), lineWidth: 1, drawTicks: false },
               border: { display: false, dash: [2, 6] },
             },
             x: { ticks: { font: { size: 10 }, color: axisColor, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { display: false } },
@@ -3001,22 +3513,33 @@ export function initAnalyticsPage(
       })
     }
 
+    const current = scenarios.find((s) => s.chip.isCurrent)
+    const baseProfit = current?.profit ?? 0
+    const pfScore = (v: number) => (Number.isFinite(v) ? v : 1e9)
     const bestWinRate = scenarios.length ? Math.max(...scenarios.map((s) => s.winRate)) : 0
+    const worstWinRate = scenarios.length ? Math.min(...scenarios.map((s) => s.winRate)) : 0
     const bestProfit = scenarios.length ? Math.max(...scenarios.map((s) => s.profit)) : 0
-    const bestPF = scenarios.length ? Math.max(...scenarios.map((s) => (isFinite(s.profitFactor) ? s.profitFactor : -Infinity))) : 0
+    const worstProfit = scenarios.length ? Math.min(...scenarios.map((s) => s.profit)) : 0
+    const bestPF = scenarios.length ? Math.max(...scenarios.map((s) => pfScore(s.profitFactor))) : 0
+    const worstPF = scenarios.length ? Math.min(...scenarios.map((s) => pfScore(s.profitFactor))) : 0
     const bestDD = scenarios.length ? Math.min(...scenarios.map((s) => s.avgDrawdown)) : 0
-
-    const cell = (val: number, isBest: boolean, formatter: (v: number) => string) => (isBest ? `<span class="sxa-best-cell">${formatter(val)}</span>` : formatter(val))
+    const worstDD = scenarios.length ? Math.max(...scenarios.map((s) => s.avgDrawdown)) : 0
+    const bestAvgR = scenarios.length ? Math.max(...scenarios.map((s) => s.avgR)) : 0
+    const worstAvgR = scenarios.length ? Math.min(...scenarios.map((s) => s.avgR)) : 0
+    const fmtPf = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : '\u221e')
 
     const rows = scenarios
       .map(
         (s) => `
       <tr class="${s.chip.isCurrent ? 'sxa-current-row' : ''}">
-        <td><div class="sxa-rr-row-label"><span class="sxa-dot" style="background:${s.chip.color}"></span>${fmtRR(s.chip.value)}${s.chip.isCurrent ? ` <span class="sxa-rr-row-current">${te('analytics.currentRR')}</span>` : ''}</div></td>
-        <td>${cell(s.winRate, s.winRate === bestWinRate, (v) => v.toFixed(0) + '%')}</td>
-        <td>${cell(s.profit, s.profit === bestProfit, (v) => fmtPlain(v))}</td>
-        <td>${cell(s.profitFactor, s.profitFactor === bestPF, (v) => (isFinite(v) ? v.toFixed(2) : '\u221e'))}</td>
-        <td>${cell(s.avgDrawdown, s.avgDrawdown === bestDD, (v) => v.toFixed(1) + '%')}</td>
+        <td><div class="sxa-rr-row-label"><span class="sxa-dot" style="background:${s.chip.isCurrent ? ink : s.chip.color}"></span>${fmtRR(s.chip.value)}${s.chip.isCurrent ? ` <span class="sxa-rr-row-current">${te('analytics.currentRR')}</span>` : ''}</div></td>
+        <td>${distinctCell(s.avgR, bestAvgR, worstAvgR, (v) => v.toFixed(2))}</td>
+        <td>${distinctCell(s.winRate, bestWinRate, worstWinRate, (v) => v.toFixed(0) + '%')}</td>
+        <td>${distinctCell(s.profit, bestProfit, worstProfit, (v) => fmtPlain(v))}</td>
+        <td>${deltaText(s.profit, baseProfit, s.chip.isCurrent)}</td>
+        <td>${distinctCell(pfScore(s.profitFactor), bestPF, worstPF, () => fmtPf(s.profitFactor))}</td>
+        <td>${distinctCell(s.avgDrawdown, bestDD, worstDD, (v) => v.toFixed(1) + '%')}</td>
+        <td>${s.chip.isCurrent ? '\u2014' : String(s.hits)}</td>
       </tr>`,
       )
       .join('')
@@ -3024,18 +3547,25 @@ export function initAnalyticsPage(
     const table = root.querySelector<HTMLElement>('[data-sxa-rr-results-table]')
     if (table) {
       table.innerHTML = `
-        <thead><tr><th>${te('analytics.avgR')}</th><th>${te('analytics.winRate')}</th><th>${te('analytics.profit')}</th><th>${te('analytics.profitFactor')}</th><th>${te('analytics.avgDrawdown')}</th></tr></thead>
+        <thead><tr><th>${te('analytics.rrTarget')}</th><th>${te('analytics.avgR')}</th><th>${te('analytics.winRate')}</th><th>${te('analytics.profit')}</th><th>${te('analytics.vsCurrent')}</th><th>${te('analytics.profitFactor')}</th><th>${te('analytics.avgDrawdown')}</th><th>${te('analytics.hitTarget')}</th></tr></thead>
         <tbody>${rows}</tbody>`
     }
 
     const bestLine = root.querySelector<HTMLElement>('[data-sxa-rr-best-line]')
     if (bestLine) {
       const presetScenarios = scenarios.filter((s) => !s.chip.isCurrent)
-      if (presetScenarios.length) {
-        const best = presetScenarios.reduce((a, b) => (isFinite(b.profitFactor) && b.profitFactor > a.profitFactor ? b : a))
-        bestLine.innerHTML = translate('analytics.bestRRLine', { value: `<strong style="color:${best.chip.color}">${best.chip.value.toFixed(1)}</strong>` })
-      } else {
+      if (!presetScenarios.length) {
         bestLine.textContent = ''
+      } else {
+        const best = presetScenarios.reduce((a, b) => (b.profit > a.profit ? b : a))
+        if (!current || best.profit <= current.profit + 0.005) {
+          bestLine.textContent = te('analytics.rrActualBest')
+        } else {
+          bestLine.innerHTML = translate('analytics.bestRRLine', {
+            value: `<strong style="color:${best.chip.color}">${fmtRR(best.chip.value)}R</strong>`,
+            delta: `<strong>${fmtPlain(best.profit - current.profit)}</strong>`,
+          })
+        }
       }
     }
   }
@@ -3074,6 +3604,7 @@ export function initAnalyticsPage(
     let grossLoss = 0
     let wins = 0
     let flipped = 0
+    let winnersCut = 0
     let evaluable = 0
     const stopFactor = 1 - reductionPct / 100
 
@@ -3086,11 +3617,11 @@ export function initAnalyticsPage(
         if (maeR != null && t.returnR != null) {
           evaluable++
           if (maeR >= stopFactor) {
-            // The tighter stop would have been touched before the trade's real exit.
             const dollarPerR = t.returnR !== 0 ? Math.abs(t.pnl / t.returnR) : Math.abs(t.pnl)
             dollar = -stopFactor * dollarPerR
             effectiveR = -stopFactor
             flipped++
+            if (t.pnl > 0) winnersCut++
           }
         }
       }
@@ -3111,7 +3642,7 @@ export function initAnalyticsPage(
     const winRate = trades.length ? (wins / trades.length) * 100 : 0
     const profit = equity - startingBalance
     const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0
-    return { cumRSeries, winRate, profit, profitFactor, avgDrawdown: maxDD, flipped, evaluable }
+    return { cumRSeries, winRate, profit, profitFactor, avgDrawdown: maxDD, flipped, winnersCut, evaluable }
   }
 
   function renderSlChipRow() {
@@ -3136,36 +3667,46 @@ export function initAnalyticsPage(
 
     destroyChart('slMulti')
     const axisColor = sxaAxisLabelColor(root)
+    const ink = simInk()
     const canvas = root.querySelector<HTMLCanvasElement>('[data-sxa-sl-multi-canvas]')
-    if (canvas) {
+    if (canvas && scenarios.length) {
       const maxLen = Math.max(1, ...scenarios.map((s) => s.cumRSeries.length))
-      const labels: (string | number)[] = ['']
-      for (let i = 1; i < maxLen; i++) labels.push(i)
+      const labels = Array.from({ length: maxLen }, (_, i) => String(i))
+      const showPoints = maxLen <= 12
       charts.slMulti = new Chart(canvas, {
         type: 'line',
         plugins: [sxAxisLinePlugin],
         data: {
           labels,
           datasets: scenarios.map((s) => ({
+            label: s.chip.isCurrent ? te('analytics.current') : `\u2212${s.chip.value.toFixed(0)}%`,
             data: s.cumRSeries,
-            borderColor: s.chip.color,
-            borderWidth: s.chip.isCurrent ? 2.5 : 2,
-            pointRadius: 0,
+            borderColor: s.chip.isCurrent ? ink : s.chip.color,
+            borderWidth: s.chip.isCurrent ? 2.6 : 1.75,
+            pointRadius: showPoints ? 3 : 0,
+            pointHoverRadius: 4,
+            pointBackgroundColor: s.chip.isCurrent ? ink : s.chip.color,
             fill: false,
-            tension: 0.25,
+            tension: 0,
           })),
         },
         options: {
           responsive: true,
-          plugins: { legend: { display: false } },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => te('analytics.mc.tradeN', { n: items[0]?.label ?? '0' }),
+                label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(2)}R`,
+              },
+            },
+          },
           scales: {
             y: {
+              title: { display: true, text: 'Cumulative R', color: axisColor, font: { size: 11 } },
               ticks: { font: { family: 'IBM Plex Mono', size: 10.5 }, color: axisColor },
-              grid: {
-                color: sxaFaintGridColor(root),
-                lineWidth: 1,
-                drawTicks: false,
-              },
+              grid: { color: sxaFaintGridColor(root), lineWidth: 1, drawTicks: false },
               border: { display: false, dash: [2, 6] },
             },
             x: { ticks: { font: { size: 10 }, color: axisColor, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { display: false } },
@@ -3174,22 +3715,31 @@ export function initAnalyticsPage(
       })
     }
 
+    const current = scenarios.find((s) => s.chip.isCurrent)
+    const baseProfit = current?.profit ?? 0
+    const pfScore = (v: number) => (Number.isFinite(v) ? v : 1e9)
     const bestWinRate = scenarios.length ? Math.max(...scenarios.map((s) => s.winRate)) : 0
+    const worstWinRate = scenarios.length ? Math.min(...scenarios.map((s) => s.winRate)) : 0
     const bestProfit = scenarios.length ? Math.max(...scenarios.map((s) => s.profit)) : 0
-    const bestPF = scenarios.length ? Math.max(...scenarios.map((s) => (isFinite(s.profitFactor) ? s.profitFactor : -Infinity))) : 0
+    const worstProfit = scenarios.length ? Math.min(...scenarios.map((s) => s.profit)) : 0
+    const bestPF = scenarios.length ? Math.max(...scenarios.map((s) => pfScore(s.profitFactor))) : 0
+    const worstPF = scenarios.length ? Math.min(...scenarios.map((s) => pfScore(s.profitFactor))) : 0
     const bestDD = scenarios.length ? Math.min(...scenarios.map((s) => s.avgDrawdown)) : 0
-
-    const cell = (val: number, isBest: boolean, formatter: (v: number) => string) => (isBest ? `<span class="sxa-best-cell">${formatter(val)}</span>` : formatter(val))
+    const worstDD = scenarios.length ? Math.max(...scenarios.map((s) => s.avgDrawdown)) : 0
+    const fmtPf = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : '\u221e')
 
     const rows = scenarios
       .map(
         (s) => `
       <tr class="${s.chip.isCurrent ? 'sxa-current-row' : ''}">
-        <td><div class="sxa-rr-row-label"><span class="sxa-dot" style="background:${s.chip.color}"></span>${s.chip.isCurrent ? `${te('analytics.current')} <span class="sxa-rr-row-current">${te('analytics.noChange')}</span>` : te('analytics.stopReducedBy', { pct: s.chip.value.toFixed(0) })}</div></td>
-        <td>${cell(s.winRate, s.winRate === bestWinRate, (v) => v.toFixed(0) + '%')}</td>
-        <td>${cell(s.profit, s.profit === bestProfit, (v) => fmtPlain(v))}</td>
-        <td>${cell(s.profitFactor, s.profitFactor === bestPF, (v) => (isFinite(v) ? v.toFixed(2) : '\u221e'))}</td>
-        <td>${cell(s.avgDrawdown, s.avgDrawdown === bestDD, (v) => v.toFixed(1) + '%')}</td>
+        <td><div class="sxa-rr-row-label"><span class="sxa-dot" style="background:${s.chip.isCurrent ? ink : s.chip.color}"></span>${s.chip.isCurrent ? `${te('analytics.current')} <span class="sxa-rr-row-current">${te('analytics.noChange')}</span>` : te('analytics.stopReducedBy', { pct: s.chip.value.toFixed(0) })}</div></td>
+        <td>${distinctCell(s.winRate, bestWinRate, worstWinRate, (v) => v.toFixed(0) + '%')}</td>
+        <td>${distinctCell(s.profit, bestProfit, worstProfit, (v) => fmtPlain(v))}</td>
+        <td>${deltaText(s.profit, baseProfit, s.chip.isCurrent)}</td>
+        <td>${distinctCell(pfScore(s.profitFactor), bestPF, worstPF, () => fmtPf(s.profitFactor))}</td>
+        <td>${distinctCell(s.avgDrawdown, bestDD, worstDD, (v) => v.toFixed(1) + '%')}</td>
+        <td>${s.chip.isCurrent ? '\u2014' : String(s.flipped)}</td>
+        <td>${s.chip.isCurrent ? '\u2014' : String(s.winnersCut)}</td>
       </tr>`,
       )
       .join('')
@@ -3197,20 +3747,29 @@ export function initAnalyticsPage(
     const table = root.querySelector<HTMLElement>('[data-sxa-sl-results-table]')
     if (table) {
       table.innerHTML = `
-        <thead><tr><th>${te('analytics.stopReduction')}</th><th>${te('analytics.winRate')}</th><th>${te('analytics.profit')}</th><th>${te('analytics.profitFactor')}</th><th>${te('analytics.avgDrawdown')}</th></tr></thead>
+        <thead><tr><th>${te('analytics.stopReduction')}</th><th>${te('analytics.winRate')}</th><th>${te('analytics.profit')}</th><th>${te('analytics.vsCurrent')}</th><th>${te('analytics.profitFactor')}</th><th>${te('analytics.avgDrawdown')}</th><th>${te('analytics.stoppedEarly')}</th><th>${te('analytics.winnersCut')}</th></tr></thead>
         <tbody>${rows}</tbody>`
     }
 
     const bestLine = root.querySelector<HTMLElement>('[data-sxa-sl-best-line]')
     if (bestLine) {
+      const withPrice = trades.filter((t) => maeRCache.get(t.id) != null).length
       const presetScenarios = scenarios.filter((s) => !s.chip.isCurrent)
-      if (presetScenarios.length) {
-        const best = presetScenarios.reduce((a, b) => (isFinite(b.profitFactor) && b.profitFactor > a.profitFactor ? b : a))
-        bestLine.innerHTML = best.chip.value === 0
-          ? ''
-          : translate('analytics.bestStopLine', { value: `<strong style="color:${best.chip.color}">${best.chip.value.toFixed(0)}%</strong>` })
-      } else {
+      if (!presetScenarios.length) {
         bestLine.textContent = ''
+      } else if (!withPrice) {
+        bestLine.textContent = te('analytics.slNoPrice')
+      } else {
+        const best = presetScenarios.reduce((a, b) => (b.profit > a.profit ? b : a))
+        if (!current || best.profit <= current.profit + 0.005) {
+          bestLine.textContent = te('analytics.slActualBest')
+        } else {
+          bestLine.innerHTML = translate('analytics.bestStopLine', {
+            value: `<strong style="color:${best.chip.color}">${best.chip.value.toFixed(0)}%</strong>`,
+            delta: `<strong>${fmtPlain(best.profit - current.profit)}</strong>`,
+            count: String(best.flipped),
+          })
+        }
       }
     }
 
@@ -3270,7 +3829,8 @@ export function initAnalyticsPage(
     if (!calInitialized) {
       calInitialized = true
       const latest = trades.length ? trades.reduce((a, b) => (b.entryTimeMs > a.entryTimeMs ? b : a)) : null
-      calDate = latest ? new Date(latest.entryTimeMs) : new Date()
+      const stamp = latest ? new Date(latest.entryTimeMs) : new Date()
+      calDate = new Date(Date.UTC(stamp.getUTCFullYear(), stamp.getUTCMonth(), 1))
     }
     renderCalendar(trades)
   }
@@ -3609,12 +4169,16 @@ export function initAnalyticsPage(
       return
     }
     if (t.closest('[data-sxa-cal-prev]')) {
-      calDate = calView === 'month' ? new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1) : new Date(calDate.getFullYear() - 1, 0, 1)
+      const y = calDate.getUTCFullYear()
+      const m = calDate.getUTCMonth()
+      calDate = calView === 'month' ? new Date(Date.UTC(y, m - 1, 1)) : new Date(Date.UTC(y - 1, 0, 1))
       renderCalendar(getFilteredTrades())
       return
     }
     if (t.closest('[data-sxa-cal-next]')) {
-      calDate = calView === 'month' ? new Date(calDate.getFullYear(), calDate.getMonth() + 1, 1) : new Date(calDate.getFullYear() + 1, 0, 1)
+      const y = calDate.getUTCFullYear()
+      const m = calDate.getUTCMonth()
+      calDate = calView === 'month' ? new Date(Date.UTC(y, m + 1, 1)) : new Date(Date.UTC(y + 1, 0, 1))
       renderCalendar(getFilteredTrades())
       return
     }

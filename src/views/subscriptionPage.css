@@ -1654,3 +1654,26 @@ body.sx-checkout-open {
 #sx-app-root[data-dashboard-theme='dark'] .sx-sub-table td {
   border-top-color: #2a2a2a;
 }
+
+/* Razorpay hosted checkout: its window replaces our payment fields */
+.sx-checkout.is-hosted [data-sx-checkout-pay-section] {
+  display: none;
+}
+
+.sx-checkout__hosted,
+.sx-checkout__inr {
+  margin: 0.8rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #475569;
+}
+
+.sx-checkout__hosted i {
+  margin-right: 0.4rem;
+  color: #4f46e5;
+}
+
+.sx-checkout__inr {
+  font-weight: 700;
+  color: #1e293b;
+}

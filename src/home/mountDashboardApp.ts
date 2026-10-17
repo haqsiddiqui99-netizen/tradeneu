@@ -96,42 +96,42 @@ function sxEquityTooltipHandler(context: { chart: Chart; tooltip: TooltipModel<'
   tipEl.style.top = `${posY + tooltip.caretY}px`
 }
 
-const SX_EQUITY_GAIN = '#6d5ce8'
+const SX_EQUITY_GAIN = '#2a2e34'
 const SX_EQUITY_LOSS = '#d2544a'
 const SX_EQUITY_ZERO = '#9aa1ac'
-const SX_VIOLET = '#c084fc'
-const SX_VIOLET_BAR = '#a855f7'
-const SX_VIOLET_LOSS = '#f0abfc'
+const SX_INK = '#e7e4de'
+const SX_INK_BAR = '#d9d6d0'
+const SX_INK_LOSS = '#e7a8a2'
 
 function sxDashIsDark(): boolean {
   return document.getElementById('sx-app-root')?.getAttribute('data-dashboard-theme') === 'dark'
 }
 
 function sxEquityGain(): string {
-  return sxDashIsDark() ? SX_VIOLET : SX_EQUITY_GAIN
+  return sxDashIsDark() ? SX_INK : SX_EQUITY_GAIN
 }
 
 function sxEquityLoss(): string {
-  return sxDashIsDark() ? SX_VIOLET_LOSS : SX_EQUITY_LOSS
+  return sxDashIsDark() ? SX_INK_LOSS : SX_EQUITY_LOSS
 }
 
 function sxDashBarColor(): string {
-  return sxDashIsDark() ? SX_VIOLET_BAR : SX_EQUITY_GAIN
+  return sxDashIsDark() ? SX_INK_BAR : SX_EQUITY_GAIN
 }
 
-/** Area under the equity line. Dark stays a single violet wash. Light splits
- *  violet above zero and rose below it, so a profit month and a loss month read apart. */
+/** Area under the equity line. Dark stays a single warm wash. Light splits
+ *  charcoal above zero and rose below it, so a profit month and a loss month read apart. */
 function sxEquityAreaFill(chart: Chart): string | CanvasGradient {
-  if (sxDashIsDark()) return 'rgba(192, 132, 252, 0.28)'
+  if (sxDashIsDark()) return 'rgba(231, 228, 222, 0.22)'
   const scale = chart.scales?.y
   const area = chart.chartArea
-  if (!scale || !area || area.bottom <= area.top) return 'rgba(109, 92, 232, 0.22)'
+  if (!scale || !area || area.bottom <= area.top) return 'rgba(42, 46, 52, 0.16)'
   const zero = scale.getPixelForValue(0)
   const span = area.bottom - area.top
   const stop = Math.min(1, Math.max(0, (zero - area.top) / span))
   const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom)
-  gradient.addColorStop(0, 'rgba(109, 92, 232, 0.32)')
-  gradient.addColorStop(stop, 'rgba(109, 92, 232, 0.06)')
+  gradient.addColorStop(0, 'rgba(42, 46, 52, 0.22)')
+  gradient.addColorStop(stop, 'rgba(42, 46, 52, 0.04)')
   if (stop < 0.999) {
     gradient.addColorStop(Math.min(1, stop + 0.001), 'rgba(210, 84, 74, 0.06)')
     gradient.addColorStop(1, 'rgba(210, 84, 74, 0.28)')
@@ -141,7 +141,7 @@ function sxEquityAreaFill(chart: Chart): string | CanvasGradient {
 
 function sxDashGridColor(zero: boolean): string {
   if (!sxDashIsDark()) return zero ? '#9aa0ac' : '#d7dae1'
-  return zero ? 'rgba(246, 242, 251, 0.28)' : 'rgba(192, 132, 252, 0.16)'
+  return zero ? 'rgba(231, 228, 222, 0.28)' : 'rgba(231, 228, 222, 0.1)'
 }
 
 // Chart.js draws axis tick labels straight onto <canvas>, so they can't pick up CSS colors
@@ -155,7 +155,7 @@ function sxDashAxisLabelColor(): string {
 function sxEquityPointColor(values: (number | null)[], idx: number): string {
   const v = values[idx]
   if (typeof v !== 'number') return sxEquityGain()
-  if (v === 0) return sxDashIsDark() ? '#ddd6fe' : SX_EQUITY_ZERO
+  if (v === 0) return sxDashIsDark() ? '#c8c6c2' : SX_EQUITY_ZERO
   return v < 0 ? sxEquityLoss() : sxEquityGain()
 }
 
@@ -342,7 +342,7 @@ function syncActivityBarChart(
           {
             data: hours,
             backgroundColor: sxDashBarColor(),
-            borderRadius: 8,
+            borderRadius: 0,
             borderSkipped: false,
             barPercentage: 0.5,
             categoryPercentage: 0.7,
@@ -402,7 +402,7 @@ function syncActivityBarChart(
     chart.data.labels = labels
     chart.data.datasets[0]!.data = hours
     chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
-    chart.data.datasets[0]!.borderRadius = 8
+    chart.data.datasets[0]!.borderRadius = 0
     ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = fullLabels
     const yScale = chart.options.scales?.y as { suggestedMax?: number; ticks?: { stepSize?: number; color?: string } }
     if (yScale) {
@@ -446,10 +446,7 @@ function syncSymbolsBarChart(
             label: 'Wins',
             data: winValues,
             backgroundColor: sxDashBarColor(),
-            borderRadius: (ctx) => {
-              const lossesVal = Number(ctx.chart.data.datasets[1]?.data[ctx.dataIndex] ?? 0)
-              return lossesVal > 0 ? { topLeft: 6, bottomLeft: 6, topRight: 0, bottomRight: 0 } : 6
-            },
+            borderRadius: 0,
             borderSkipped: false,
             barThickness: 18,
             stack: 'trades',
@@ -458,10 +455,7 @@ function syncSymbolsBarChart(
             label: 'Losses',
             data: lossValues,
             backgroundColor: sxDashIsDark() ? 'rgba(246, 242, 251, 0.22)' : '#9ca3af',
-            borderRadius: (ctx) => {
-              const winsVal = Number(ctx.chart.data.datasets[0]?.data[ctx.dataIndex] ?? 0)
-              return winsVal > 0 ? { topLeft: 0, bottomLeft: 0, topRight: 6, bottomRight: 6 } : 6
-            },
+            borderRadius: 0,
             borderSkipped: false,
             barThickness: 18,
             stack: 'trades',
@@ -513,8 +507,10 @@ function syncSymbolsBarChart(
     chart.data.labels = labels
     chart.data.datasets[0]!.data = winValues
     chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
+    chart.data.datasets[0]!.borderRadius = 0
     chart.data.datasets[1]!.data = lossValues
     chart.data.datasets[1]!.backgroundColor = sxDashIsDark() ? 'rgba(246, 242, 251, 0.22)' : '#9ca3af'
+    chart.data.datasets[1]!.borderRadius = 0
     const xScale = chart.options.scales?.x as { suggestedMax?: number; ticks?: { stepSize?: number; color?: string } }
     if (xScale) {
       xScale.suggestedMax = suggestedMax
@@ -545,7 +541,7 @@ function syncWinRateBarChart(canvas: HTMLCanvasElement, points: { label: string;
           {
             data: values,
             backgroundColor: sxDashBarColor(),
-            borderRadius: 6,
+            borderRadius: 0,
             borderSkipped: false,
             barPercentage: 0.5,
             categoryPercentage: 0.7,
@@ -595,6 +591,7 @@ function syncWinRateBarChart(canvas: HTMLCanvasElement, points: { label: string;
     chart.data.labels = labels
     chart.data.datasets[0]!.data = values
     chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
+    chart.data.datasets[0]!.borderRadius = 0
     const yScale = chart.options.scales?.y as { ticks?: { color?: string } }
     if (yScale?.ticks) yScale.ticks.color = axisColor
     const xScale = chart.options.scales?.x as { ticks?: { color?: string } }
@@ -1209,6 +1206,10 @@ function writeDashTheme(mode: DashboardThemeMode) {
 }
 
 function applyDashTheme(appRoot: HTMLElement, mode: DashboardThemeMode) {
+  // Color and shadow transitions are for hover. While the theme attribute flips they
+  // interpolate between the two palettes, which reads as a blink. Hold them off until
+  // the new colors have painted, then turn them back on.
+  appRoot.classList.add('sx-theme-switching')
   appRoot.dataset.dashboardTheme = mode
   if (mode === 'dark') {
     appRoot.classList.add('dark')
@@ -1218,6 +1219,11 @@ function applyDashTheme(appRoot: HTMLElement, mode: DashboardThemeMode) {
   const themeLabel = mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
   appRoot.querySelectorAll<HTMLButtonElement>('.sx-dash-theme-icon-btn').forEach((btn) => {
     btn.setAttribute('aria-label', themeLabel)
+  })
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      appRoot.classList.remove('sx-theme-switching')
+    })
   })
 }
 
@@ -1484,12 +1490,9 @@ const DASH_NAV_KEYS: Record<DashNavKey, MessageKey> = {
   settings: 'nav.settings',
 }
 
-const DASH_GRID_ICON_SVG = `<svg class="sx-dash-side__ico sx-dash-side__ico--grid" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <rect x="3" y="3" width="7.5" height="7.5" rx="1.7"></rect>
-              <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.7"></rect>
-              <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.7"></rect>
-              <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.7"></rect>
-            </svg>`
+function sideIcon(body: string): string {
+  return `<svg class="sx-dash-side__ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+}
 
 function sideLinkHtml(
   key: DashNavKey,
@@ -1522,19 +1525,19 @@ function buildDashSidebarHtml(): string {
         </div>
 
         <nav class="sx-dash-side__nav">
-          ${sideLinkHtml('dashboard', 'fa-solid fa-table-cells-large', 'data-action="dashboard" data-testing-tab="dashboard"', true, DASH_GRID_ICON_SVG)}
-          ${sideLinkHtml('sessions', 'fa-solid fa-layer-group', 'data-testing-tab="sessions"')}
-          ${sideLinkHtml('trades', 'fa-solid fa-right-left', 'data-testing-tab="trades"')}
-          ${sideLinkHtml('analytics', 'fa-solid fa-chart-line', 'data-testing-tab="analytics"')}
-          ${sideLinkHtml('strategy', 'fa-solid fa-compass', 'data-action="strategy"')}
-          ${sideLinkHtml('billing', 'fa-solid fa-credit-card', 'data-action="billing"')}
+          ${sideLinkHtml('dashboard', '', 'data-action="dashboard" data-testing-tab="dashboard"', true, sideIcon('<rect x="3.5" y="3.5" width="17" height="17" rx="2.4"/><path d="M7.2 15.2 10.4 12l2.3 2 4.3-5"/>'))}
+          ${sideLinkHtml('sessions', '', 'data-testing-tab="sessions"', false, sideIcon('<path d="M12 4.2 20 8 12 11.8 4 8 12 4.2z"/><path d="m4 12 8 3.8L20 12"/><path d="m4 16 8 3.8L20 16"/>'))}
+          ${sideLinkHtml('trades', '', 'data-testing-tab="trades"', false, sideIcon('<path d="M7 18V7"/><path d="m4.4 9.4 2.6-2.6 2.6 2.6"/><path d="M17 6v11"/><path d="m14.4 14.6 2.6 2.6 2.6-2.6"/>'))}
+          ${sideLinkHtml('analytics', '', 'data-testing-tab="analytics"', false, sideIcon('<path d="M4 19h16"/><path d="M7 16V11M12 16V7M17 16v-4"/><path d="m6.2 12.2 4.2-3.4 2.6 1.8 4.6-4.2"/>'))}
+          ${sideLinkHtml('strategy', '', 'data-action="strategy"', false, sideIcon('<circle cx="6.2" cy="7" r="2.1"/><circle cx="17.2" cy="7" r="2.1"/><circle cx="12" cy="17.2" r="2.1"/><path d="m8 8.3 2.6 6.6M16 8.3 13.4 14.9"/>'))}
+          ${sideLinkHtml('billing', '', 'data-action="billing"', false, sideIcon('<path d="M7 3.6h10a1 1 0 0 1 1 1V20l-2-1.15L14 20l-2-1.15L10 20l-2-1.15L6 20V4.6a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3.2"/>'))}
         </nav>
 
         <div class="sx-dash-side__foot">
           <p class="sx-dash-side__section" data-i18n="nav.accountPages">${te('nav.accountPages')}</p>
-          ${sideLinkHtml('settings', 'fa-solid fa-gear', 'data-action="settings"')}
+          ${sideLinkHtml('settings', '', 'data-action="settings"', false, sideIcon('<path d="M4 8h8.5"/><circle cx="15.8" cy="8" r="2.15"/><path d="M18.2 8H20"/><path d="M4 16h3.2"/><circle cx="10.4" cy="16" r="2.15"/><path d="M12.8 16H20"/>'))}
           <button type="button" class="sx-dash-side__link" data-nav="logout">
-            <i class="fa-solid fa-arrow-right-from-bracket sx-dash-side__ico" aria-hidden="true"></i>
+            ${sideIcon('<path d="M10 6.8V5.4A1.4 1.4 0 0 1 11.4 4H18a1.4 1.4 0 0 1 1.4 1.4v13.2A1.4 1.4 0 0 1 18 20h-6.6a1.4 1.4 0 0 1-1.4-1.4v-1.4"/><path d="M13.2 12H3.8"/><path d="m6.4 9.2-2.8 2.8 2.8 2.8"/>')}
             <span data-i18n="nav.signOut">${te('nav.signOut')}</span>
           </button>
         </div>
@@ -2579,6 +2582,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       // "Manage plan" should land on the same Subscription tab the top-bar
       // Upgrade button opens, not a separate plans modal.
       onOpenSubscription: () => navigate({ view: 'settings', tab: 'subscription' }),
+      onPaid: (tier) => writeAccountTier(tier),
     })
   }
 
@@ -3320,7 +3324,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
 
   function sxSparkPointColor(points: number[], idx: number): string {
     const v = points[idx]
-    if (typeof v !== 'number' || v === 0) return sxDashIsDark() ? '#ddd6fe' : SX_EQUITY_ZERO
+    if (typeof v !== 'number' || v === 0) return sxDashIsDark() ? '#c8c6c2' : SX_EQUITY_ZERO
     return v < 0 ? sxEquityLoss() : sxEquityGain()
   }
 
@@ -3335,7 +3339,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const y1 = points[ctx.p1DataIndex]
     const isLoss = (typeof y0 === 'number' && y0 < 0) || (typeof y1 === 'number' && y1 < 0)
     if (isLoss) return sxDashIsDark() ? 'rgba(240, 171, 252, 0.22)' : 'rgba(210, 84, 74, 0.16)'
-    return sxDashIsDark() ? 'rgba(192, 132, 252, 0.28)' : 'rgba(109, 92, 232, 0.16)'
+    return sxDashIsDark() ? 'rgba(231, 228, 222, 0.22)' : 'rgba(42, 46, 52, 0.14)'
   }
 
   const sxSparkSelectionPlugin: Plugin<'line'> = {
@@ -3461,7 +3465,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
             {
               data: points,
               borderColor: sxEquityGain(),
-              backgroundColor: isDarkTheme ? 'rgba(192, 132, 252, 0.28)' : 'rgba(109, 92, 232, 0.16)',
+              backgroundColor: isDarkTheme ? 'rgba(231, 228, 222, 0.22)' : 'rgba(42, 46, 52, 0.14)',
               fill: { target: 'origin' },
               tension: 0.3,
               borderWidth: 1.75,
@@ -3550,7 +3554,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     if (dataset) {
       dataset.data = points
       dataset.borderColor = sxEquityGain()
-      dataset.backgroundColor = isDarkTheme ? 'rgba(192, 132, 252, 0.28)' : 'rgba(109, 92, 232, 0.16)'
+      dataset.backgroundColor = isDarkTheme ? 'rgba(231, 228, 222, 0.22)' : 'rgba(42, 46, 52, 0.14)'
       dataset.pointBackgroundColor = (ctx: any) => sxSparkPointColor(points, ctx.dataIndex)
       dataset.pointBorderColor = (ctx: any) => sxSparkPointColor(points, ctx.dataIndex)
       ;(dataset as any).segment = {

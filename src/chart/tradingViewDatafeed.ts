@@ -132,8 +132,6 @@ function catalogTypeToTv(category: AssetCategory): string {
 }
 
 function catalogExchange(asset: CatalogAsset): string {
-  if (asset.badge?.kind === 'broker') return asset.badge.label
-  if (asset.badge?.kind === 'pro') return asset.badge.sub ?? asset.badge.label
   return catalogMarketDataLabel(asset.symbol)
 }
 

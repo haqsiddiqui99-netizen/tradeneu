@@ -1,15 +1,35 @@
 import './billingPage.css'
 import type { AuthUser } from '../auth/authSession'
+import { resolveLegalPath } from '../appPaths'
 import {
+  completePlanPayment,
+  fetchGatewayInfo,
   fetchMyBilling,
+  formatInr,
+  payWithRazorpay,
+  syncAccountTierFromServer,
+  usdToInr,
   type BillingSubscription,
+  type GatewayInfo,
   type BillingTransaction,
   type MyBilling,
+  type PaymentInstrument,
 } from '../billing/billingApi'
+import { invoiceNumberFor, renderInvoicePdf } from '../../server/billing/invoicePdf.mjs'
 import type { AccountTier } from './mountSubscriptionPage'
+import { BILLING_CYCLES, CYCLE_LABELS, PLAN_HIGHLIGHTS, type BillingCycle } from './planCatalog'
+import {
+  baseCheckoutAmount,
+  calcTax,
+  formatMoney,
+  type CheckoutOrder,
+  type CheckoutPaymentMethod,
+  type CheckoutPlan,
+} from './subscriptionCheckout'
 import { onLocaleChange, t as translate, te } from '../i18n'
 
 type BillingAddress = {
+  id: string
   name: string
   company: string
   email: string
@@ -45,6 +65,8 @@ export type MountBillingPageOptions = {
   readTier: () => AccountTier
   getAuthUser: () => AuthUser | null
   onOpenSubscription: () => void
+  /** Called after the server accepts a payment so the rest of the desk picks up the plan. */
+  onPaid?: (tier: 'intermediate' | 'pro') => void
 }
 
 const ADDRESS_KEY = 'suplexity-billing-address-v1'
@@ -54,17 +76,23 @@ const PAY_KEY = 'suplexity-billing-pay-v1'
 const PAY_MODES: PayMode[] = ['credit', 'debit', 'netbanking', 'upi', 'autopay']
 const AUTOPAY_FROMS: AutopayFrom[] = ['credit', 'debit', 'upi', 'netbanking']
 
-const BANKS: Array<[string, string]> = [
-  ['sbi', 'State Bank of India'],
-  ['hdfc', 'HDFC Bank'],
-  ['icici', 'ICICI Bank'],
-  ['axis', 'Axis Bank'],
-  ['kotak', 'Kotak Mahindra Bank'],
-  ['yes', 'Yes Bank'],
-  ['pnb', 'Punjab National Bank'],
-  ['bob', 'Bank of Baroda'],
-  ['other', 'Other bank'],
+type BankOption = { id: string; name: string; mark: string; color: string; featured?: boolean }
+
+const BANKS: BankOption[] = [
+  { id: 'sbi', name: 'State Bank of India', mark: 'SBI', color: '#22409a', featured: true },
+  { id: 'hdfc', name: 'HDFC Bank', mark: 'HDFC', color: '#004c8f', featured: true },
+  { id: 'icici', name: 'ICICI Bank', mark: 'ICICI', color: '#b85c00', featured: true },
+  { id: 'axis', name: 'Axis Bank', mark: 'AXIS', color: '#97144d', featured: true },
+  { id: 'kotak', name: 'Kotak Mahindra Bank', mark: 'KMB', color: '#ed1c24' },
+  { id: 'yes', name: 'Yes Bank', mark: 'YES', color: '#0054a6' },
+  { id: 'pnb', name: 'Punjab National Bank', mark: 'PNB', color: '#a20a3a' },
+  { id: 'bob', name: 'Bank of Baroda', mark: 'BOB', color: '#f15a22' },
+  { id: 'other', name: 'Other bank', mark: 'BANK', color: '#475467' },
 ]
+
+function bankById(id: string): BankOption | undefined {
+  return BANKS.find((bank) => bank.id === id)
+}
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -100,20 +128,42 @@ function planName(tier: AccountTier): string {
   return translate('billing.plan.basic')
 }
 
-function readAddress(email: string): BillingAddress | null {
-  try {
-    const all = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? '{}') as Record<string, BillingAddress>
-    return all[email.toLowerCase()] ?? null
-  } catch {
-    return null
+function newAddressId(): string {
+  return `addr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+}
+
+function normalizeAddress(raw: unknown, index: number): BillingAddress | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Partial<BillingAddress>
+  const name = String(row.name ?? '').trim()
+  if (!name) return null
+  return {
+    id: String(row.id || `addr_legacy_${index}`),
+    name,
+    company: String(row.company ?? '').trim(),
+    email: String(row.email ?? '').trim(),
+    mobile: String(row.mobile ?? '').trim(),
+    address: String(row.address ?? '').trim(),
+    taxId: String(row.taxId ?? '').trim(),
   }
 }
 
-function writeAddress(email: string, address: BillingAddress | null): void {
+function readAddresses(email: string): BillingAddress[] {
   try {
-    const all = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? '{}') as Record<string, BillingAddress>
+    const all = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? '{}') as Record<string, unknown>
+    const raw = all[email.toLowerCase()]
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : []
+    return list.map(normalizeAddress).filter((row): row is BillingAddress => row !== null)
+  } catch {
+    return []
+  }
+}
+
+function writeAddresses(email: string, addresses: BillingAddress[]): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? '{}') as Record<string, unknown>
     const key = email.toLowerCase()
-    if (address) all[key] = address
+    if (addresses.length) all[key] = addresses
     else delete all[key]
     localStorage.setItem(ADDRESS_KEY, JSON.stringify(all))
   } catch {
@@ -193,24 +243,31 @@ function modeReady(mode: PayMode, prefs: PayPrefs, cards: SavedCard[]): boolean 
   return prefs.autopay
 }
 
+function payGlyph(body: string): string {
+  return `<svg class="sx-billing-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+}
+
+const CARD_GLYPH = payGlyph('<rect x="3" y="6" width="18" height="12" rx="2.2"/><path d="M3 10.2h18"/><rect x="6.1" y="13.1" width="3.3" height="2.3" rx="0.45"/>')
+
 function cardBrandIcon(brand: SavedCard['brand']): string {
   if (brand === 'visa') return 'fa-brands fa-cc-visa'
   if (brand === 'mastercard') return 'fa-brands fa-cc-mastercard'
   if (brand === 'amex') return 'fa-brands fa-cc-amex'
-  return 'fa-regular fa-credit-card'
+  return ''
 }
 
 function cardRows(cards: SavedCard[]): string {
   if (!cards.length) {
     return `<div class="sx-billing__empty sx-billing__empty--compact">
-      <span class="sx-billing__empty-icon"><i class="fa-regular fa-credit-card" aria-hidden="true"></i></span>
+      <span class="sx-billing__empty-icon">${CARD_GLYPH}</span>
       <div><strong>${te('billing.noSavedCards')}</strong><p>${te('billing.noSavedCardsSub')}</p></div>
     </div>`
   }
   return cards
-    .map(
-      (c) => `<article class="sx-billing-savedcard">
-        <span class="sx-billing-savedcard__icon"><i class="${cardBrandIcon(c.brand)}" aria-hidden="true"></i></span>
+    .map((c) => {
+      const brand = cardBrandIcon(c.brand)
+      return `<article class="sx-billing-savedcard">
+        <span class="sx-billing-savedcard__icon">${brand ? `<i class="${brand}" aria-hidden="true"></i>` : CARD_GLYPH}</span>
         <div class="sx-billing-savedcard__copy">
           <strong>${'\u2022\u2022\u2022\u2022 '.repeat(3)}${escapeHtml(c.last4)}</strong>
           <span>${escapeHtml(c.nickname || 'Card')}${c.expiry ? ` \u00b7 Exp ${escapeHtml(c.expiry)}` : ''}</span>
@@ -218,8 +275,8 @@ function cardRows(cards: SavedCard[]): string {
         <button type="button" class="sx-billing-savedcard__edit" data-billing-action="delete-card" data-card-id="${escapeHtml(c.id)}" aria-label="Remove card">
           <i class="fa-solid fa-trash" aria-hidden="true"></i>
         </button>
-      </article>`,
-    )
+      </article>`
+    })
     .join('')
 }
 
@@ -249,15 +306,137 @@ function luhnOk(digits: string): boolean {
 function methodLabel(method: string | undefined): string {
   if (method === 'paypal') return 'PayPal'
   if (method === 'upi') return 'UPI'
-  return 'Card'
+  if (method === 'netbanking') return translate('billing.mode.netbanking')
+  if (method === 'debit') return translate('billing.mode.debit')
+  return translate('billing.mode.credit')
+}
+
+type ChargeTarget = {
+  plan: CheckoutPlan
+  cycle: BillingCycle
+  locked: boolean
+}
+
+function isCheckoutPlan(value: string): value is CheckoutPlan {
+  return value === 'intermediate' || value === 'pro'
+}
+
+function chargeTargetOf(sub: BillingSubscription | null, pickedPlan: CheckoutPlan, pickedCycle: BillingCycle): ChargeTarget {
+  if (sub && isCheckoutPlan(sub.plan) && (sub.status === 'active' || sub.status === 'paused')) {
+    const cycle: BillingCycle = sub.cycle === 'quarterly' || sub.cycle === 'yearly' ? sub.cycle : 'monthly'
+    return { plan: sub.plan, cycle, locked: true }
+  }
+  return { plan: pickedPlan, cycle: pickedCycle, locked: false }
+}
+
+function orderFor(plan: CheckoutPlan, cycle: BillingCycle): CheckoutOrder {
+  const baseAmount = baseCheckoutAmount(plan, cycle)
+  const taxAmount = calcTax(baseAmount)
+  return {
+    plan,
+    cycle,
+    amount: baseAmount,
+    baseAmount,
+    taxAmount,
+    taxRate: 0.18,
+    total: Math.round((baseAmount + taxAmount) * 100) / 100,
+    couponCode: null,
+    discountPct: 0,
+  }
+}
+
+function dueHtml(target: ChargeTarget, _notice: string): string {
+  const order = orderFor(target.plan, target.cycle)
+  const planOptions = (['intermediate', 'pro'] as const)
+    .map((plan) => `<option value="${plan}"${plan === target.plan ? ' selected' : ''}>${te(plan === 'pro' ? 'billing.plan.premium' : 'billing.plan.ultra')}</option>`)
+    .join('')
+  const cycleOptions = BILLING_CYCLES.map(
+    (cycle) => `<option value="${cycle}"${cycle === target.cycle ? ' selected' : ''}>${escapeHtml(CYCLE_LABELS[cycle])}</option>`,
+  ).join('')
+  const chooser = target.locked
+    ? `<p class="sx-billing-pay__due-plan">${te(target.plan === 'pro' ? 'billing.plan.premium' : 'billing.plan.ultra')} · ${escapeHtml(CYCLE_LABELS[target.cycle])}</p>
+       <input type="hidden" name="plan" value="${target.plan}" />
+       <input type="hidden" name="cycle" value="${target.cycle}" />`
+    : `<label><span data-i18n="billing.pay.plan">${te('billing.pay.plan')}</span>
+         <select name="plan" data-billing-charge-plan>${planOptions}</select>
+       </label>
+       <label><span data-i18n="billing.pay.cycle">${te('billing.pay.cycle')}</span>
+         <select name="cycle" data-billing-charge-cycle>${cycleOptions}</select>
+       </label>`
+  return `<div class="sx-billing-pay__due${target.locked ? ' sx-billing-pay__due--locked' : ''}">
+    ${chooser}
+    <p class="sx-billing-pay__due-total">
+      <span data-i18n="billing.pay.due">${te('billing.pay.due')}</span>
+      <strong data-billing-due-total>${formatMoney(order.baseAmount)}</strong>
+    </p>
+  </div>`
+}
+
+function readCardFields(form: HTMLFormElement): SavedCard | null {
+  const data = new FormData(form)
+  const digits = String(data.get('number') ?? '').replace(/\D/g, '')
+  const expiry = String(data.get('expiry') ?? '').trim()
+  const cvv = String(data.get('cvv') ?? '').replace(/\D/g, '')
+  const holder = String(data.get('holder') ?? '').trim().slice(0, 40)
+  const numberInput = form.querySelector<HTMLInputElement>('input[name="number"]')
+  if (!luhnOk(digits)) {
+    numberInput?.setCustomValidity('Enter a valid card number')
+    numberInput?.reportValidity()
+    return null
+  }
+  numberInput?.setCustomValidity('')
+  if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry) || !/^\d{3,4}$/.test(cvv) || holder.length < 2) {
+    form.reportValidity()
+    return null
+  }
+  const kind: CardKind = String(data.get('kind')) === 'debit' ? 'debit' : 'credit'
+  return {
+    id: newCardId(),
+    brand: brandFromNumber(digits),
+    last4: digits.slice(-4),
+    expiry,
+    nickname: holder,
+    kind,
+  }
+}
+
+function payButtonHtml(
+  target: ChargeTarget,
+  notice: string,
+  hintKey: 'billing.pay.cardFoot' | 'billing.pay.bankFoot' | 'billing.pay.upiFoot' | 'billing.pay.autopayFoot' | 'billing.pay.hostedFoot',
+  saveCard = false,
+): string {
+  const order = orderFor(target.plan, target.cycle)
+  const aside = saveCard
+    ? `<label class="sx-billing-pay__save"><input type="checkbox" data-billing-action="save-card" /><span>${te('billing.pay.saveCard')}</span></label>`
+    : `<p class="sx-billing-pay__hint" data-i18n="${hintKey}">${te(hintKey)}</p>`
+  return `<div class="sx-billing-pay__foot">
+    ${aside}
+    <div class="sx-billing-pay__submit">
+      <button type="submit" class="sx-billing__btn sx-billing__btn--dark" data-billing-pay-submit>
+        <span data-billing-pay-label>${te('billing.pay.payNow', { amount: formatMoney(order.baseAmount) })}</span>
+      </button>
+      <p class="sx-billing-pay__gst" data-i18n="billing.pay.gstApplies">${te('billing.pay.gstApplies')}</p>
+    </div>
+  </div>
+  <p class="sx-billing-pay__error" data-billing-pay-error role="alert"></p>
+  ${notice ? `<p class="sx-billing-pay__ok">${escapeHtml(notice)}</p>` : ''}`
 }
 
 function payModeIcon(mode: PayMode): string {
-  if (mode === 'debit') return '<i class="fa-solid fa-credit-card" aria-hidden="true"></i>'
-  if (mode === 'netbanking') return '<i class="fa-solid fa-building-columns" aria-hidden="true"></i>'
-  if (mode === 'upi') return '<span class="sx-billing-pay__upi">UPI</span>'
-  if (mode === 'autopay') return '<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>'
-  return '<i class="fa-regular fa-credit-card" aria-hidden="true"></i>'
+  if (mode === 'debit') {
+    return payGlyph('<rect x="3" y="6" width="18" height="12" rx="2.2"/><path d="M3 10.2h18"/><path d="M7 14.4h4.2"/><path d="m9.6 12.7 1.8 1.7-1.8 1.7"/>')
+  }
+  if (mode === 'netbanking') {
+    return payGlyph('<path d="M4 10.2 12 4.8l8 5.4"/><path d="M6.2 10.2V17M10 10.2V17M14 10.2V17M17.8 10.2V17"/><path d="M4 17.2h16"/>')
+  }
+  if (mode === 'upi') {
+    return payGlyph('<rect x="7" y="3.2" width="10" height="17.6" rx="2"/><path d="M11 17.6h2"/><path d="M12 7.2v5.2"/><path d="m9.8 10.2 2.2 2.2 2.2-2.2"/>')
+  }
+  if (mode === 'autopay') {
+    return payGlyph('<path d="M19.2 12a7.2 7.2 0 0 1-12.2 5.1"/><path d="M4.8 12a7.2 7.2 0 0 1 12.2-5.1"/><path d="M15.4 3.6v3.2h3.2"/><path d="M8.6 20.4v-3.2H5.4"/>')
+  }
+  return CARD_GLYPH
 }
 
 function payModeKey(mode: PayMode): 'billing.mode.credit' | 'billing.mode.debit' | 'billing.mode.netbanking' | 'billing.mode.upi' | 'billing.mode.autopay' {
@@ -268,25 +447,17 @@ function payModeKey(mode: PayMode): 'billing.mode.credit' | 'billing.mode.debit'
   return 'billing.mode.credit'
 }
 
-function payStatusHtml(on: boolean): string {
-  const key = on ? 'billing.pay.saved' : 'billing.pay.notSet'
-  return `<span class="sx-billing-pay__status${on ? ' is-on' : ''}" data-i18n="${key}">${te(key)}</span>`
-}
-
-function cardPaneHtml(kind: CardKind, cards: SavedCard[]): string {
+function cardPaneHtml(kind: CardKind, cards: SavedCard[], target: ChargeTarget, notice: string): string {
   const list = cardsOf(cards, kind)
-  const titleKey = kind === 'debit' ? 'billing.mode.debit' : 'billing.mode.credit'
   return `<form class="sx-billing-pay__form sx-billing-pay__cardform" data-billing-inline-card-form>
     <input type="hidden" name="kind" value="${kind}" />
-    <div class="sx-billing-pay__pane-head">
-      <div>
-        <h3 data-i18n="${titleKey}">${te(titleKey)}</h3>
-        ${payStatusHtml(list.length > 0)}
-      </div>
-    </div>
+    ${dueHtml(target, notice)}
     <div class="sx-billing-pay__cardgrid">
       <label class="sx-billing-pay__cardgrid-number"><span data-i18n="billing.pay.cardNumber">${te('billing.pay.cardNumber')}</span>
         <input name="number" required inputmode="numeric" autocomplete="cc-number" maxlength="23" placeholder="1234 5678 9012 3456" />
+      </label>
+      <label class="sx-billing-pay__cardgrid-name"><span data-i18n="billing.pay.nameOnCard">${te('billing.pay.nameOnCard')}</span>
+        <input name="holder" required autocomplete="cc-name" maxlength="40" minlength="2" placeholder="Name on card" />
       </label>
       <label><span data-i18n="billing.pay.expiry">${te('billing.pay.expiry')}</span>
         <input name="expiry" required inputmode="numeric" autocomplete="cc-exp" maxlength="5" placeholder="MM/YY" pattern="(0[1-9]|1[0-2])/\\d{2}" />
@@ -294,94 +465,79 @@ function cardPaneHtml(kind: CardKind, cards: SavedCard[]): string {
       <label><span data-i18n="billing.pay.cvv">${te('billing.pay.cvv')}</span>
         <input name="cvv" required inputmode="numeric" autocomplete="cc-csc" maxlength="4" placeholder="123" pattern="\\d{3,4}" />
       </label>
-      <label class="sx-billing-pay__cardgrid-name"><span data-i18n="billing.pay.nameOnCard">${te('billing.pay.nameOnCard')}</span>
-        <input name="holder" required autocomplete="cc-name" maxlength="40" minlength="2" placeholder="Name on card" />
-      </label>
     </div>
-    <label class="sx-billing-pay__switch">
-      <input type="checkbox" name="saveCard" required checked />
-      <span data-i18n="billing.pay.saveThisCard">${te('billing.pay.saveThisCard')}</span>
-    </label>
-    <p class="sx-billing-pay__note" data-i18n="billing.pay.cardSaveHint">${te('billing.pay.cardSaveHint')}</p>
-    <button type="submit" class="sx-billing__btn sx-billing__btn--dark" data-i18n="billing.pay.saveCard">${te('billing.pay.saveCard')}</button>
+    ${payButtonHtml(target, notice, 'billing.pay.cardFoot', true)}
   </form>
   <div class="sx-billing-cards">${cardRows(list)}</div>`
 }
 
-function bankPaneHtml(prefs: PayPrefs): string {
-  const options = [
-    `<option value="">${te('billing.pay.chooseBank')}</option>`,
-    ...BANKS.map(
-      ([id, name]) =>
-        `<option value="${id}"${prefs.bank === id ? ' selected' : ''}>${escapeHtml(name)}</option>`,
-    ),
-  ].join('')
+function bankChipHtml(bank: BankOption | undefined): string {
+  if (!bank) return `<span class="sx-billing-bankpick__placeholder">${te('billing.pay.chooseBank')}</span>`
+  return `<span class="sx-billing-bank__mark" style="background:${bank.color}">${escapeHtml(bank.mark)}</span>
+    <span class="sx-billing-bank__name">${escapeHtml(bank.name)}</span>`
+}
+
+function bankPaneHtml(prefs: PayPrefs, target: ChargeTarget, notice: string): string {
+  const picked = bankById(prefs.bank)
+  const options = BANKS.map(
+    (bank) => `<button type="button" role="option" class="sx-billing-bankpick__opt${bank.id === picked?.id ? ' is-selected' : ''}" aria-selected="${bank.id === picked?.id ? 'true' : 'false'}" data-billing-action="bank-pick" data-bank-id="${escapeHtml(bank.id)}">${bankChipHtml(bank)}</button>`,
+  ).join('')
   return `<form class="sx-billing-pay__form" data-billing-bank-form>
-    <div class="sx-billing-pay__pane-head">
-      <div>
-        <h3 data-i18n="billing.mode.netbanking">${te('billing.mode.netbanking')}</h3>
-        ${payStatusHtml(Boolean(prefs.bank))}
+    ${dueHtml(target, notice)}
+    <div class="sx-billing-pay__split">
+      <div class="sx-billing-bankpick" data-billing-bankpick>
+        <span class="sx-billing-bankpick__label" data-i18n="billing.pay.bank">${te('billing.pay.bank')}</span>
+        <input type="hidden" name="bank" value="${escapeHtml(picked?.id ?? '')}" />
+        <button type="button" class="sx-billing-bankpick__btn" data-billing-action="bank-toggle" aria-haspopup="listbox" aria-expanded="false">
+          <span class="sx-billing-bankpick__value" data-billing-bank-value>${bankChipHtml(picked)}</span>
+          <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+        </button>
+        <div class="sx-billing-bankpick__list" role="listbox" data-billing-bank-list hidden>${options}</div>
       </div>
+      <label><span data-i18n="billing.pay.accountRef">${te('billing.pay.accountRef')}</span>
+        <input name="accountHint" maxlength="40" placeholder="${te('billing.pay.accountHint')}" value="${escapeHtml(prefs.accountHint)}" />
+      </label>
     </div>
-    <label><span data-i18n="billing.pay.bank">${te('billing.pay.bank')}</span>
-      <select name="bank" required>${options}</select>
-    </label>
-    <label><span data-i18n="billing.pay.accountRef">${te('billing.pay.accountRef')}</span>
-      <input name="accountHint" maxlength="40" placeholder="${te('billing.pay.accountHint')}" value="${escapeHtml(prefs.accountHint)}" />
-    </label>
-    <p class="sx-billing-pay__note" data-i18n="billing.pay.localOnly">${te('billing.pay.localOnly')}</p>
-    <button type="submit" class="sx-billing__btn sx-billing__btn--dark" data-i18n="billing.pay.saveBank">${te('billing.pay.saveBank')}</button>
+    ${payButtonHtml(target, notice, 'billing.pay.bankFoot')}
   </form>`
 }
 
-function upiPaneHtml(prefs: PayPrefs): string {
+function upiPaneHtml(prefs: PayPrefs, target: ChargeTarget, notice: string): string {
   return `<form class="sx-billing-pay__form" data-billing-upi-form>
-    <div class="sx-billing-pay__pane-head">
-      <div>
-        <h3 data-i18n="billing.mode.upi">${te('billing.mode.upi')}</h3>
-        <p data-i18n="billing.pay.upiHint">${te('billing.pay.upiHint')}</p>
-        ${payStatusHtml(Boolean(prefs.upiId))}
-      </div>
-    </div>
+    ${dueHtml(target, notice)}
     <label><span data-i18n="billing.pay.upiId">${te('billing.pay.upiId')}</span>
       <input name="upiId" required maxlength="80" inputmode="email" autocomplete="off" placeholder="name@upi" pattern="^[^@\\s]+@[^@\\s]+$" value="${escapeHtml(prefs.upiId)}" />
     </label>
-    <p class="sx-billing-pay__note" data-i18n="billing.pay.localOnly">${te('billing.pay.localOnly')}</p>
-    <button type="submit" class="sx-billing__btn sx-billing__btn--dark" data-i18n="billing.pay.saveUpi">${te('billing.pay.saveUpi')}</button>
+    ${payButtonHtml(target, notice, 'billing.pay.upiFoot')}
   </form>`
 }
 
-function autopayPaneHtml(prefs: PayPrefs): string {
+function autopayPaneHtml(prefs: PayPrefs, target: ChargeTarget, notice: string): string {
   const options = AUTOPAY_FROMS.map((from) => {
     const key = payModeKey(from)
     return `<option value="${from}"${prefs.autopayFrom === from ? ' selected' : ''}>${te(key)}</option>`
   }).join('')
-  return `<form class="sx-billing-pay__form" data-billing-autopay-form>
-    <div class="sx-billing-pay__pane-head">
-      <div>
-        <h3 data-i18n="billing.mode.autopay">${te('billing.mode.autopay')}</h3>
-        <p data-i18n="billing.pay.autopayLead">${te('billing.pay.autopayLead')}</p>
-        ${payStatusHtml(prefs.autopay)}
-      </div>
+  return `<form class="sx-billing-pay__form sx-billing-pay__autopay" data-billing-autopay-form>
+    ${dueHtml(target, notice)}
+    <div class="sx-billing-pay__autopay-row">
+      <label class="sx-billing-pay__switch">
+        <input type="checkbox" name="autopay" ${prefs.autopay ? 'checked' : ''} />
+        <span data-i18n="billing.pay.autopayToggle">${te('billing.pay.autopayToggle')}</span>
+      </label>
+      <label class="sx-billing-pay__autopay-from"><span data-i18n="billing.pay.chargeFrom">${te('billing.pay.chargeFrom')}</span>
+        <select name="autopayFrom">${options}</select>
+      </label>
     </div>
-    <label class="sx-billing-pay__switch">
-      <input type="checkbox" name="autopay" ${prefs.autopay ? 'checked' : ''} />
-      <span data-i18n="billing.pay.autopayToggle">${te('billing.pay.autopayToggle')}</span>
-    </label>
-    <label><span data-i18n="billing.pay.chargeFrom">${te('billing.pay.chargeFrom')}</span>
-      <select name="autopayFrom">${options}</select>
-    </label>
-    <p class="sx-billing-pay__note" data-i18n="billing.pay.localOnly">${te('billing.pay.localOnly')}</p>
-    <button type="submit" class="sx-billing__btn sx-billing__btn--dark" data-i18n="billing.pay.saveAutopay">${te('billing.pay.saveAutopay')}</button>
+    ${payButtonHtml(target, notice, 'billing.pay.autopayFoot')}
   </form>`
 }
 
-function payDetailHtml(prefs: PayPrefs, cards: SavedCard[]): string {
-  if (prefs.mode === 'debit') return cardPaneHtml('debit', cards)
-  if (prefs.mode === 'netbanking') return bankPaneHtml(prefs)
-  if (prefs.mode === 'upi') return upiPaneHtml(prefs)
-  if (prefs.mode === 'autopay') return autopayPaneHtml(prefs)
-  return cardPaneHtml('credit', cards)
+function payDetailHtml(prefs: PayPrefs, cards: SavedCard[], target: ChargeTarget, notice: string): string {
+  if (prefs.mode === 'debit') return cardPaneHtml('debit', cards, target, notice)
+  if (prefs.mode === 'netbanking') return bankPaneHtml(prefs, target, notice)
+  if (prefs.mode === 'upi') return upiPaneHtml(prefs, target, notice)
+  if (prefs.mode === 'autopay') return autopayPaneHtml(prefs, target, notice)
+  return cardPaneHtml('credit', cards, target, notice)
 }
 
 function methodSummary(prefs: PayPrefs, cards: SavedCard[]): string {
@@ -391,13 +547,42 @@ function methodSummary(prefs: PayPrefs, cards: SavedCard[]): string {
   }
   if (prefs.mode === 'upi') return prefs.upiId ? escapeHtml(prefs.upiId) : te('billing.pay.notSet')
   if (prefs.mode === 'netbanking') {
-    const bank = BANKS.find(([id]) => id === prefs.bank)?.[1]
-    return bank ? escapeHtml(bank) : te('billing.pay.notSet')
+    const bank = bankById(prefs.bank)
+    return bank ? escapeHtml(bank.name) : te('billing.pay.notSet')
   }
   return prefs.autopay ? te(payModeKey(prefs.autopayFrom)) : te('billing.pay.notSet')
 }
 
-function payModesHtml(prefs: PayPrefs, cards: SavedCard[]): string {
+function inrNoteHtml(usdTotal: number, gw: GatewayInfo | null): string {
+  if (!gw?.fx) return ''
+  const rate = gw.fx.rate.toFixed(2)
+  return te('billing.pay.hostedInr', { rate, inr: formatInr(usdToInr(usdTotal, gw.fx.rate)) })
+}
+
+/** One pane for every method: Razorpay's own window lists cards, UPI, net banking and wallets. */
+function hostedPayHtml(target: ChargeTarget, notice: string, gw: GatewayInfo): string {
+  const order = orderFor(target.plan, target.cycle)
+  const chips = (['credit', 'upi', 'netbanking'] as const)
+    .map((mode) => `<span class="sx-billing-hosted__chip"><span class="sx-billing-pay__mode-icon">${payModeIcon(mode)}</span>${te(mode === 'credit' ? 'billing.pay.hostedCards' : payModeKey(mode))}</span>`)
+    .join('')
+  return `<section class="sx-billing-card sx-billing-pay" aria-labelledby="sx-billing-pay-title">
+    <header class="sx-billing-pay__head">
+      <div>
+        <h2 id="sx-billing-pay-title" data-i18n="billing.pay.title">${te('billing.pay.title')}</h2>
+      </div>
+    </header>
+    <form class="sx-billing-pay__form sx-billing-hosted" data-billing-hosted-form>
+      ${dueHtml(target, notice)}
+      <div class="sx-billing-hosted__chips">${chips}</div>
+      <p class="sx-billing-hosted__inr" data-billing-inr>${inrNoteHtml(order.total, gw)}</p>
+      ${payButtonHtml(target, notice, 'billing.pay.hostedFoot')}
+      <p class="sx-billing-hosted__legal"><a href="${resolveLegalPath('refund')}" target="_blank" rel="noopener" data-i18n="billing.pay.hostedRefund">${te('billing.pay.hostedRefund')}</a>${gw.razorpay?.testMode ? ` · <span class="sx-billing-hosted__test">${te('billing.pay.hostedTest')}</span>` : ''}</p>
+    </form>
+  </section>`
+}
+
+function payModesHtml(prefs: PayPrefs, cards: SavedCard[], target: ChargeTarget, notice: string, gw: GatewayInfo | null): string {
+  if (gw?.razorpay) return hostedPayHtml(target, notice, gw)
   const modes = PAY_MODES.map((mode) => {
     const key = payModeKey(mode)
     const active = prefs.mode === mode
@@ -412,11 +597,10 @@ function payModesHtml(prefs: PayPrefs, cards: SavedCard[]): string {
     <header class="sx-billing-pay__head">
       <div>
         <h2 id="sx-billing-pay-title" data-i18n="billing.pay.title">${te('billing.pay.title')}</h2>
-        <p data-i18n="billing.pay.sub">${te('billing.pay.sub')}</p>
       </div>
     </header>
     <div class="sx-billing-pay__modes" role="tablist" aria-label="${te('billing.pay.title')}">${modes}</div>
-    ${payDetailHtml(prefs, cards)}
+    ${payDetailHtml(prefs, cards, target, notice)}
   </section>`
 }
 
@@ -450,8 +634,26 @@ function statsHtml(prefs: PayPrefs, cards: SavedCard[], tier: AccountTier, sub: 
   </section>`
 }
 
-function addressHtml(address: BillingAddress | null, fallbackEmail: string): string {
-  if (!address) {
+function addressCardHtml(address: BillingAddress, fallbackEmail: string, onInvoices: boolean, several: boolean): string {
+  return `<article class="sx-billing-address">
+    <div class="sx-billing-address__copy">
+      <strong>${escapeHtml(address.name)}${onInvoices ? '<em class="sx-billing-address__badge">On invoices</em>' : ''}</strong>
+      ${address.company ? `<p><span>Company</span>${escapeHtml(address.company)}</p>` : ''}
+      <p><span>Email</span>${escapeHtml(address.email || fallbackEmail)}</p>
+      ${address.mobile ? `<p><span>Mobile</span>${escapeHtml(address.mobile)}</p>` : ''}
+      ${address.address ? `<p><span>Address</span>${escapeHtml(address.address)}</p>` : ''}
+      ${address.taxId ? `<p><span>GST No.</span>${escapeHtml(address.taxId)}</p>` : ''}
+    </div>
+    <div class="sx-billing-address__actions">
+      <button type="button" data-billing-action="delete-address" data-address-id="${escapeHtml(address.id)}"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> Delete</button>
+      <button type="button" data-billing-action="edit-address" data-address-id="${escapeHtml(address.id)}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+      ${several && !onInvoices ? `<button type="button" data-billing-action="use-address" data-address-id="${escapeHtml(address.id)}">Use on invoices</button>` : ''}
+    </div>
+  </article>`
+}
+
+function addressesHtml(list: BillingAddress[], fallbackEmail: string): string {
+  if (!list.length) {
     return `<div class="sx-billing__empty sx-billing__empty--address">
       <span class="sx-billing__empty-icon"><i class="fa-regular fa-address-card" aria-hidden="true"></i></span>
       <div>
@@ -460,20 +662,10 @@ function addressHtml(address: BillingAddress | null, fallbackEmail: string): str
       </div>
     </div>`
   }
-  return `<article class="sx-billing-address">
-    <div class="sx-billing-address__copy">
-      <strong>${escapeHtml(address.name)}</strong>
-      ${address.company ? `<p><span>Company</span>${escapeHtml(address.company)}</p>` : ''}
-      <p><span>Email</span>${escapeHtml(address.email || fallbackEmail)}</p>
-      ${address.mobile ? `<p><span>Mobile</span>${escapeHtml(address.mobile)}</p>` : ''}
-      ${address.address ? `<p><span>Address</span>${escapeHtml(address.address)}</p>` : ''}
-      ${address.taxId ? `<p><span>GST No.</span>${escapeHtml(address.taxId)}</p>` : ''}
-    </div>
-    <div class="sx-billing-address__actions">
-      <button type="button" data-billing-action="delete-address"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> Delete</button>
-      <button type="button" data-billing-action="edit-address"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
-    </div>
-  </article>`
+  const several = list.length > 1
+  return `<div class="sx-billing-addresses">${list
+    .map((address, index) => addressCardHtml(address, fallbackEmail, index === 0 && several, several))
+    .join('')}</div>`
 }
 
 function invoiceRows(transactions: BillingTransaction[]): string {
@@ -489,7 +681,7 @@ function invoiceRows(transactions: BillingTransaction[]): string {
       (tx) => `<article class="sx-billing-invoice">
         <div>
           <strong>${date(tx.ts)}</strong>
-          <span>#${escapeHtml(tx.id.slice(-10).toUpperCase())}</span>
+          <span>${escapeHtml(invoiceNumberFor(tx))}</span>
         </div>
         <b>${money(tx.total)}</b>
         <button type="button" data-billing-action="invoice" data-transaction-id="${escapeHtml(tx.id)}" aria-label="Open invoice">
@@ -525,22 +717,26 @@ function transactionRows(transactions: BillingTransaction[]): string {
 }
 
 function addressDialogHtml(address: BillingAddress | null, auth: AuthUser | null): string {
+  const editing = Boolean(address)
   return `<div class="sx-billing-dialog" data-billing-dialog role="dialog" aria-modal="true" aria-labelledby="sx-billing-dialog-title">
     <button type="button" class="sx-billing-dialog__backdrop" data-billing-action="close-address" aria-label="Close"></button>
-    <form class="sx-billing-dialog__panel" data-billing-address-form>
+    <form class="sx-billing-dialog__panel sx-billing-dialog__panel--address" data-billing-address-form>
       <header>
         <div>
-          <h3 id="sx-billing-dialog-title">Billing information</h3>
-          <p>These details are stored locally on this device.</p>
+          <h3 id="sx-billing-dialog-title">${editing ? 'Edit billing information' : 'Add billing information'}</h3>
+          <p>${editing ? 'Update this saved address.' : 'This is saved as another billing address.'}</p>
         </div>
         <button type="button" class="sx-billing-dialog__x" data-billing-action="close-address" aria-label="Close">&times;</button>
       </header>
-      <label>Full name<input name="name" required maxlength="80" value="${escapeHtml(address?.name ?? auth?.name ?? '')}" /></label>
-      <label>Company name<input name="company" maxlength="100" value="${escapeHtml(address?.company ?? '')}" /></label>
-      <label>Billing email<input name="email" type="email" required maxlength="120" value="${escapeHtml(address?.email ?? auth?.email ?? '')}" /></label>
-      <label>Mobile number<input name="mobile" type="tel" maxlength="20" value="${escapeHtml(address?.mobile ?? '')}" /></label>
-      <label>Address<textarea name="address" rows="2" maxlength="240">${escapeHtml(address?.address ?? '')}</textarea></label>
-      <label>GST No. / Tax ID<input name="taxId" maxlength="40" value="${escapeHtml(address?.taxId ?? '')}" /></label>
+      ${editing ? `<input type="hidden" name="id" value="${escapeHtml(address?.id ?? '')}" />` : ''}
+      <div class="sx-billing-address-form">
+        <label>Full name<input name="name" required maxlength="80" value="${escapeHtml(address?.name ?? '')}" /></label>
+        <label>Company name<input name="company" maxlength="100" value="${escapeHtml(address?.company ?? '')}" /></label>
+        <label>Billing email<input name="email" type="email" required maxlength="120" value="${escapeHtml(address?.email ?? auth?.email ?? '')}" /></label>
+        <label>Mobile number<input name="mobile" type="tel" maxlength="20" value="${escapeHtml(address?.mobile ?? '')}" /></label>
+        <label class="sx-billing-address-form__wide">Address<input name="address" maxlength="240" value="${escapeHtml(address?.address ?? '')}" /></label>
+        <label>GST No. / Tax ID<input name="taxId" maxlength="40" value="${escapeHtml(address?.taxId ?? '')}" /></label>
+      </div>
       <footer>
         <button type="button" class="sx-billing__btn sx-billing__btn--ghost" data-billing-action="close-address">Cancel</button>
         <button type="submit" class="sx-billing__btn sx-billing__btn--dark">Save information</button>
@@ -549,20 +745,108 @@ function addressDialogHtml(address: BillingAddress | null, auth: AuthUser | null
   </div>`
 }
 
-function openInvoice(tx: BillingTransaction, address: BillingAddress | null): void {
-  const win = window.open('', '_blank', 'noopener,noreferrer')
-  if (!win) return
-  const subtotal = tx.baseAmount || tx.amount || tx.total
-  win.document.write(`<!doctype html><html><head><title>Invoice ${escapeHtml(tx.id)}</title>
-    <style>body{font-family:Arial,sans-serif;color:#172033;margin:48px}header{display:flex;justify-content:space-between;border-bottom:2px solid #172033;padding-bottom:20px}h1{margin:0}.meta{color:#667085}.box{margin-top:32px;padding:20px;background:#f5f5f5;border-radius:12px}.row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #ddd}.total{font-size:20px;font-weight:700}button{margin-top:28px;padding:10px 18px;border:0;border-radius:8px;background:#172033;color:#fff}@media print{button{display:none}}</style>
-    </head><body><header><div><h1>TRADENEU</h1><div class="meta">Billing invoice</div></div><div><strong>${escapeHtml(tx.id)}</strong><div class="meta">${date(tx.ts)}</div></div></header>
-    <div class="box"><strong>Billed to</strong><p>${escapeHtml(address?.name || tx.email)}<br>${escapeHtml(address?.company || '')}<br>${escapeHtml(address?.email || tx.email)}${address?.taxId ? `<br>Tax ID: ${escapeHtml(address.taxId)}` : ''}</p></div>
-    <div class="row"><span>${escapeHtml(planName(tx.plan))} · ${escapeHtml(tx.cycle)}</span><b>${money(subtotal)}</b></div>
-    <div class="row"><span>Tax</span><b>${money(tx.taxAmount)}</b></div>
-    <div class="row total"><span>Total paid</span><b>${money(tx.total)}</b></div>
-    <p class="meta">Payment method: ${escapeHtml(methodLabel(tx.method))} · Status: ${escapeHtml(tx.status)}</p>
-    <button onclick="window.print()">Print / Save PDF</button></body></html>`)
-  win.document.close()
+function savePdf(bytes: Uint8Array, filename: string): void {
+  const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+function downloadInvoice(tx: BillingTransaction, billed: BillingAddress | null): void {
+  const bytes = renderInvoicePdf({
+    ...tx,
+    planLabel: planName(tx.plan),
+    methodLabel: methodLabel(tx.method),
+    billedName: billed?.name || '',
+    billedCompany: billed?.company || '',
+    billedAddress: billed?.address || '',
+    billedMobile: billed?.mobile || '',
+    billedEmail: billed?.email || tx.email,
+    billedTaxId: billed?.taxId || '',
+  })
+  savePdf(bytes, `${invoiceNumberFor(tx)}.pdf`)
+}
+
+function gatewayHtml(bank: BankOption, amount: string): string {
+  return `<div class="sx-billing-dialog" data-billing-gateway role="dialog" aria-modal="true" aria-labelledby="sx-billing-gateway-title">
+    <button type="button" class="sx-billing-dialog__backdrop" data-billing-action="close-gateway" aria-label="Close"></button>
+    <div class="sx-billing-dialog__panel sx-billing-gateway">
+      <header>
+        <h3 id="sx-billing-gateway-title" data-i18n="billing.pay.gatewayTitle">${te('billing.pay.gatewayTitle')}</h3>
+        <button type="button" class="sx-billing-dialog__x" data-billing-action="close-gateway" aria-label="Close">&times;</button>
+      </header>
+      <div class="sx-billing-gateway__bank">
+        <span class="sx-billing-bank__mark" style="background:${bank.color}">${escapeHtml(bank.mark)}</span>
+        <strong>${escapeHtml(bank.name)}</strong>
+      </div>
+      <p>${te('billing.pay.gatewayLead', { bank: bank.name, amount })}</p>
+      <footer>
+        <button type="button" class="sx-billing__btn sx-billing__btn--ghost" data-billing-action="gateway-back" data-i18n="billing.pay.gatewayBack">${te('billing.pay.gatewayBack')}</button>
+        <button type="button" class="sx-billing__btn sx-billing__btn--dark" data-billing-action="gateway-continue">${te('billing.pay.gatewayGo', { bank: bank.mark })}</button>
+      </footer>
+    </div>
+  </div>`
+}
+
+function orderSummaryHtml(order: CheckoutOrder, gw: GatewayInfo | null = null): string {
+  const inr = gw?.razorpay && gw.fx ? `<p class="sx-billing-order__inr">${inrNoteHtml(order.total, gw)}</p>` : ''
+  return `<div class="sx-billing-dialog" data-billing-order role="dialog" aria-modal="true" aria-labelledby="sx-billing-order-title">
+    <button type="button" class="sx-billing-dialog__backdrop" data-billing-action="close-order" aria-label="Close"></button>
+    <div class="sx-billing-dialog__panel sx-billing-order">
+      <header>
+        <h3 id="sx-billing-order-title" data-i18n="billing.pay.orderTitle">${te('billing.pay.orderTitle')}</h3>
+        <button type="button" class="sx-billing-dialog__x" data-billing-action="close-order" aria-label="Close">&times;</button>
+      </header>
+      <p class="sx-billing-order__row"><span>${escapeHtml(planName(order.plan))} · ${escapeHtml(CYCLE_LABELS[order.cycle])}</span><b>${formatMoney(order.baseAmount)}</b></p>
+      <div class="sx-billing-order__rule"></div>
+      <p class="sx-billing-order__row"><span data-i18n="billing.pay.subtotal">${te('billing.pay.subtotal')}</span><b>${formatMoney(order.baseAmount)}</b></p>
+      <p class="sx-billing-order__row"><span data-i18n="billing.pay.gst">${te('billing.pay.gst')}</span><b>${formatMoney(order.taxAmount)}</b></p>
+      <div class="sx-billing-order__rule"></div>
+      <p class="sx-billing-order__row sx-billing-order__total"><span data-i18n="billing.pay.orderTotal">${te('billing.pay.orderTotal')}</span><b>${formatMoney(order.total)}</b></p>
+      ${inr}
+      <footer>
+        <button type="button" class="sx-billing__btn sx-billing__btn--ghost" data-billing-action="close-order" data-i18n="billing.pay.cancel">${te('billing.pay.cancel')}</button>
+        <button type="button" class="sx-billing__btn sx-billing__btn--dark" data-billing-action="confirm-pay">${te('billing.pay.payNow', { amount: formatMoney(order.total) })}</button>
+      </footer>
+    </div>
+  </div>`
+}
+
+function receiptDialogHtml(tx: BillingTransaction): string {
+  const number = invoiceNumberFor(tx)
+  const name = planName(tx.plan)
+  const cycle = tx.cycle === 'monthly' || tx.cycle === 'quarterly' || tx.cycle === 'yearly' ? CYCLE_LABELS[tx.cycle] : tx.cycle
+  const access = PLAN_HIGHLIGHTS[tx.plan]
+    .map((item) => `<li>${escapeHtml(item)}</li>`)
+    .join('')
+  return `<div class="sx-billing-dialog" data-billing-receipt role="dialog" aria-modal="true" aria-labelledby="sx-billing-receipt-title">
+    <button type="button" class="sx-billing-dialog__backdrop" data-billing-action="close-receipt" aria-label="Close"></button>
+    <div class="sx-billing-dialog__panel">
+      <header>
+        <div>
+          <h3 id="sx-billing-receipt-title" data-i18n="billing.pay.thanks">${te('billing.pay.thanks')}</h3>
+          <p>${te('billing.pay.thanksLead', { plan: name })}</p>
+        </div>
+        <button type="button" class="sx-billing-dialog__x" data-billing-action="close-receipt" aria-label="Close">&times;</button>
+      </header>
+      <ul class="sx-billing-receipt__access">${access}</ul>
+      <p class="sx-billing-receipt__auth">${te('billing.pay.invoiceReady', { number })}</p>
+      <p class="sx-billing-receipt__line"><span>${escapeHtml(name)} · ${escapeHtml(cycle)}</span><b>${money(tx.total)}</b></p>
+      <p class="sx-billing-receipt__line"><span>${escapeHtml(methodLabel(tx.method))}</span><b>${escapeHtml(tx.methodDetail || tx.status)}</b></p>
+      ${tx.chargedCurrency === 'INR' && tx.chargedAmountMinor ? `<p class="sx-billing-receipt__auth">${te('billing.pay.receiptInr', { inr: formatInr(tx.chargedAmountMinor / 100), rate: (tx.fxRate ?? 0).toFixed(2) })}</p>` : ''}
+      <p class="sx-billing-receipt__auth">Transaction ID ${escapeHtml(tx.id)}</p>
+      ${tx.authorizationId ? `<p class="sx-billing-receipt__auth">${escapeHtml(tx.authorizationId)}</p>` : ''}
+      <footer>
+        <button type="button" class="sx-billing__btn sx-billing__btn--ghost" data-billing-action="close-receipt">${te('billing.pay.close')}</button>
+        <button type="button" class="sx-billing__btn sx-billing__btn--dark" data-billing-action="invoice" data-transaction-id="${escapeHtml(tx.id)}">${te('billing.pay.downloadInvoice')}</button>
+      </footer>
+    </div>
+  </div>`
 }
 
 export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOptions): () => void {
@@ -570,9 +854,22 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   let billing: MyBilling = { subscription: null, transactions: [], address: null }
   const auth = opts.getAuthUser()
   const email = auth?.email?.trim() || 'guest@tradeneu.local'
-  let address = readAddress(email)
+  let addresses = readAddresses(email)
   let cards = readCards(email)
   let pay = readPay(email)
+  let chargePlan: CheckoutPlan = 'pro'
+  let chargeCycle: BillingCycle = 'monthly'
+  let payNotice = ''
+  let paying = false
+  let gateway: GatewayInfo | null = null
+  let receipt: BillingTransaction | null = null
+  let pendingCharge: {
+    form: HTMLFormElement
+    data: FormData
+    method: CheckoutPaymentMethod
+    instrument: PaymentInstrument
+    persist: () => void
+  } | null = null
 
   root.innerHTML = `<section class="sx-billing" aria-labelledby="sx-billing-title">
     <header class="sx-billing__head">
@@ -595,9 +892,12 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     if (!content) return
     const tier = opts.readTier()
     const sub: BillingSubscription | null = billing.subscription
+    const target = chargeTargetOf(sub, chargePlan, chargeCycle)
+    const notice = payNotice
+    payNotice = ''
     content.innerHTML = `${statsHtml(pay, cards, tier, sub, billing.transactions.length)}
     <div class="sx-billing__top-grid">
-      ${payModesHtml(pay, cards)}
+      ${payModesHtml(pay, cards, target, notice, gateway)}
 
       <aside class="sx-billing-invoices">
         <header><h2 data-i18n="billing.invoices">${te('billing.invoices')}</h2><button type="button" data-billing-action="view-all" data-i18n="billing.viewAll">${te('billing.viewAll')}</button></header>
@@ -609,9 +909,9 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       <section class="sx-billing-card">
         <header class="sx-billing-card__head">
           <div><h2 data-i18n="billing.info.title">${te('billing.info.title')}</h2><p data-i18n="billing.info.sub">${te('billing.info.sub')}</p></div>
-          <button type="button" class="sx-billing__text-btn" data-billing-action="edit-address"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
+          <button type="button" class="sx-billing__text-btn" data-billing-action="add-address"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add</button>
         </header>
-        <div data-billing-address>${addressHtml(address, email)}</div>
+        <div data-billing-address>${addressesHtml(addresses, email)}</div>
       </section>
 
       <section class="sx-billing-card" data-billing-transactions>
@@ -621,31 +921,118 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
         </header>
         <div class="sx-billing-transactions">${transactionRows(billing.transactions)}</div>
       </section>
-    </div>`
+    </div>
+    ${receipt ? receiptDialogHtml(receipt) : ''}`
     content.hidden = false
     if (loading) loading.hidden = true
+  }
+
+  function closeBankList() {
+    const list = root.querySelector<HTMLElement>('[data-billing-bank-list]')
+    if (!list || list.hidden) return
+    list.hidden = true
+    root.querySelector('[data-billing-action="bank-toggle"]')?.setAttribute('aria-expanded', 'false')
   }
 
   const onClick = (event: Event) => {
     const target = event.target as HTMLElement
     const actionEl = target.closest<HTMLElement>('[data-billing-action]')
     const action = actionEl?.dataset.billingAction
+    if (!target.closest('[data-billing-bankpick]')) closeBankList()
     if (!action) return
     if (action === 'upgrade') opts.onOpenSubscription()
-    if (action === 'edit-address') {
-      root.insertAdjacentHTML('beforeend', addressDialogHtml(address, auth))
-      root.querySelector<HTMLInputElement>('[data-billing-address-form] input')?.focus()
+    if (action === 'bank-toggle') {
+      const list = root.querySelector<HTMLElement>('[data-billing-bank-list]')
+      if (!list || !actionEl) return
+      list.hidden = !list.hidden
+      actionEl.setAttribute('aria-expanded', list.hidden ? 'false' : 'true')
+      list.querySelector<HTMLElement>('.is-selected')?.scrollIntoView({ block: 'nearest' })
+    }
+    if (action === 'bank-pick') {
+      const bank = bankById(actionEl?.dataset.bankId ?? '')
+      const pick = actionEl?.closest<HTMLElement>('[data-billing-bankpick]')
+      if (!bank || !pick) return
+      const input = pick.querySelector<HTMLInputElement>('input[name="bank"]')
+      if (input) input.value = bank.id
+      const value = pick.querySelector<HTMLElement>('[data-billing-bank-value]')
+      if (value) value.innerHTML = bankChipHtml(bank)
+      pick.querySelectorAll<HTMLElement>('.sx-billing-bankpick__opt').forEach((opt) => {
+        const on = opt.dataset.bankId === bank.id
+        opt.classList.toggle('is-selected', on)
+        opt.setAttribute('aria-selected', on ? 'true' : 'false')
+      })
+      const err = pick.closest('form')?.querySelector<HTMLElement>('[data-billing-pay-error]')
+      if (err) err.textContent = ''
+      closeBankList()
+    }
+    if (action === 'add-address' || action === 'edit-address') {
+      if (root.querySelector('[data-billing-dialog]')) return
+      const current = action === 'edit-address' ? addresses.find((row) => row.id === actionEl?.dataset.addressId) ?? null : null
+      if (action === 'edit-address' && !current) return
+      root.insertAdjacentHTML('beforeend', addressDialogHtml(current, auth))
+      root.querySelector<HTMLInputElement>('[data-billing-address-form] input:not([type="hidden"])')?.focus()
     }
     if (action === 'close-address') root.querySelector('[data-billing-dialog]')?.remove()
     if (action === 'delete-address') {
-      if (!window.confirm('Delete your saved billing information?')) return
-      address = null
-      writeAddress(email, null)
+      const id = actionEl?.dataset.addressId
+      if (!id || !window.confirm('Delete this billing address?')) return
+      addresses = addresses.filter((row) => row.id !== id)
+      writeAddresses(email, addresses)
       render()
     }
+    if (action === 'use-address') {
+      const id = actionEl?.dataset.addressId
+      const picked = addresses.find((row) => row.id === id)
+      if (!picked) return
+      addresses = [picked, ...addresses.filter((row) => row.id !== id)]
+      writeAddresses(email, addresses)
+      render()
+    }
+    if (action === 'close-receipt') {
+      receipt = null
+      root.querySelector('[data-billing-receipt]')?.remove()
+    }
+    if (action === 'close-order' || action === 'close-gateway') {
+      pendingCharge = null
+      root.querySelector('[data-billing-order]')?.remove()
+      root.querySelector('[data-billing-gateway]')?.remove()
+    }
+    if (action === 'confirm-pay') {
+      const job = pendingCharge
+      if (!job || paying) return
+      root.querySelector('[data-billing-order]')?.remove()
+      if (job.method === 'netbanking') {
+        const bank = bankById(String(job.instrument.bank || ''))
+        const order = orderFromForm(job.data)
+        if (!bank || !order) {
+          pendingCharge = null
+          return
+        }
+        root.insertAdjacentHTML('beforeend', gatewayHtml(bank, formatMoney(order.total)))
+        return
+      }
+      pendingCharge = null
+      job.persist()
+      void settle(job.form, job.data, job.method, job.instrument)
+    }
+    if (action === 'gateway-back') {
+      const job = pendingCharge
+      root.querySelector('[data-billing-gateway]')?.remove()
+      if (!job) return
+      const order = orderFromForm(job.data)
+      if (order) root.insertAdjacentHTML('beforeend', orderSummaryHtml(order, gateway))
+    }
+    if (action === 'gateway-continue') {
+      const job = pendingCharge
+      pendingCharge = null
+      root.querySelector('[data-billing-gateway]')?.remove()
+      if (!job || paying) return
+      job.persist()
+      void settle(job.form, job.data, job.method, job.instrument)
+    }
     if (action === 'invoice') {
-      const tx = billing.transactions.find((row) => row.id === actionEl?.dataset.transactionId)
-      if (tx) openInvoice(tx, address)
+      const tx = billing.transactions.find((row) => row.id === actionEl?.dataset.transactionId) ?? (receipt?.id === actionEl?.dataset.transactionId ? receipt : null)
+      if (tx) downloadInvoice(tx, addresses[0] ?? null)
     }
     if (action === 'view-all') {
       root.querySelector<HTMLElement>('[data-billing-transactions]')?.scrollIntoView({ behavior: 'smooth' })
@@ -658,6 +1045,21 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
         render()
       }
     }
+    if (action === 'save-card') {
+      const box = actionEl instanceof HTMLInputElement ? actionEl : null
+      if (!box?.checked) return
+      const form = box.closest<HTMLFormElement>('[data-billing-inline-card-form]')
+      if (!form) return
+      const card = readCardFields(form)
+      if (!card) {
+        box.checked = false
+        return
+      }
+      cards = [...cards.filter((row) => !(row.kind === card.kind && row.last4 === card.last4 && row.expiry === card.expiry)), card]
+      writeCards(email, cards)
+      payNotice = translate('billing.pay.cardSaved')
+      render()
+    }
     if (action === 'delete-card') {
       const id = actionEl?.dataset.cardId
       if (!id) return
@@ -669,12 +1071,96 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     }
   }
 
+  function orderFromForm(data: FormData): CheckoutOrder | null {
+    const planRaw = String(data.get('plan') ?? chargePlan)
+    const cycleRaw = String(data.get('cycle') ?? chargeCycle)
+    if (!isCheckoutPlan(planRaw)) return null
+    if (cycleRaw !== 'monthly' && cycleRaw !== 'quarterly' && cycleRaw !== 'yearly') return null
+    chargePlan = planRaw
+    chargeCycle = cycleRaw
+    return orderFor(planRaw, cycleRaw)
+  }
+
+  function showPayError(form: HTMLFormElement, message: string) {
+    const err = form.querySelector<HTMLElement>('[data-billing-pay-error]')
+    if (err) err.textContent = message
+    const btn = form.querySelector<HTMLButtonElement>('[data-billing-pay-submit]')
+    if (btn) btn.disabled = false
+    const label = form.querySelector<HTMLElement>('[data-billing-pay-label]')
+    if (label) label.textContent = translate('billing.pay.payNow', { amount: formatMoney(orderFor(chargePlan, chargeCycle).baseAmount) })
+  }
+
+  async function settle(
+    form: HTMLFormElement,
+    data: FormData,
+    method: CheckoutPaymentMethod,
+    instrument: PaymentInstrument,
+  ): Promise<boolean> {
+    if (paying) return false
+    const order = orderFromForm(data)
+    if (!order) return false
+    paying = true
+    const btn = form.querySelector<HTMLButtonElement>('[data-billing-pay-submit]')
+    const label = form.querySelector<HTMLElement>('[data-billing-pay-label]')
+    const err = form.querySelector<HTMLElement>('[data-billing-pay-error]')
+    if (btn) btn.disabled = true
+    if (label) label.textContent = translate('billing.pay.paying')
+    if (err) err.textContent = ''
+    const idempotencyKey = `pay_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+    // With Razorpay configured the server prices and charges the order in INR; our own
+    // card/UPI/bank fields are only used by the dev demo checkout.
+    const result = gateway?.razorpay
+      ? await payWithRazorpay(order)
+      : await completePlanPayment(order, method, instrument, idempotencyKey)
+    paying = false
+    if (!active) return false
+    if (result.error) {
+      showPayError(form, result.error)
+      return false
+    }
+    const synced = await syncAccountTierFromServer()
+    if (synced === 'pro' || synced === 'intermediate') opts.onPaid?.(synced)
+    const fresh = await fetchMyBilling()
+    if (fresh) billing = fresh
+    const paid = result.transaction ?? billing.transactions.find((row) => row.plan === order.plan) ?? null
+    if (paid) {
+      receipt = paid
+      downloadInvoice(paid, addresses[0] ?? null)
+    }
+    payNotice = translate('billing.pay.paid', { plan: planName(order.plan) })
+    render()
+    return true
+  }
+
+  function reviewPayment(
+    form: HTMLFormElement,
+    data: FormData,
+    method: CheckoutPaymentMethod,
+    instrument: PaymentInstrument,
+    persist: () => void,
+  ) {
+    const order = orderFromForm(data)
+    if (!order) return
+    pendingCharge = { form, data, method, instrument, persist }
+    root.querySelector('[data-billing-order]')?.remove()
+    root.insertAdjacentHTML('beforeend', orderSummaryHtml(order, gateway))
+  }
+
+  function methodForSource(from: AutopayFrom): CheckoutPaymentMethod {
+    if (from === 'upi') return 'upi'
+    if (from === 'netbanking') return 'netbanking'
+    if (from === 'debit') return 'debit'
+    return 'card'
+  }
+
   const onSubmit = (event: SubmitEvent) => {
     const addressForm = (event.target as HTMLElement).closest<HTMLFormElement>('[data-billing-address-form]')
     if (addressForm) {
       event.preventDefault()
       const data = new FormData(addressForm)
-      address = {
+      const id = String(data.get('id') ?? '').trim()
+      const next: BillingAddress = {
+        id: id || newAddressId(),
         name: String(data.get('name') ?? '').trim(),
         company: String(data.get('company') ?? '').trim(),
         email: String(data.get('email') ?? '').trim(),
@@ -682,7 +1168,10 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
         address: String(data.get('address') ?? '').trim(),
         taxId: String(data.get('taxId') ?? '').trim(),
       }
-      writeAddress(email, address)
+      const existing = id ? addresses.findIndex((row) => row.id === id) : -1
+      if (existing >= 0) addresses = addresses.map((row, index) => (index === existing ? next : row))
+      else addresses = [...addresses, next]
+      writeAddresses(email, addresses)
       root.querySelector('[data-billing-dialog]')?.remove()
       render()
       return
@@ -692,33 +1181,28 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     if (cardForm) {
       event.preventDefault()
       const data = new FormData(cardForm)
-      if (data.get('saveCard') !== 'on') return
-      const digits = String(data.get('number') ?? '').replace(/\D/g, '')
-      const expiry = String(data.get('expiry') ?? '').trim()
-      const cvv = String(data.get('cvv') ?? '').replace(/\D/g, '')
-      const holder = String(data.get('holder') ?? '').trim().slice(0, 40)
-      const numberInput = cardForm.querySelector<HTMLInputElement>('input[name="number"]')
-      if (!luhnOk(digits)) {
-        numberInput?.setCustomValidity('Enter a valid card number')
-        numberInput?.reportValidity()
-        return
-      }
-      numberInput?.setCustomValidity('')
-      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry) || !/^\d{3,4}$/.test(cvv) || holder.length < 2) return
-      const kind: CardKind = String(data.get('kind')) === 'debit' ? 'debit' : 'credit'
-      const card: SavedCard = {
-        id: newCardId(),
-        brand: brandFromNumber(digits),
-        last4: digits.slice(-4),
-        expiry,
-        nickname: holder,
-        kind,
-      }
-      cards = [...cards, card]
-      writeCards(email, cards)
-      pay = { ...pay, mode: kind }
-      writePay(email, pay)
-      render()
+      const card = readCardFields(cardForm)
+      if (!card) return
+      const kind = card.kind ?? 'credit'
+      reviewPayment(
+        cardForm,
+        data,
+        kind === 'debit' ? 'debit' : 'card',
+        { last4: card.last4, expiry: card.expiry, holder: card.nickname, brand: card.brand },
+        () => {
+          cards = [...cards.filter((row) => !(row.kind === kind && row.last4 === card.last4 && row.expiry === card.expiry)), card]
+          writeCards(email, cards)
+          pay = { ...pay, mode: kind }
+          writePay(email, pay)
+        },
+      )
+      return
+    }
+
+    const hostedForm = (event.target as HTMLElement).closest<HTMLFormElement>('[data-billing-hosted-form]')
+    if (hostedForm) {
+      event.preventDefault()
+      reviewPayment(hostedForm, new FormData(hostedForm), 'card', {}, () => {})
       return
     }
 
@@ -727,26 +1211,28 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       event.preventDefault()
       const data = new FormData(bankForm)
       const bank = String(data.get('bank') ?? '')
-      if (!BANKS.some(([id]) => id === bank)) return
-      pay = {
-        ...pay,
-        mode: 'netbanking',
-        bank,
-        accountHint: String(data.get('accountHint') ?? '').trim().slice(0, 40),
+      if (!bankById(bank)) {
+        showPayError(bankForm, translate('billing.pay.chooseBank'))
+        return
       }
-      writePay(email, pay)
-      render()
+      const accountHint = String(data.get('accountHint') ?? '').trim().slice(0, 40)
+      reviewPayment(bankForm, data, 'netbanking', { bank, accountHint }, () => {
+        pay = { ...pay, mode: 'netbanking', bank, accountHint }
+        writePay(email, pay)
+      })
       return
     }
 
     const upiForm = (event.target as HTMLElement).closest<HTMLFormElement>('[data-billing-upi-form]')
     if (upiForm) {
       event.preventDefault()
-      const upiId = String(new FormData(upiForm).get('upiId') ?? '').trim().slice(0, 80)
+      const data = new FormData(upiForm)
+      const upiId = String(data.get('upiId') ?? '').trim().slice(0, 80)
       if (!/^[^@\s]+@[^@\s]+$/.test(upiId)) return
-      pay = { ...pay, mode: 'upi', upiId }
-      writePay(email, pay)
-      render()
+      reviewPayment(upiForm, data, 'upi', { upiId }, () => {
+        pay = { ...pay, mode: 'upi', upiId }
+        writePay(email, pay)
+      })
       return
     }
 
@@ -755,14 +1241,16 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       event.preventDefault()
       const data = new FormData(autopayForm)
       const from = String(data.get('autopayFrom') ?? 'credit')
-      pay = {
-        ...pay,
-        mode: 'autopay',
-        autopay: data.get('autopay') === 'on',
-        autopayFrom: AUTOPAY_FROMS.includes(from as AutopayFrom) ? (from as AutopayFrom) : 'credit',
+      const autopayFrom: AutopayFrom = AUTOPAY_FROMS.includes(from as AutopayFrom) ? (from as AutopayFrom) : 'credit'
+      if (!modeReady(autopayFrom, pay, cards)) {
+        showPayError(autopayForm, translate('billing.pay.autopayNeed'))
+        return
       }
-      writePay(email, pay)
-      render()
+      const autopay = data.get('autopay') === 'on'
+      reviewPayment(autopayForm, data, methodForSource(autopayFrom), {}, () => {
+        pay = { ...pay, mode: 'autopay', autopay, autopayFrom }
+        writePay(email, pay)
+      })
     }
   }
 
@@ -784,13 +1272,34 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     }
   }
 
+  const onChargeChange = (event: Event) => {
+    const select = event.target
+    if (!(select instanceof HTMLSelectElement)) return
+    if (select.name !== 'plan' && select.name !== 'cycle') return
+    const form = select.closest('form')
+    if (!form) return
+    if (select.name === 'plan' && isCheckoutPlan(select.value)) chargePlan = select.value
+    if (select.name === 'cycle' && (select.value === 'monthly' || select.value === 'quarterly' || select.value === 'yearly')) {
+      chargeCycle = select.value
+    }
+    const order = orderFor(chargePlan, chargeCycle)
+    const total = form.querySelector<HTMLElement>('[data-billing-due-total]')
+    const label = form.querySelector<HTMLElement>('[data-billing-pay-label]')
+    const inrNote = form.querySelector<HTMLElement>('[data-billing-inr]')
+    if (inrNote) inrNote.innerHTML = inrNoteHtml(order.total, gateway)
+    if (total) total.textContent = formatMoney(order.baseAmount)
+    if (label && !paying) label.textContent = translate('billing.pay.payNow', { amount: formatMoney(order.baseAmount) })
+  }
+
   root.addEventListener('click', onClick)
   root.addEventListener('input', onInput)
+  root.addEventListener('change', onChargeChange)
   root.addEventListener('submit', onSubmit as EventListener)
 
-  void fetchMyBilling().then((data) => {
+  void Promise.all([fetchMyBilling(), fetchGatewayInfo()]).then(([data, gw]) => {
     if (!active) return
     if (data) billing = data
+    gateway = gw
     render()
   })
 
@@ -803,6 +1312,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     unsubLocale()
     root.removeEventListener('click', onClick)
     root.removeEventListener('input', onInput)
+    root.removeEventListener('change', onChargeChange)
     root.removeEventListener('submit', onSubmit as EventListener)
     root.replaceChildren()
   }

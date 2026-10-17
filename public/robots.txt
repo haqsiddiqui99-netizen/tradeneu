@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /*/login
+Disallow: /*/testing/
+Disallow: /*/settings/
+Disallow: /*/billing
+Disallow: /*/strategy
+Disallow: /*/chart
+Disallow: /*/admin
+
+Sitemap: https://www.tradeneu.com/sitemap.xml

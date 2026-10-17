@@ -8,6 +8,7 @@ import {
   DEFAULT_LOCALE_TAG,
   normalizeAppPath,
   parseAppPath,
+  parseLegalPath,
   resolveAppPath,
 } from './appPaths'
 import { resolveAuthSession, getAuthUser, isAdminUser } from './auth/authSession'
@@ -15,6 +16,8 @@ import { fetchAdminMe, resolveAuthedHomePath } from './admin/adminApi'
 import { syncAccountTierFromServer } from './billing/billingApi'
 import { mountDashboardApp } from './home/mountDashboardApp'
 import { mountLandingPage } from './landing/mountLandingPage'
+import { mountLegalPage } from './legal/mountLegalPage'
+import { setSeo } from './seo'
 import { mountLoginGate } from './login/mountLoginGate'
 import { mountAdminPage } from './views/mountAdminPage'
 
@@ -24,6 +27,14 @@ async function bootstrap(): Promise<void> {
   const legacyRedirect = canonicalPathFromLegacy(window.location.pathname)
   if (legacyRedirect) {
     window.location.replace(legacyRedirect + window.location.search + window.location.hash)
+    return
+  }
+
+  // Public policy pages: no auth, no shell.
+  const legal = parseLegalPath(window.location.pathname)
+  if (legal) {
+    applyLocaleFromPath(window.location.pathname)
+    mountLegalPage(root, legal.localeTag, legal.doc)
     return
   }
 
@@ -47,6 +58,13 @@ async function bootstrap(): Promise<void> {
   }
 
   applyLocaleFromPath(window.location.pathname)
+
+  // Only the landing page (and the policy pages above) belong in search results.
+  setSeo(
+    parsed.page === 'landing'
+      ? { path: appPath(parsed.localeTag, 'landing'), index: true }
+      : { index: false },
+  )
 
   // Signed-in users skip the marketing page entirely.
   if (parsed.page === 'landing') {

@@ -1,4 +1,4 @@
-import { ASSET_CATALOG, findAsset, type CatalogAsset } from '../assetCatalog'
+import { ASSET_CATALOG, assetPlanLabel, assetProviderLabel, findAsset, type CatalogAsset } from '../assetCatalog'
 import { icons } from '../icons'
 import './symbolSearchModal.css'
 
@@ -40,21 +40,11 @@ function tabMatchesAsset(tab: TvTab, a: CatalogAsset): boolean {
 }
 
 function rowMeta(a: CatalogAsset): string {
-  const cat = a.category
-  if (a.badge?.kind === 'broker') {
-    const sub = a.badge.sub ? ` ${a.badge.sub}` : ''
-    return `${cat} · ${a.badge.label}${sub}`
-  }
-  if (a.badge?.kind === 'pro') {
-    return `${cat} · ${a.badge.sub ?? a.badge.label}`
-  }
-  return cat
+  return [a.category, assetProviderLabel(a), assetPlanLabel(a), a.note].filter(Boolean).join(' · ')
 }
 
 function exchangeLabel(a: CatalogAsset): string {
-  if (a.badge?.kind === 'broker') return a.badge.label
-  if (a.badge?.kind === 'pro') return a.badge.sub ?? a.badge.label
-  return '—'
+  return assetProviderLabel(a)
 }
 
 function exchangeInitial(a: CatalogAsset): string {
