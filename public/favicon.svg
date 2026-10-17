@@ -1,18 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Tradeneu">
-  <defs>
-    <linearGradient id="ai-rainbow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#4285F4"/>
-      <stop offset="25%" stop-color="#9B72CB"/>
-      <stop offset="50%" stop-color="#D96570"/>
-      <stop offset="75%" stop-color="#F9AB00"/>
-      <stop offset="100%" stop-color="#34A853"/>
-    </linearGradient>
-  </defs>
-  <!-- Rainbow outline -->
-  <rect x="1" y="1" width="62" height="62" rx="12" ry="12" fill="none" stroke="url(#ai-rainbow)" stroke-width="3"/>
-  <!-- Slate fill inset -->
-  <rect x="4" y="4" width="56" height="56" rx="10" ry="10" fill="#334155"/>
-  <!-- Edge-filling TN -->
-  <path fill="#fff" d="M8 12h22v9H23v31h-9V21H8V12z"/>
-  <path fill="#fff" d="M32 12h8L51 36V12h7v40h-8L38 28v24h-6V12z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="8" fill="#0c0e14"/>
+  <rect x="4.2" y="4.2" width="23.6" height="23.6" rx="6" fill="none" stroke="#e8ebf1" stroke-width="1.5"/>
+  <path d="M10 11.2h12M16 11.2v11" fill="none" stroke="#e8ebf1" stroke-width="1.8" stroke-linecap="round"/>
 </svg>
