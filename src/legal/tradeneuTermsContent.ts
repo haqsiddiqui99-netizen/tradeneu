@@ -1,6 +1,8 @@
+import { grievanceNoteHtml } from './tradeneuGrievanceContent'
+
 /** Tradeneu Terms & Conditions — product legal copy for in-app display. */
 
-export const TRADENEU_TERMS_UPDATED = 'July 26, 2026'
+export const TRADENEU_TERMS_UPDATED = 'October 18, 2026'
 
 export const TRADENEU_TERMS_TITLE = 'Terms and Conditions for Tradeneu'
 
@@ -201,5 +203,8 @@ export function getTradeneuTermsHtml(): string {
 
 <h3>Comments and Concerns</h3>
 <p>The Website and Service are operated by Tradeneu. All feedback, comments, requests for technical support, and other communications relating to the Website and Service should be directed to: <a href="mailto:support@tradeneu.com">support@tradeneu.com</a>.</p>
+
+<h3>Grievance Redressal</h3>
+${grievanceNoteHtml()}
 `
 }

@@ -330,9 +330,25 @@ export function mountLandingPage(root: HTMLElement): void {
       </div>
 
       <div class="sx-land-stage">
-        <div class="sx-land-stage__glow" aria-hidden="true"></div>
-        <div class="sx-land-stage__glow sx-land-stage__glow--foot" aria-hidden="true"></div>
-        ${appWindow()}
+        <div class="sx-land-stage__light" aria-hidden="true">
+          <span class="sx-land-stage__wash"></span>
+          <span class="sx-land-stage__core"></span>
+          <span class="sx-land-stage__floor"></span>
+        </div>
+        <div class="sx-land-deck">
+          <div class="sx-land-deck__hud" aria-hidden="true">
+            <span class="sx-land-deck__pulse"><i></i><span data-i18n="landing.terminal.live">${te('landing.terminal.live')}</span></span>
+            <span class="sx-land-deck__pair" data-i18n="landing.example.symbol">${te('landing.example.symbol')}</span>
+            <span class="sx-land-deck__count" data-i18n="landing.deck.revealed">${te('landing.deck.revealed')}</span>
+            <span class="sx-land-deck__seal" data-i18n="landing.deck.sealed">${te('landing.deck.sealed')}</span>
+          </div>
+          <div class="sx-land-deck__meter" aria-hidden="true"><i></i></div>
+          ${appWindow()}
+          <span class="sx-land-deck__tick sx-land-deck__tick--tl" aria-hidden="true"></span>
+          <span class="sx-land-deck__tick sx-land-deck__tick--tr" aria-hidden="true"></span>
+          <span class="sx-land-deck__tick sx-land-deck__tick--bl" aria-hidden="true"></span>
+          <span class="sx-land-deck__tick sx-land-deck__tick--br" aria-hidden="true"></span>
+        </div>
         <div class="sx-land-float sx-land-float--net" aria-hidden="true">
           <span class="sx-land-float__label" data-i18n="landing.netResult">${te('landing.netResult')}</span>
           <strong class="is-up">${HERO_EXAMPLE_NET}</strong>
@@ -481,6 +497,10 @@ export function mountLandingPage(root: HTMLElement): void {
       <a href="${resolveLegalPath('terms')}">Terms</a>
       <a href="${resolveLegalPath('privacy')}">Privacy</a>
       <a href="${resolveLegalPath('refund')}">Refund policy</a>
+      <a href="${resolveLegalPath('grievance')}">Grievance</a>
+      <button type="button" class="sx-land__legal-btn" data-land-feedback>${te('nav.feedback')}</button>
+      <button type="button" class="sx-land__legal-btn" data-land-contact="support">Support</button>
+      <button type="button" class="sx-land__legal-btn" data-land-contact="sales">Contact sales</button>
     </nav>
   </footer>
 </div>`
@@ -595,6 +615,17 @@ function wireLandingNav(root: HTMLElement): void {
   })
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeDrops()
+  })
+  root.querySelectorAll('[data-land-feedback]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void import('../feedback/feedbackModal').then((m) => m.openFeedbackModal())
+    })
+  })
+  root.querySelectorAll<HTMLButtonElement>('[data-land-contact]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.landContact === 'sales' ? 'sales' : 'support'
+      void import('../feedback/contactModal').then((m) => m.openContactModal(kind))
+    })
   })
   root.querySelectorAll('[data-land-pricing]').forEach((link) => {
     link.addEventListener('click', (event) => {
@@ -766,7 +797,6 @@ function appWindow(): string {
   return `
   <figure class="sx-app" id="sx-landing-example" aria-label="${te('landing.example.aria')}" data-i18n-aria-label="landing.example.aria">
     <div class="sx-app__chrome">
-      <span class="sx-app__dots" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="sx-app__brand">${MARK}<span class="sx-land__word">Tradeneu</span></span>
       <span class="sx-app__chip" data-i18n="landing.app.journal">${te('landing.app.journal')}</span>
       <span class="sx-app__chip" data-i18n="landing.app.analytics">${te('landing.app.analytics')}</span>

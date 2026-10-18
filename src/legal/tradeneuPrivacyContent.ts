@@ -1,6 +1,8 @@
+import { grievanceNoteHtml } from './tradeneuGrievanceContent'
+
 /** Tradeneu Privacy Policy — product legal copy for in-app display. */
 
-export const TRADENEU_PRIVACY_UPDATED = 'July 26, 2026'
+export const TRADENEU_PRIVACY_UPDATED = 'October 18, 2026'
 
 export const TRADENEU_PRIVACY_TITLE = 'Privacy Policy for Tradeneu'
 
@@ -284,6 +286,8 @@ export function getTradeneuPrivacyHtml(): string {
 <ul>
   <li>By email: <a href="mailto:privacy@tradeneu.com">privacy@tradeneu.com</a></li>
   <li>Support: <a href="mailto:support@tradeneu.com">support@tradeneu.com</a></li>
+  <li>Complaints: <a href="mailto:grievance@tradeneu.com">grievance@tradeneu.com</a></li>
 </ul>
+${grievanceNoteHtml()}
 `
 }

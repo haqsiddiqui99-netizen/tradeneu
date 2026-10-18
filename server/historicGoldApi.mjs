@@ -44,6 +44,7 @@ import { mountLocalAuthRoutes } from './auth/localAuth.mjs'
 import { mountGoogleAuthRoutes } from './auth/googleOAuth.mjs'
 import { mountAdminRoutes } from './admin/adminRoutes.mjs'
 import { mountBillingRoutes } from './billing/billingRoutes.mjs'
+import { mountFeedbackRoutes } from './feedback/feedbackRoutes.mjs'
 import { parseAdminEmails } from './auth/adminAccess.mjs'
 import { mountTelemetryRoutes } from './telemetry/telemetryRoutes.mjs'
 import { mountGuestRoutes } from './guest/guestRoutes.mjs'
@@ -218,6 +219,7 @@ mountTelemetryRoutes(app, { dataDir: DATA_DIR })
 mountGuestRoutes(app, { dataDir: DATA_DIR })
 mountBillingRoutes(app, { dataDir: DATA_DIR })
 mountAdminRoutes(app, { dataDir: DATA_DIR })
+mountFeedbackRoutes(app, { dataDir: DATA_DIR })
 mountStrategyAiRoutes(app)
 const authStorage = authStorageStatus()
 if (authStorage.ready) {

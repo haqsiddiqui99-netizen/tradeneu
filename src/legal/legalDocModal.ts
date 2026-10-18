@@ -1,9 +1,10 @@
 import './legalDocModal.css'
+import { getTradeneuGrievanceHtml, TRADENEU_GRIEVANCE_TITLE } from './tradeneuGrievanceContent'
 import { getTradeneuPrivacyHtml, TRADENEU_PRIVACY_TITLE } from './tradeneuPrivacyContent'
 import { getTradeneuRefundHtml, TRADENEU_REFUND_TITLE } from './tradeneuRefundContent'
 import { getTradeneuTermsHtml, TRADENEU_TERMS_TITLE } from './tradeneuTermsContent'
 
-export type LegalDocKind = 'terms' | 'privacy' | 'refund'
+export type LegalDocKind = 'terms' | 'privacy' | 'refund' | 'grievance'
 
 /** Title and body HTML for a legal document (shared by the modal and the public pages). */
 export function legalDocContent(kind: LegalDocKind): { title: string; html: string } {
@@ -12,6 +13,8 @@ export function legalDocContent(kind: LegalDocKind): { title: string; html: stri
       return { title: TRADENEU_PRIVACY_TITLE, html: getTradeneuPrivacyHtml() }
     case 'refund':
       return { title: TRADENEU_REFUND_TITLE, html: getTradeneuRefundHtml() }
+    case 'grievance':
+      return { title: TRADENEU_GRIEVANCE_TITLE, html: getTradeneuGrievanceHtml() }
     default:
       return { title: TRADENEU_TERMS_TITLE, html: getTradeneuTermsHtml() }
   }

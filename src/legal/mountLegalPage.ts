@@ -9,12 +9,14 @@ const TABS: ReadonlyArray<{ doc: LegalPathDoc; label: string }> = [
   { doc: 'terms', label: 'Terms & Conditions' },
   { doc: 'privacy', label: 'Privacy Policy' },
   { doc: 'refund', label: 'Refund Policy' },
+  { doc: 'grievance', label: 'Grievance' },
 ]
 
 const DESCRIPTIONS: Record<LegalPathDoc, string> = {
   terms: 'The terms and conditions for using Tradeneu, the bar-by-bar market replay and trading practice platform.',
   privacy: 'How Tradeneu collects, uses and protects your personal information.',
   refund: 'How cancellations and refunds work for Tradeneu paid plans, including the first-purchase refund window.',
+  grievance: 'How to register a complaint with Tradeneu, how fast we respond, and how to escalate to the Grievance Officer.',
 }
 
 /** Public, signed-out-friendly page for one legal document. */

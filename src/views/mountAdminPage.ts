@@ -25,10 +25,17 @@ import {
   type AdminUserRow,
   type TelemetryRow,
 } from '../admin/adminApi'
+import {
+  fetchAdminFeedback,
+  updateAdminFeedbackStatus,
+  type AdminFeedbackCounts,
+  type AdminFeedbackRow,
+  type AdminFeedbackStatus,
+} from '../feedback/feedbackApi'
 import { formatPulseDuration } from '../home/dashboardPerfStats'
 import { readDisplayName } from '../home/dashboardUserPrefs'
 
-type AdminTab = 'overview' | 'revenue' | 'users' | 'guests' | 'activity'
+type AdminTab = 'overview' | 'revenue' | 'users' | 'guests' | 'activity' | 'feedback'
 
 function escapeHtml(s: string): string {
   return s
@@ -598,6 +605,59 @@ function renderTelemetryTable(events: TelemetryRow[]): string {
   `
 }
 
+function renderFeedbackTable(rows: AdminFeedbackRow[]): string {
+  if (!rows.length) {
+    return `
+      <div class="sx-admin-empty">
+        <p class="sx-admin-empty__title">No feedback yet</p>
+        <p class="sx-admin-empty__sub">Messages sent from the app and the landing page will show up here.</p>
+      </div>
+    `
+  }
+  const body = rows
+    .map((r) => {
+      const stars = r.rating ? '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating) : '—'
+      const from = r.email
+        ? `<a class="sx-admin-table__email" href="mailto:${escapeHtml(r.email)}">${escapeHtml(r.email)}</a>`
+        : `<span class="sx-admin-table__muted">${r.kind === 'guest' ? 'Guest' : 'Anonymous'}</span>`
+      const opt = (v: AdminFeedbackStatus, label: string) =>
+        `<option value="${v}"${r.status === v ? ' selected' : ''}>${label}</option>`
+      return `
+      <tr>
+        <td class="sx-admin-table__muted">${formatTs(r.ts)}</td>
+        <td><span class="sx-admin-provider-badge">${escapeHtml(r.category)}</span></td>
+        <td>${escapeHtml(stars)}</td>
+        <td>${from}${r.name ? `<br><span class="sx-admin-table__muted">${escapeHtml(r.name)}</span>` : ''}</td>
+        <td style="min-width:18rem;white-space:pre-wrap;word-break:break-word">${escapeHtml(r.message)}</td>
+        <td class="sx-admin-table__muted">${escapeHtml(r.page || '—')}</td>
+        <td>
+          <select class="sx-admin-filter__select" data-sx-admin-feedback-status="${escapeHtml(r.id)}" aria-label="Status">
+            ${opt('new', 'New')}${opt('reviewed', 'Reviewed')}${opt('resolved', 'Resolved')}
+          </select>
+        </td>
+      </tr>`
+    })
+    .join('')
+  return `
+    <div class="sx-admin-table-wrap">
+      <table class="sx-admin-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Type</th>
+            <th>Rating</th>
+            <th>From</th>
+            <th>Message</th>
+            <th>Page</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+  `
+}
+
 function buildAdminShellHtml(): string {
   const user = getAuthUser()
   const displayName = readDisplayName() || user?.name || 'Admin'
@@ -674,6 +734,7 @@ function buildAdminShellHtml(): string {
               <button type="button" role="tab" class="sx-admin-tab" data-sx-admin-tab="users" aria-selected="false">Users</button>
               <button type="button" role="tab" class="sx-admin-tab" data-sx-admin-tab="guests" aria-selected="false">Guests</button>
               <button type="button" role="tab" class="sx-admin-tab" data-sx-admin-tab="activity" aria-selected="false">Activity</button>
+              <button type="button" role="tab" class="sx-admin-tab" data-sx-admin-tab="feedback" aria-selected="false">Feedback</button>
             </nav>
 
             <div class="sx-admin-tab-panel" data-sx-admin-panel="overview">
@@ -690,6 +751,9 @@ function buildAdminShellHtml(): string {
             </div>
             <div class="sx-admin-tab-panel hidden" data-sx-admin-panel="guests" hidden>
               <div class="space-y-3 sm:space-y-4" data-sx-admin-guests-panel></div>
+            </div>
+            <div class="sx-admin-tab-panel hidden" data-sx-admin-panel="feedback" hidden>
+              <div class="space-y-3 sm:space-y-4" data-sx-admin-feedback></div>
             </div>
             <div class="sx-admin-tab-panel hidden" data-sx-admin-panel="activity" hidden>
               <section class="sx-dash-recent-sessions sx-dash-card-surface overflow-hidden rounded-[2.5rem] border border-white/[0.1] bg-[#0c0c0e] px-5 py-4 sm:px-6 sm:py-5">
@@ -768,6 +832,10 @@ export function mountAdminPage(root: HTMLElement): () => void {
   const refreshBtn = appRoot.querySelector('[data-sx-admin-refresh]') as HTMLButtonElement
   const tabButtons = Array.from(appRoot.querySelectorAll<HTMLButtonElement>('[data-sx-admin-tab]'))
   const tabPanels = Array.from(appRoot.querySelectorAll<HTMLElement>('[data-sx-admin-panel]'))
+  const feedbackEl = appRoot.querySelector('[data-sx-admin-feedback]') as HTMLElement
+  let feedbackRows: AdminFeedbackRow[] = []
+  let feedbackCounts: AdminFeedbackCounts = { total: 0, new: 0, reviewed: 0, resolved: 0 }
+  let feedbackFilter: AdminFeedbackStatus | '' = ''
 
   let disposed = false
   const unwireAccount = wireAccountMenu(appRoot)
@@ -876,6 +944,7 @@ export function mountAdminPage(root: HTMLElement): () => void {
       usersEl.innerHTML = renderUsersTable(users, revenue.subscriptions)
       userCountEl.textContent = `(${users.length})`
       await loadEvents()
+      await loadFeedback()
       const time = new Date().toLocaleTimeString()
       statusEl.textContent = needsApiRestart
         ? `Updated ${time} · restart API for full revenue data (npm run dev)`
@@ -887,6 +956,63 @@ export function mountAdminPage(root: HTMLElement): () => void {
       if (!disposed) refreshBtn.disabled = false
     }
   }
+
+  async function loadFeedback() {
+    try {
+      const { counts, feedback } = await fetchAdminFeedback()
+      if (disposed) return
+      feedbackRows = feedback
+      feedbackCounts = counts
+      renderFeedbackTab()
+    } catch {
+      if (disposed) return
+      feedbackEl.innerHTML = `
+        <div class="sx-admin-empty">
+          <p class="sx-admin-empty__title">Feedback is unavailable</p>
+          <p class="sx-admin-empty__sub">Restart the API server to enable the feedback inbox.</p>
+        </div>`
+    }
+  }
+
+  function renderFeedbackTab() {
+    const rows = feedbackFilter ? feedbackRows.filter((r) => r.status === feedbackFilter) : feedbackRows
+    feedbackEl.innerHTML = `
+      <section class="sx-dash-recent-sessions sx-dash-card-surface overflow-hidden rounded-[2.5rem] border border-white/[0.1] bg-[#0c0c0e] px-5 py-4 sm:px-6 sm:py-5">
+        <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h3 class="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">User feedback <span class="text-base font-semibold text-slate-500">(${feedbackCounts.total} · ${feedbackCounts.new} new)</span></h3>
+          <label class="sx-admin-filter">
+            <span class="sx-admin-filter__label">Show</span>
+            <select data-sx-admin-feedback-filter class="sx-admin-filter__select">
+              <option value=""${feedbackFilter === '' ? ' selected' : ''}>All</option>
+              <option value="new"${feedbackFilter === 'new' ? ' selected' : ''}>New</option>
+              <option value="reviewed"${feedbackFilter === 'reviewed' ? ' selected' : ''}>Reviewed</option>
+              <option value="resolved"${feedbackFilter === 'resolved' ? ' selected' : ''}>Resolved</option>
+            </select>
+          </label>
+        </div>
+        ${renderFeedbackTable(rows)}
+      </section>`
+  }
+
+  feedbackEl.addEventListener('change', (e) => {
+    const t = e.target as HTMLElement
+    if (t.matches('[data-sx-admin-feedback-filter]')) {
+      feedbackFilter = (t as HTMLSelectElement).value as AdminFeedbackStatus | ''
+      renderFeedbackTab()
+      return
+    }
+    const id = t.getAttribute('data-sx-admin-feedback-status')
+    if (id) {
+      const status = (t as HTMLSelectElement).value as AdminFeedbackStatus
+      void updateAdminFeedbackStatus(id, status).then((ok) => {
+        if (!ok) {
+          statusEl.textContent = 'Could not update feedback status'
+          return
+        }
+        void loadFeedback()
+      })
+    }
+  })
 
   refreshBtn.addEventListener('click', () => {
     void loadAll()

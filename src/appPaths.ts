@@ -228,17 +228,18 @@ export function normalizeAppPath(pathname: string): string {
  * Public legal pages, readable signed in or out (payment providers and app
  * stores need a plain URL for each policy):
  *
- *   /en-US/terms   /en-US/privacy   /en-US/refund-policy
+ *   /en-US/terms   /en-US/privacy   /en-US/refund-policy   /en-US/grievance
  *
  * Kept apart from `AppPage` because they have no shell, no auth, and no view.
  * Do not import UI modules here: `vite.config.ts` loads this file in Node.
  */
-export type LegalPathDoc = 'terms' | 'privacy' | 'refund'
+export type LegalPathDoc = 'terms' | 'privacy' | 'refund' | 'grievance'
 
 const LEGAL_SEGMENT_BY_DOC: Record<LegalPathDoc, string> = {
   terms: 'terms',
   privacy: 'privacy',
   refund: 'refund-policy',
+  grievance: 'grievance',
 }
 
 export function legalPath(localeTag: string, doc: LegalPathDoc): string {

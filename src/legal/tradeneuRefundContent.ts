@@ -1,3 +1,5 @@
+import { grievanceNoteHtml } from './tradeneuGrievanceContent'
+
 /** Tradeneu Cancellation & Refund Policy — product legal copy for in-app and public display. */
 
 export const TRADENEU_REFUND_UPDATED = 'October 17, 2026'
@@ -76,10 +78,15 @@ export function getTradeneuRefundHtml(): string {
 <h3>9. Changes to This Policy</h3>
 <p>We may update this policy from time to time. The version in force at the time of Your payment applies to that payment. The date at the top shows when it was last changed.</p>
 
+<h3>10. Complaints</h3>
+<p>If You are unhappy with how a refund or cancellation request was handled, You can register a complaint.</p>
+${grievanceNoteHtml()}
+
 <h3>Contact Us</h3>
 <p>Questions about cancellations or refunds:</p>
 <ul>
   <li>By email: <a href="mailto:support@tradeneu.com">support@tradeneu.com</a></li>
+  <li>Complaints: <a href="mailto:grievance@tradeneu.com">grievance@tradeneu.com</a></li>
 </ul>
 `
 }

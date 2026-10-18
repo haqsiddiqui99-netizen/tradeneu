@@ -271,8 +271,12 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 16px;
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding: 0 14px;
+  appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
@@ -312,6 +316,7 @@
   border-color: transparent;
   background: #2f6bff;
   color: #fff;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -510,6 +515,8 @@
 }
 
 .sx-land-hero__copy {
+  position: relative;
+  z-index: 2;
   display: grid;
   justify-items: center;
   animation: sx-land-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -565,10 +572,15 @@
 }
 
 .sx-land-hero__note {
-  margin: 16px 0 0;
-  color: #aeb6cc;
-  font-size: 13px;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
+  display: inline-flex;
+  margin: 18px 0 0;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 248, 230, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(232, 196, 122, 0.28);
+  color: #e7dcc4;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
 }
 
 @keyframes sx-land-rise {
@@ -580,31 +592,167 @@
 
 .sx-land-stage {
   position: relative;
+  z-index: 1;
   width: 100%;
-  margin-top: 64px;
-  perspective: 1800px;
+  margin-top: 36px;
   animation: sx-land-rise 1s 0.15s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-/* Same soft bloom as the closing panel, brighter, sitting behind the product window. */
-.sx-land-stage__glow {
+/* Studio cyclorama: one purple field, brighter in the middle, with a soft floor at the deck. */
+.sx-land-stage__light {
   position: absolute;
   z-index: 0;
   left: 50%;
-  bottom: calc(100% - 28px);
+  top: -280px;
   width: 100vw;
-  height: 220px;
+  height: 360px;
   transform: translateX(-50%);
-  background: radial-gradient(72% 90% at 50% 100%, rgba(130, 176, 255, 1), rgba(90, 120, 255, 0.72) 36%, rgba(139, 92, 246, 0.4) 58%, transparent 78%);
-  filter: blur(26px);
+  pointer-events: none;
+  background: radial-gradient(ellipse 80% 70% at 50% 38%, rgba(88, 12, 72, 0.55) 0%, rgba(42, 6, 48, 0.2) 55%, transparent 78%);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+}
+
+.sx-land-stage__wash,
+.sx-land-stage__core,
+.sx-land-stage__floor {
+  position: absolute;
+  left: 50%;
+  border-radius: 50%;
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
-.sx-land-stage__glow--foot {
-  bottom: auto;
-  top: calc(100% - 28px);
-  background: radial-gradient(72% 90% at 50% 0%, rgba(130, 176, 255, 1), rgba(90, 120, 255, 0.72) 36%, rgba(139, 92, 246, 0.4) 58%, transparent 78%);
+.sx-land-stage__wash {
+  top: 8%;
+  width: min(1100px, 86vw);
+  height: 240px;
+  background: radial-gradient(ellipse at center, rgba(176, 40, 150, 0.42) 0%, rgba(110, 18, 100, 0.22) 46%, transparent 74%);
+  filter: blur(28px);
 }
+
+.sx-land-stage__core {
+  top: 16%;
+  width: min(620px, 50vw);
+  height: 180px;
+  background: radial-gradient(ellipse at center, rgba(214, 70, 170, 0.38) 0%, rgba(150, 30, 130, 0.14) 52%, transparent 74%);
+  filter: blur(22px);
+}
+
+.sx-land-stage__floor {
+  top: auto;
+  bottom: -6px;
+  width: min(1400px, 100vw);
+  height: 110px;
+  background: radial-gradient(ellipse at center, rgba(220, 60, 160, 0.72) 0%, rgba(140, 24, 110, 0.32) 42%, transparent 72%);
+  filter: blur(26px);
+}
+
+/* Instrument deck: a framed replay console, not a glow behind a screenshot. */
+.sx-land-deck {
+  position: relative;
+  z-index: 1;
+  padding: 12px 12px 14px;
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgba(28, 24, 16, 0.55), rgba(8, 10, 16, 0.2) 42px),
+    linear-gradient(180deg, #10141f, #070910);
+  box-shadow:
+    inset 0 0 0 1px rgba(232, 196, 122, 0.32),
+    inset 0 1px 0 rgba(255, 244, 214, 0.2),
+    0 28px 70px rgba(0, 0, 0, 0.5);
+}
+
+.sx-land-deck::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 10%;
+  right: 10%;
+  top: calc(100% - 6px);
+  height: 36px;
+  background: linear-gradient(180deg, rgba(232, 196, 122, 0.22), transparent 72%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.sx-land-deck__hud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 2px 8px 10px;
+  color: #cbbfa6;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sx-land-deck__pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #f3e2b0;
+}
+
+.sx-land-deck__pulse i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e8c47a;
+  box-shadow: 0 0 0 0 rgba(232, 196, 122, 0.7);
+  animation: sx-land-pulse 2s infinite;
+}
+
+.sx-land-deck__pair {
+  color: #9a9386;
+}
+
+.sx-land-deck__count {
+  margin-left: auto;
+  color: #f6f1e6;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.sx-land-deck__seal {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(126, 224, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(158, 231, 255, 0.35);
+  color: #b7efff;
+  letter-spacing: 0.08em;
+}
+
+.sx-land-deck__meter {
+  height: 3px;
+  margin: 0 8px 12px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.09) 0 5px, transparent 5px 9px);
+}
+
+.sx-land-deck__meter i {
+  display: block;
+  width: 74%;
+  height: 100%;
+  background: linear-gradient(90deg, #a8843e, #f3e2b0);
+  box-shadow: 0 0 12px rgba(232, 196, 122, 0.85);
+}
+
+.sx-land-deck__tick {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid rgba(232, 196, 122, 0.75);
+  pointer-events: none;
+}
+
+.sx-land-deck__tick--tl { top: 7px; left: 7px; border-right: 0; border-bottom: 0; border-radius: 6px 0 0 0; }
+.sx-land-deck__tick--tr { top: 7px; right: 7px; border-left: 0; border-bottom: 0; border-radius: 0 6px 0 0; }
+.sx-land-deck__tick--bl { bottom: 7px; left: 7px; border-right: 0; border-top: 0; border-radius: 0 0 0 6px; }
+.sx-land-deck__tick--br { bottom: 7px; right: 7px; border-left: 0; border-top: 0; border-radius: 0 0 6px 0; }
 
 .sx-land-stage__caption {
   position: relative;
@@ -622,18 +770,10 @@
   border-radius: 16px;
   background: linear-gradient(180deg, rgba(14, 18, 34, 0.96), rgba(8, 10, 20, 0.98));
   box-shadow:
-    0 0 0 1px rgba(148, 163, 255, 0.18),
-    0 -1px 0 0 rgba(255, 255, 255, 0.12) inset,
-    0 40px 120px -20px rgba(31, 60, 200, 0.6),
-    0 20px 60px rgba(0, 0, 0, 0.6);
+    0 0 0 1px rgba(232, 196, 122, 0.14),
+    0 -1px 0 0 rgba(255, 244, 214, 0.08) inset,
+    0 16px 40px rgba(0, 0, 0, 0.45);
   text-align: left;
-  transform: rotateX(8deg);
-  transform-origin: 50% 100%;
-  transition: transform 0.6s ease;
-}
-
-.sx-land-stage:hover .sx-app {
-  transform: rotateX(0deg);
 }
 
 .sx-app__chrome,
@@ -650,22 +790,6 @@
   height: 48px;
   border-bottom: 1px solid var(--line);
 }
-
-.sx-app__dots {
-  display: inline-flex;
-  gap: 6px;
-  margin-right: 10px;
-}
-
-.sx-app__dots i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #ff5f57;
-}
-
-.sx-app__dots i:nth-child(2) { background: #febc2e; }
-.sx-app__dots i:nth-child(3) { background: #28c840; }
 
 .sx-app__brand {
   display: inline-flex;
@@ -968,9 +1092,8 @@
   border-radius: 14px;
   background: rgba(14, 18, 36, 0.78);
   box-shadow:
-    inset 0 0 0 1px rgba(148, 163, 255, 0.22),
-    0 20px 50px rgba(0, 0, 0, 0.55),
-    0 0 40px rgba(59, 108, 255, 0.18);
+    inset 0 0 0 1px rgba(232, 196, 122, 0.28),
+    0 20px 50px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(16px);
   text-align: left;
   animation: sx-land-float 6s ease-in-out infinite;
@@ -2061,9 +2184,19 @@
   text-decoration: none;
 }
 
-.sx-land__legal a:hover {
+.sx-land__legal a:hover,
+.sx-land__legal-btn:hover {
   color: var(--text);
   text-decoration: underline;
+}
+
+.sx-land__legal-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--faint);
+  cursor: pointer;
 }
 
 /* ——— Responsive ——— */
@@ -2134,8 +2267,9 @@
     margin-left: 0;
   }
 
-  .sx-app {
-    transform: none;
+  .sx-land-deck__pair,
+  .sx-land-deck__seal {
+    display: none;
   }
 }
 

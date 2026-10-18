@@ -576,7 +576,7 @@ function hostedPayHtml(target: ChargeTarget, notice: string, gw: GatewayInfo): s
       <div class="sx-billing-hosted__chips">${chips}</div>
       <p class="sx-billing-hosted__inr" data-billing-inr>${inrNoteHtml(order.total, gw)}</p>
       ${payButtonHtml(target, notice, 'billing.pay.hostedFoot')}
-      <p class="sx-billing-hosted__legal"><a href="${resolveLegalPath('refund')}" target="_blank" rel="noopener" data-i18n="billing.pay.hostedRefund">${te('billing.pay.hostedRefund')}</a>${gw.razorpay?.testMode ? ` · <span class="sx-billing-hosted__test">${te('billing.pay.hostedTest')}</span>` : ''}</p>
+      <p class="sx-billing-hosted__legal"><a href="${resolveLegalPath('refund')}" target="_blank" rel="noopener" data-i18n="billing.pay.hostedRefund">${te('billing.pay.hostedRefund')}</a> · <a href="${resolveLegalPath('grievance')}" target="_blank" rel="noopener" data-i18n="billing.pay.hostedGrievance">${te('billing.pay.hostedGrievance')}</a>${gw.razorpay?.testMode ? ` · <span class="sx-billing-hosted__test">${te('billing.pay.hostedTest')}</span>` : ''}</p>
     </form>
   </section>`
 }

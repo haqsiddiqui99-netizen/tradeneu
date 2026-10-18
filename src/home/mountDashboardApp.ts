@@ -1536,6 +1536,10 @@ function buildDashSidebarHtml(): string {
         <div class="sx-dash-side__foot">
           <p class="sx-dash-side__section" data-i18n="nav.accountPages">${te('nav.accountPages')}</p>
           ${sideLinkHtml('settings', '', 'data-action="settings"', false, sideIcon('<path d="M4 8h8.5"/><circle cx="15.8" cy="8" r="2.15"/><path d="M18.2 8H20"/><path d="M4 16h3.2"/><circle cx="10.4" cy="16" r="2.15"/><path d="M12.8 16H20"/>'))}
+          <button type="button" class="sx-dash-side__link" data-nav="feedback">
+            ${sideIcon('<path d="M4.5 5.5h15a1 1 0 0 1 1 1v9.2a1 1 0 0 1-1 1H11l-4.2 3v-3H4.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/>')}
+            <span data-i18n="nav.feedback">${te('nav.feedback')}</span>
+          </button>
           <button type="button" class="sx-dash-side__link" data-nav="logout">
             ${sideIcon('<path d="M10 6.8V5.4A1.4 1.4 0 0 1 11.4 4H18a1.4 1.4 0 0 1 1.4 1.4v13.2A1.4 1.4 0 0 1 18 20h-6.6a1.4 1.4 0 0 1-1.4-1.4v-1.4"/><path d="M13.2 12H3.8"/><path d="m6.4 9.2-2.8 2.8 2.8 2.8"/>')}
             <span data-i18n="nav.signOut">${te('nav.signOut')}</span>
@@ -4565,6 +4569,12 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
 
   root.querySelectorAll<HTMLButtonElement>('[data-nav="markets"]').forEach((btn) => {
     btn.addEventListener('click', () => showMarkets())
+  })
+
+  root.querySelectorAll<HTMLButtonElement>('[data-nav="feedback"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void import('../feedback/feedbackModal').then((m) => m.openFeedbackModal())
+    })
   })
 
   root.querySelectorAll<HTMLButtonElement>('[data-nav="logout"]').forEach((btn) => {
