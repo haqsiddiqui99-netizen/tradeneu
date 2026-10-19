@@ -372,6 +372,39 @@
   flex-shrink: 0;
 }
 
+.rw-help {
+  position: relative;
+  display: inline-flex;
+}
+
+#view-chart[data-chart-theme='light'] .rw-help .sx-dash-help__menu {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+}
+
+#view-chart[data-chart-theme='light'] .rw-help .sx-dash-help__item {
+  color: #0f172a;
+}
+
+#view-chart[data-chart-theme='light'] .rw-help .sx-dash-help__item:hover {
+  background: #f1f5f9;
+}
+
+#view-chart[data-chart-theme='dark'] .rw-help .sx-dash-help__menu {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1e222d;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+#view-chart[data-chart-theme='dark'] .rw-help .sx-dash-help__item {
+  color: #d1d4dc;
+}
+
+#view-chart[data-chart-theme='dark'] .rw-help .sx-dash-help__item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .rw-top__vsep {
   width: 1px;
   height: 18px;

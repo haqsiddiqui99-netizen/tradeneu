@@ -1536,10 +1536,6 @@ function buildDashSidebarHtml(): string {
         <div class="sx-dash-side__foot">
           <p class="sx-dash-side__section" data-i18n="nav.accountPages">${te('nav.accountPages')}</p>
           ${sideLinkHtml('settings', '', 'data-action="settings"', false, sideIcon('<path d="M4 8h8.5"/><circle cx="15.8" cy="8" r="2.15"/><path d="M18.2 8H20"/><path d="M4 16h3.2"/><circle cx="10.4" cy="16" r="2.15"/><path d="M12.8 16H20"/>'))}
-          <button type="button" class="sx-dash-side__link" data-nav="feedback">
-            ${sideIcon('<path d="M4.5 5.5h15a1 1 0 0 1 1 1v9.2a1 1 0 0 1-1 1H11l-4.2 3v-3H4.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/>')}
-            <span data-i18n="nav.feedback">${te('nav.feedback')}</span>
-          </button>
           <button type="button" class="sx-dash-side__link" data-nav="logout">
             ${sideIcon('<path d="M10 6.8V5.4A1.4 1.4 0 0 1 11.4 4H18a1.4 1.4 0 0 1 1.4 1.4v13.2A1.4 1.4 0 0 1 18 20h-6.6a1.4 1.4 0 0 1-1.4-1.4v-1.4"/><path d="M13.2 12H3.8"/><path d="m6.4 9.2-2.8 2.8 2.8 2.8"/>')}
             <span data-i18n="nav.signOut">${te('nav.signOut')}</span>
@@ -1591,6 +1587,19 @@ function buildDashTopbarHtml(): string {
                 <i class="fa-solid fa-moon sx-dash-theme-icon--when-light" aria-hidden="true"></i>
             </button>
               <span class="sx-dash-tip" data-i18n="topbar.changeTheme">${te('topbar.changeTheme')}</span>
+          </span>
+
+          <span class="sx-dash-tip-wrap inline-flex">
+            <div class="sx-dash-help" data-sx-help>
+              <button type="button" class="sx-dash-bar__icon" data-sx-help-trigger aria-haspopup="menu" aria-expanded="false" aria-label="${te('topbar.helpCenter')}" data-i18n-aria-label="topbar.helpCenter">
+                <i class="fa-regular fa-circle-question" aria-hidden="true"></i>
+              </button>
+              <div class="sx-dash-help__menu" role="menu" hidden>
+                <button type="button" class="sx-dash-help__item" role="menuitem" data-nav="feedback" data-i18n="nav.feedback">${te('nav.feedback')}</button>
+                <button type="button" class="sx-dash-help__item" role="menuitem" data-nav="bug" data-i18n="nav.reportBug">${te('nav.reportBug')}</button>
+              </div>
+            </div>
+            <span class="sx-dash-tip" data-i18n="topbar.helpCenter">${te('topbar.helpCenter')}</span>
           </span>
 
           <span class="sx-dash-tip-wrap inline-flex">
@@ -4571,12 +4580,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     btn.addEventListener('click', () => showMarkets())
   })
 
-  root.querySelectorAll<HTMLButtonElement>('[data-nav="feedback"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      void import('../feedback/feedbackModal').then((m) => m.openFeedbackModal())
-    })
-  })
-
   root.querySelectorAll<HTMLButtonElement>('[data-nav="logout"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       void clearAllAuthSessions().then(() => {
@@ -4676,6 +4679,14 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
    */
   function writeDashLocale(code: string) {
     setLocale(code)
+  }
+
+  function closeAllHelpMenus() {
+    root.querySelectorAll('[data-sx-help]').forEach((wrap) => {
+      wrap.classList.remove('sx-dash-help--open')
+      wrap.querySelector('.sx-dash-help__menu')?.setAttribute('hidden', '')
+      wrap.querySelector('[data-sx-help-trigger]')?.setAttribute('aria-expanded', 'false')
+    })
   }
 
   function closeAllLocaleDropdowns() {
@@ -5242,6 +5253,33 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   root.addEventListener('click', (e) => {
     const t = e.target as HTMLElement | null
     if (!t) return
+
+    const helpItem = t.closest<HTMLButtonElement>('[data-nav="feedback"], [data-nav="bug"]')
+    if (helpItem && root.contains(helpItem)) {
+      closeAllHelpMenus()
+      if (helpItem.matches('[data-nav="feedback"]')) {
+        void import('../feedback/feedbackModal').then((m) => m.openFeedbackModal())
+      } else {
+        void import('../feedback/bugReportModal').then((m) => m.openBugReportModal())
+      }
+      return
+    }
+    const helpTrigger = t.closest<HTMLButtonElement>('[data-sx-help-trigger]')
+    if (helpTrigger && root.contains(helpTrigger)) {
+      const wrap = helpTrigger.closest('[data-sx-help]')
+      if (!wrap) return
+      const willOpen = !wrap.classList.contains('sx-dash-help--open')
+      closeAllLocaleDropdowns()
+      closeAllPerfDropdowns()
+      closeAllHelpMenus()
+      if (willOpen) {
+        wrap.classList.add('sx-dash-help--open')
+        wrap.querySelector('.sx-dash-help__menu')?.removeAttribute('hidden')
+        helpTrigger.setAttribute('aria-expanded', 'true')
+      }
+      return
+    }
+    if (!t.closest('[data-sx-help]')) closeAllHelpMenus()
 
     const activityRangeBtn = t.closest<HTMLButtonElement>('[data-sx-activity-range]')
     if (activityRangeBtn && root.contains(activityRangeBtn)) {
@@ -5937,12 +5975,14 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const colPickerOpen = !!colPickerPanelEl && !colPickerPanelEl.classList.contains('hidden')
     if (
       !root.querySelector('.sx-dash-locale-dd--open') &&
+      !root.querySelector('.sx-dash-help--open') &&
       !root.querySelector('[data-sx-perf-dd].sx-dash-perf-dd--open') &&
       !root.querySelector('[data-sx-session-dd].sx-dash-perf-dd--open') &&
       !colPickerOpen
     ) {
       return
     }
+    closeAllHelpMenus()
     closeAllLocaleDropdowns()
     closeAllPerfDropdowns()
   })

@@ -26,8 +26,11 @@ import {
   type TelemetryRow,
 } from '../admin/adminApi'
 import {
+  fetchAdminBugs,
   fetchAdminFeedback,
+  updateAdminBugStatus,
   updateAdminFeedbackStatus,
+  type AdminBugRow,
   type AdminFeedbackCounts,
   type AdminFeedbackRow,
   type AdminFeedbackStatus,
@@ -658,6 +661,64 @@ function renderFeedbackTable(rows: AdminFeedbackRow[]): string {
   `
 }
 
+function renderBugTable(rows: AdminBugRow[]): string {
+  if (!rows.length) {
+    return `
+      <div class="sx-admin-empty">
+        <p class="sx-admin-empty__title">No bug reports yet</p>
+        <p class="sx-admin-empty__sub">Reports sent from the landing page and the app will show up here.</p>
+      </div>
+    `
+  }
+  const opt = (current: string, value: string, label: string) =>
+    `<option value="${value}"${current === value ? ' selected' : ''}>${label}</option>`
+  const body = rows
+    .map((row) => {
+      const shots = (row.shots || [])
+        .map(
+          (shot) =>
+            `<a href="/api/admin/bugs/${encodeURIComponent(row.id)}/shots/${encodeURIComponent(shot.name)}" target="_blank" rel="noopener">image</a>`,
+        )
+        .join(' ')
+      const detail = [row.description, row.steps ? `Steps: ${row.steps}` : '', row.expected ? `Expected: ${row.expected}` : '']
+        .filter(Boolean)
+        .join('\n\n')
+      return `
+      <tr>
+        <td class="sx-admin-table__muted">${formatTs(row.ts)}</td>
+        <td><span class="sx-admin-provider-badge">${escapeHtml(row.severity)}</span></td>
+        <td style="min-width:14rem;white-space:pre-wrap;word-break:break-word"><strong>${escapeHtml(row.title)}</strong><br>${escapeHtml(detail)}</td>
+        <td class="sx-admin-table__muted">${escapeHtml(row.device)}<br>${escapeHtml(row.browser)}<br>${escapeHtml((row.features || []).join(', '))}</td>
+        <td><a class="sx-admin-table__email" href="mailto:${escapeHtml(row.email)}">${escapeHtml(row.email)}</a><br><span class="sx-admin-table__muted">${escapeHtml(row.plan)}</span></td>
+        <td>${shots || '—'}${row.recordingUrl ? `<br><a href="${escapeHtml(row.recordingUrl)}" target="_blank" rel="noopener">recording</a>` : ''}</td>
+        <td>
+          <select class="sx-admin-filter__select" data-sx-admin-bug-status="${escapeHtml(row.id)}" aria-label="Status">
+            ${opt(row.status, 'new', 'New')}${opt(row.status, 'reviewed', 'Reviewed')}${opt(row.status, 'resolved', 'Resolved')}
+          </select>
+        </td>
+      </tr>`
+    })
+    .join('')
+  return `
+    <div class="sx-admin-table-wrap">
+      <table class="sx-admin-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Severity</th>
+            <th>Report</th>
+            <th>Where</th>
+            <th>From</th>
+            <th>Files</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+  `
+}
+
 function buildAdminShellHtml(): string {
   const user = getAuthUser()
   const displayName = readDisplayName() || user?.name || 'Admin'
@@ -836,6 +897,7 @@ export function mountAdminPage(root: HTMLElement): () => void {
   let feedbackRows: AdminFeedbackRow[] = []
   let feedbackCounts: AdminFeedbackCounts = { total: 0, new: 0, reviewed: 0, resolved: 0 }
   let feedbackFilter: AdminFeedbackStatus | '' = ''
+  let bugRows: AdminBugRow[] = []
 
   let disposed = false
   const unwireAccount = wireAccountMenu(appRoot)
@@ -963,6 +1025,12 @@ export function mountAdminPage(root: HTMLElement): () => void {
       if (disposed) return
       feedbackRows = feedback
       feedbackCounts = counts
+      try {
+        bugRows = await fetchAdminBugs()
+      } catch {
+        bugRows = []
+      }
+      if (disposed) return
       renderFeedbackTab()
     } catch {
       if (disposed) return
@@ -991,6 +1059,10 @@ export function mountAdminPage(root: HTMLElement): () => void {
           </label>
         </div>
         ${renderFeedbackTable(rows)}
+      </section>
+      <section class="sx-dash-recent-sessions sx-dash-card-surface overflow-hidden rounded-[2.5rem] border border-white/[0.1] bg-[#0c0c0e] px-5 py-4 sm:px-6 sm:py-5">
+        <h3 class="mb-3 text-lg font-bold tracking-tight text-slate-900 sm:text-xl">Bug reports <span class="text-base font-semibold text-slate-500">(${bugRows.length})</span></h3>
+        ${renderBugTable(bugRows)}
       </section>`
   }
 
@@ -999,6 +1071,18 @@ export function mountAdminPage(root: HTMLElement): () => void {
     if (t.matches('[data-sx-admin-feedback-filter]')) {
       feedbackFilter = (t as HTMLSelectElement).value as AdminFeedbackStatus | ''
       renderFeedbackTab()
+      return
+    }
+    const bugId = t.getAttribute('data-sx-admin-bug-status')
+    if (bugId) {
+      const status = (t as HTMLSelectElement).value as AdminFeedbackStatus
+      void updateAdminBugStatus(bugId, status).then((ok) => {
+        if (!ok) {
+          statusEl.textContent = 'Could not update bug status'
+          return
+        }
+        void loadFeedback()
+      })
       return
     }
     const id = t.getAttribute('data-sx-admin-feedback-status')

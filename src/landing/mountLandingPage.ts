@@ -499,6 +499,7 @@ export function mountLandingPage(root: HTMLElement): void {
       <a href="${resolveLegalPath('refund')}">Refund policy</a>
       <a href="${resolveLegalPath('grievance')}">Grievance</a>
       <button type="button" class="sx-land__legal-btn" data-land-feedback>${te('nav.feedback')}</button>
+      <button type="button" class="sx-land__legal-btn" data-land-bug>${te('nav.reportBug')}</button>
       <button type="button" class="sx-land__legal-btn" data-land-contact="support">Support</button>
       <button type="button" class="sx-land__legal-btn" data-land-contact="sales">Contact sales</button>
     </nav>
@@ -619,6 +620,11 @@ function wireLandingNav(root: HTMLElement): void {
   root.querySelectorAll('[data-land-feedback]').forEach((btn) => {
     btn.addEventListener('click', () => {
       void import('../feedback/feedbackModal').then((m) => m.openFeedbackModal())
+    })
+  })
+  root.querySelectorAll('[data-land-bug]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void import('../feedback/bugReportModal').then((m) => m.openBugReportModal())
     })
   })
   root.querySelectorAll<HTMLButtonElement>('[data-land-contact]').forEach((btn) => {

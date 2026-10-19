@@ -1,3 +1,7 @@
+import crypto from 'crypto'
+import fs from 'fs'
+import path from 'path'
+import multer from 'multer'
 import { requireAdminSession } from '../auth/adminAccess.mjs'
 import { readSessionFromRequest } from '../auth/sessionCookie.mjs'
 import { readGuestFromRequest } from '../guest/guestCookie.mjs'
@@ -11,6 +15,18 @@ import {
   listFeedback,
   setFeedbackStatus,
 } from './feedbackStore.mjs'
+import {
+  BUG_BROWSERS,
+  BUG_DEVICES,
+  BUG_FEATURES,
+  BUG_PLANS,
+  BUG_SEVERITIES,
+  appendBug,
+  findBug,
+  listBugs,
+  setBugStatus,
+  shotsDir,
+} from './bugStore.mjs'
 
 const RATE_WINDOW_MS = 60 * 60 * 1000
 const RATE_MAX = 5
@@ -157,5 +173,172 @@ export function mountFeedbackRoutes(app, { dataDir }) {
       return
     }
     res.json({ ok: true, entry: result.entry })
+  })
+
+  const shotUpload = multer({
+    storage: multer.diskStorage({
+      destination(req, _file, cb) {
+        const dir = shotsDir(dataDir)
+        fs.mkdirSync(dir, { recursive: true })
+        cb(null, dir)
+      },
+      filename(_req, file, cb) {
+        const ext = path.extname(file.originalname || '').toLowerCase()
+        const safe = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : ''
+        const id = crypto.randomBytes(8).toString('hex')
+        cb(null, `${Date.now()}-${id}${safe}`)
+      },
+    }),
+    limits: { files: 3, fileSize: 4 * 1024 * 1024 },
+    fileFilter(_req, file, cb) {
+      const ok = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.mimetype)
+      cb(ok ? null : new Error('bad_type'), ok)
+    },
+  })
+
+  function receiveBug(req, res, next) {
+    shotUpload.array('shots', 3)(req, res, (err) => {
+      if (!err) {
+        next()
+        return
+      }
+      res.status(400).json({ ok: false, error: 'upload_rejected' })
+    })
+  }
+
+  function removeShots(files) {
+    for (const file of files || []) {
+      fs.unlink(file.path, () => {})
+    }
+  }
+
+  app.post('/api/bugs', receiveBug, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const files = Array.isArray(req.files) ? req.files : []
+
+    if (cleanText(body.website, 100)) {
+      removeShots(files)
+      res.json({ ok: true })
+      return
+    }
+
+    const title = cleanText(body.title, 200)
+    const description = cleanText(body.description, 4000)
+    const steps = cleanText(body.steps, 4000)
+    const expected = cleanText(body.expected, 4000)
+    const device = cleanText(body.device, 80)
+    const browser = cleanText(body.browser, 40)
+    const severity = cleanText(body.severity, 20)
+    const plan = cleanText(body.plan, 20)
+    const email = cleanText(body.email, 200).toLowerCase()
+    const recordingUrl = cleanText(body.recordingUrl, 400)
+    let features = []
+    try {
+      const parsed = JSON.parse(String(body.features || '[]'))
+      if (Array.isArray(parsed)) features = parsed.map((item) => cleanText(item, 40)).filter((item) => BUG_FEATURES.has(item))
+    } catch {
+      features = []
+    }
+
+    const invalid =
+      title.length < 3 ||
+      description.length < 5 ||
+      steps.length < 5 ||
+      expected.length < 5 ||
+      !BUG_SEVERITIES.has(severity) ||
+      !BUG_DEVICES.has(device) ||
+      !BUG_BROWSERS.has(browser) ||
+      !BUG_PLANS.has(plan) ||
+      !features.length ||
+      body.ack !== 'yes' ||
+      !looksLikeEmail(email) ||
+      (recordingUrl && !/^https:\/\//i.test(recordingUrl))
+
+    if (invalid) {
+      removeShots(files)
+      res.status(400).json({ ok: false, error: !looksLikeEmail(email) ? 'invalid_email' : 'invalid_report' })
+      return
+    }
+
+    const session = readSessionFromRequest(req)
+    const ip = requestClientIp(req)
+    const rateKey = session?.email ? `bug:u:${session.email.toLowerCase()}` : `bug:ip:${ip || 'unknown'}`
+    if (rateLimited(rateKey)) {
+      removeShots(files)
+      res.status(429).json({ ok: false, error: 'rate_limited' })
+      return
+    }
+
+    const result = appendBug(dataDir, {
+      title,
+      description,
+      severity,
+      device,
+      browser,
+      features,
+      steps,
+      expected,
+      recordingUrl,
+      plan,
+      email: session?.email ? String(session.email).toLowerCase() : email,
+      shots: files.map((file) => ({ name: file.filename, mime: file.mimetype })),
+      page: cleanText(body.page, 200),
+      userAgent: requestUserAgent(req),
+      country: requestClientCountry(req),
+      ip,
+      kind: session?.email ? 'user' : 'anonymous',
+    })
+    if (!result.ok) {
+      removeShots(files)
+      res.status(500).json({ ok: false, error: result.error || 'persist_failed' })
+      return
+    }
+    notifyOwner({ category: 'bug', rating: null, email, message: `${title}\n${description}`.slice(0, 900) })
+    res.json({ ok: true })
+  })
+
+  app.get('/api/admin/bugs', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const auth = requireAdminSession(req)
+    if (!auth.ok) {
+      res.status(auth.status).json({ ok: false, error: auth.error })
+      return
+    }
+    res.json({ ok: true, bugs: listBugs(dataDir).slice(0, 300) })
+  })
+
+  app.patch('/api/admin/bugs/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const auth = requireAdminSession(req)
+    if (!auth.ok) {
+      res.status(auth.status).json({ ok: false, error: auth.error })
+      return
+    }
+    const result = setBugStatus(dataDir, String(req.params.id || ''), String(req.body?.status || ''))
+    if (!result.ok) {
+      const code = result.error === 'not_found' ? 404 : result.error === 'invalid_status' ? 400 : 500
+      res.status(code).json({ ok: false, error: result.error })
+      return
+    }
+    res.json({ ok: true, entry: result.entry })
+  })
+
+  app.get('/api/admin/bugs/:id/shots/:name', (req, res) => {
+    const auth = requireAdminSession(req)
+    if (!auth.ok) {
+      res.status(auth.status).json({ ok: false, error: auth.error })
+      return
+    }
+    const bug = findBug(dataDir, String(req.params.id || ''))
+    const name = path.basename(String(req.params.name || ''))
+    const known = bug?.shots?.some((shot) => shot.name === name)
+    const dir = path.resolve(shotsDir(dataDir))
+    const fp = path.resolve(dir, name)
+    if (!known || !fp.startsWith(dir) || !fs.existsSync(fp)) {
+      res.status(404).json({ ok: false, error: 'not_found' })
+      return
+    }
+    res.sendFile(fp)
   })
 }

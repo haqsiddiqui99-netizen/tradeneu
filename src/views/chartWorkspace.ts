@@ -738,6 +738,13 @@ export function mountChartWorkspace(
             <button type="button" class="rw-icon-btn" data-rw-top-snapshot title="Take a snapshot" aria-label="Take a snapshot" aria-haspopup="menu" aria-expanded="false">${icons.camera}</button>
             <span class="rw-top__vsep rw-top__vsep--utility" aria-hidden="true"></span>
             <button type="button" class="rw-icon-btn rw-theme-toggle" data-rw-top-theme title="Toggle theme" aria-label="Toggle theme">${icons.sun}</button>
+            <div class="sx-dash-help rw-help" data-sx-help>
+              <button type="button" class="rw-icon-btn" data-sx-help-trigger title="Help Center" aria-label="Help Center" aria-haspopup="menu" aria-expanded="false">${icons.help}</button>
+              <div class="sx-dash-help__menu" role="menu" hidden>
+                <button type="button" class="sx-dash-help__item" role="menuitem" data-nav="feedback">Send feedback</button>
+                <button type="button" class="sx-dash-help__item" role="menuitem" data-nav="bug">Report a bug</button>
+              </div>
+            </div>
             <button type="button" class="rw-icon-btn" data-rw-top-fullscreen title="Fullscreen mode" aria-label="Fullscreen mode">${icons.expand}</button>
           </div>
           <button type="button" class="rw-btn-tv-trade rw-fxr-hide">Trade</button>

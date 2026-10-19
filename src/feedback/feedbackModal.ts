@@ -1,6 +1,7 @@
 import './feedbackModal.css'
 import { getAuthUser } from '../auth/authSession'
 import { te } from '../i18n'
+import { bindDeskTheme, unbindDeskTheme } from './deskTheme'
 import {
   FEEDBACK_MAX_MESSAGE,
   FEEDBACK_MIN_MESSAGE,
@@ -33,6 +34,7 @@ export function openFeedbackModal(): void {
 
   const root = document.createElement('div')
   root.className = 'sx-fb'
+  bindDeskTheme(root)
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-modal', 'true')
   root.setAttribute('aria-labelledby', 'sx-fb-title')
@@ -117,6 +119,7 @@ export function openFeedbackModal(): void {
 
   const close = () => {
     document.removeEventListener('keydown', onKey)
+    unbindDeskTheme()
     root.remove()
   }
   const onKey = (e: KeyboardEvent) => {

@@ -1,5 +1,6 @@
 import './feedbackModal.css'
 import { te } from '../i18n'
+import { bindDeskTheme, unbindDeskTheme } from './deskTheme'
 import { FEEDBACK_MAX_MESSAGE, FEEDBACK_MIN_MESSAGE, submitFeedback } from './feedbackApi'
 
 export type ContactKind = 'support' | 'sales'
@@ -34,6 +35,7 @@ export function openContactModal(kind: ContactKind): void {
 
   const root = document.createElement('div')
   root.className = 'sx-fb'
+  bindDeskTheme(root)
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-modal', 'true')
   root.setAttribute('aria-labelledby', 'sx-contact-title')
@@ -80,6 +82,7 @@ export function openContactModal(kind: ContactKind): void {
 
   const close = () => {
     document.removeEventListener('keydown', onKey)
+    unbindDeskTheme()
     root.remove()
   }
   const onKey = (e: KeyboardEvent) => {
