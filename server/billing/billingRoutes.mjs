@@ -2,6 +2,7 @@ import { readSessionFromRequest } from '../auth/sessionCookie.mjs'
 import {
   cancelSubscription,
   changeSubscriptionCycle,
+  keepSubscription,
   pauseSubscription,
   readBillingForEmail,
   readTransactionForEmail,
@@ -348,7 +349,12 @@ export function mountBillingRoutes(app, { dataDir }) {
     res.setHeader('Cache-Control', 'no-store')
     const email = requireEmail(req, res)
     if (!email) return
-    const result = pauseSubscription(dataDir, email)
+    const rawMonths = req.body?.months
+    const months =
+      rawMonths === null || rawMonths === undefined || rawMonths === '' || Number(rawMonths) === 0
+        ? null
+        : Number(rawMonths)
+    const result = pauseSubscription(dataDir, email, months)
     if (!result.ok) {
       res.status(400).json(result)
       return
@@ -361,6 +367,18 @@ export function mountBillingRoutes(app, { dataDir }) {
     const email = requireEmail(req, res)
     if (!email) return
     const result = resumeSubscription(dataDir, email)
+    if (!result.ok) {
+      res.status(400).json(result)
+      return
+    }
+    res.json(result)
+  })
+
+  app.post('/api/billing/keep', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const result = keepSubscription(dataDir, email)
     if (!result.ok) {
       res.status(400).json(result)
       return

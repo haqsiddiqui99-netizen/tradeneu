@@ -306,7 +306,7 @@ export const tr: MessageDict = {
   'kpi.replayedTimeHint': 'Geçmiş veri kapsamı',
   'kpi.replayedTimeAbout': 'Yeniden oynatılan süre hakkında',
   'kpi.netPnl': 'Net K/Z',
-  'kpi.netPnlHint': 'Backtest sonuçları',
+  'kpi.netPnlHint': 'Kapanan işlemler',
   'kpi.netPnlAbout': 'Net K/Z hakkında',
   'kpi.winRate': 'Kazanma oranı',
   'kpi.winRateHint': 'Kapanan işlem avantajı',
@@ -320,7 +320,7 @@ export const tr: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'Yüklediğin piyasa geçmişi, onunla pratik yaparak geçirdiğin gerçek süreden {multiplier}× daha uzun.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo': 'Bu aralıktaki oturumlarındaki backtest sonuçlarından net kâr veya zarar.',
+  'kpi.pnlInfo': 'Bu aralıktaki kapanan işlemlerden net kâr veya zarar.',
   'kpi.winRateHintValue': '{total} işlemde {wins}K / {losses}Z',
   'kpi.winRateInfo': 'Günlüğündeki kapanan işlemlerin kârla sonuçlanma oranı.',
 

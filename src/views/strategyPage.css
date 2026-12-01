@@ -463,7 +463,9 @@
   padding: 1.05rem 1.15rem;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.03);
+  background:
+    radial-gradient(420px 140px at 0% 0%, rgba(168, 85, 247, 0.22), transparent 70%),
+    rgba(168, 85, 247, 0.08);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -473,9 +475,6 @@
 .sx-strat-path--lead {
   padding: 1.25rem 1.2rem;
   border-color: rgba(168, 85, 247, 0.45);
-  background:
-    radial-gradient(420px 140px at 0% 0%, rgba(168, 85, 247, 0.22), transparent 70%),
-    rgba(168, 85, 247, 0.08);
 }
 
 .sx-strat-path--lead .sx-strat-page__intake-card-title {
@@ -588,16 +587,15 @@
 
 .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path {
   border-color: rgba(17, 18, 20, 0.08);
-  background: #fff;
+  background:
+    radial-gradient(420px 160px at 0% 0%, rgba(168, 85, 247, 0.16), transparent 72%),
+    #fff;
   color: #111214;
   box-shadow: 0 10px 30px rgba(17, 18, 20, 0.04);
 }
 
 .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path.sx-strat-path--lead {
   border-color: rgba(124, 58, 237, 0.28);
-  background:
-    radial-gradient(420px 160px at 0% 0%, rgba(168, 85, 247, 0.16), transparent 72%),
-    #fff;
 }
 
 .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path:hover {
@@ -749,16 +747,15 @@
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path {
   border-color: rgba(196, 140, 255, 0.18);
-  background: #1a1028;
+  background:
+    radial-gradient(420px 160px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
+    #1a1028;
   color: #f6f2fb;
   box-shadow: none;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path.sx-strat-path--lead {
   border-color: rgba(192, 132, 252, 0.45);
-  background:
-    radial-gradient(420px 160px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
-    #1a1028;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-strat-page--embedded .sx-strat-page__intake-card.sx-strat-path:hover {

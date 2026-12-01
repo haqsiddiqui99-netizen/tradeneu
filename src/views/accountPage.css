@@ -1319,6 +1319,14 @@
   display: none;
 }
 
+/* Lifted onto the page so the settings pane cannot clip it. */
+.sx-acct-menu--float {
+  position: fixed;
+  z-index: 400;
+  right: auto;
+  margin: 0;
+}
+
 .sx-acct-locale__option {
   display: block;
   width: 100%;
@@ -1341,6 +1349,159 @@
 .sx-acct-locale__option--active {
   background: var(--raise2);
   font-weight: 650;
+}
+
+/* Custom menus and steppers — same pattern as the language menu and trade ticket. */
+.sx-acct-pick {
+  position: relative;
+}
+
+.sx-acct-pick__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--tx);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-acct-pick__trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sx-acct-pick__trigger svg {
+  flex: 0 0 auto;
+  color: var(--dim);
+}
+
+.sx-acct-pick__trigger:hover,
+.sx-acct-pick__trigger[aria-expanded='true'] {
+  border-color: var(--line2);
+}
+
+.sx-acct-pick__menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) var(--raise2);
+}
+
+.sx-acct-pick__menu[hidden] {
+  display: none;
+}
+
+.sx-acct-locale__menu.sx-acct-menu--float,
+.sx-acct-pick__menu.sx-acct-menu--float {
+  position: fixed;
+  z-index: 400;
+  right: auto;
+}
+
+.sx-acct-pick__option {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tx);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-acct-pick__option:hover,
+.sx-acct-pick__option.is-active {
+  background: var(--raise2);
+}
+
+.sx-acct-pick__option.is-active {
+  font-weight: 650;
+}
+
+.sx-acct-stepper {
+  display: flex;
+  align-items: stretch;
+  height: 38px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raise);
+}
+
+.sx-acct-stepper:focus-within {
+  border-color: var(--accent);
+}
+
+.sx-acct-stepper .sx-acct-input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.sx-acct-stepper .sx-acct-input::-webkit-outer-spin-button,
+.sx-acct-stepper .sx-acct-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.sx-acct-stepper__btns {
+  display: grid;
+  flex: 0 0 28px;
+  grid-template-rows: 1fr 1fr;
+  width: 28px;
+  border-left: 1px solid var(--line);
+  background: var(--raise2);
+}
+
+.sx-acct-stepper__btns button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.sx-acct-stepper__btns button + button {
+  border-top: 1px solid var(--line);
+}
+
+.sx-acct-stepper__btns button:hover {
+  background: var(--raise);
+  color: var(--tx);
 }
 
 /* ——— Sign-in prompt for guests ——— */
@@ -1492,6 +1653,7 @@
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-acct-locale__menu,
+#sx-app-root[data-dashboard-theme='dark'] .sx-acct-pick__menu,
 #sx-app-root[data-dashboard-theme='dark'] .sx-acct-manage__menu {
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
 }

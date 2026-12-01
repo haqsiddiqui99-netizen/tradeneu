@@ -1,6 +1,18 @@
 import './subscriptionPage.css'
 import { createCheckoutOverlay, type CheckoutPlan, type CheckoutCycle } from './subscriptionCheckout'
-import { recordCheckoutComplete } from '../billing/billingApi'
+import {
+  cancelBillingSubscription,
+  changeBillingCycle,
+  entitledPlanFromSubscription,
+  fetchMyBilling,
+  keepBillingSubscription,
+  pauseBillingSubscription,
+  recordCheckoutComplete,
+  resumeBillingSubscription,
+  saveBillingAddress,
+  type BillingAddress,
+  type BillingSubscription,
+} from '../billing/billingApi'
 import { FEATURE_GROUPS, isBillingCycle, PRICING, type AccountTier as PlanTier } from './planCatalog'
 
 export type AccountTier = PlanTier
@@ -69,6 +81,7 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
   root.replaceChildren()
   const tier = opts.readTier?.() ?? 'free'
   let cycle: BillingCycle = 'monthly'
+  let serverSub: BillingSubscription | null = null
 
   const planLabel = tier === 'pro' ? 'Premium Plan' : tier === 'intermediate' ? 'Ultra Plan' : 'Basic Plan'
   const planPrice =
@@ -325,6 +338,10 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
     },
   })
 
+  function cycleRank(c: BillingCycle): number {
+    return c === 'yearly' ? 2 : c === 'quarterly' ? 1 : 0
+  }
+
   function billingPanelHtml(current: BillingCycle): string {
     const labels: Record<BillingCycle, string> = {
       monthly: 'Monthly Plan',
@@ -336,7 +353,8 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
     const actions = others
       .map((c) => {
         const primary = c === recommended ? ' sx-sub-card__cta--primary' : ''
-        return `<button type="button" class="sx-sub-card__cta${primary}" data-sx-billing="${c}">Update ${labels[c]}</button>`
+        const verb = cycleRank(c) > cycleRank(current) ? 'Pay for' : 'Switch to'
+        return `<button type="button" class="sx-sub-card__cta${primary}" data-sx-manage-cycle="${c}">${verb} ${labels[c]}</button>`
       })
       .join('')
     const paidHint =
@@ -344,7 +362,7 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
         ? 'Quarterly Premium Plan is $17/mo · Yearly Premium Plan is $15/mo.'
         : 'Quarterly Ultra Plan is $8/mo · Yearly Ultra Plan is $7/mo.'
     return `
-      <p class="sx-sub-manage-panel__lead">You're on ${labels[current]}. Pick a different billing cycle — it applies on your next renewal.</p>
+      <p class="sx-sub-manage-panel__lead">You're on ${labels[current]}. A longer cycle is charged now. A shorter cycle takes effect without a refund of the current period.</p>
       <p class="sx-sub-manage-panel__hint">Current: ${labels[current]}</p>
       <div class="sx-sub-manage-panel__actions">
         ${actions}
@@ -356,45 +374,28 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
   function openManagePanel(kind: string) {
     if (!managePanel || !manageTitle || !manageBody) return
     setManageMenuOpen(false)
+    const subscribedCycle = serverSub && isBillingCycle(serverSub.cycle) ? serverSub.cycle : null
+    if (kind === 'billing' && subscribedCycle) applyCycle(subscribedCycle)
     const copy: Record<string, { title: string; html: string }> = {
       billing: {
         title: 'Billing option',
-        html: billingPanelHtml(cycle),
+        html: billingPanelHtml(subscribedCycle ?? cycle),
       },
       history: {
         title: 'Payment history',
-        html: `
-          <p class="sx-sub-manage-panel__lead">Your invoices will appear here once payments are connected.</p>
-          <div class="sx-sub-manage-empty">No payments yet.</div>
-        `,
+        html: `<p class="sx-sub-manage-panel__lead">Loading invoices…</p>`,
       },
       address: {
         title: 'Billing & shipping address',
-        html: `
-          <p class="sx-sub-manage-panel__lead">Keep your address up to date for invoices and tax receipts.</p>
-          <label class="sx-sub-field">Full name<input type="text" placeholder="Your name" autocomplete="name" /></label>
-          <label class="sx-sub-field">Address line 1<input type="text" placeholder="Street address" autocomplete="address-line1" /></label>
-          <label class="sx-sub-field">City / Region<input type="text" placeholder="City" autocomplete="address-level2" /></label>
-          <label class="sx-sub-field">Postal code<input type="text" placeholder="ZIP / Postal" autocomplete="postal-code" /></label>
-          <label class="sx-sub-field">Country<input type="text" placeholder="Country" autocomplete="country-name" /></label>
-          <button type="button" class="sx-sub-card__cta sx-sub-card__cta--primary" data-sx-manage-save-address>Save address</button>
-        `,
+        html: `<p class="sx-sub-manage-panel__lead">Loading address…</p>`,
       },
       pause: {
         title: 'Pause subscription',
-        html: `
-          <p class="sx-sub-manage-panel__lead">Pause billing temporarily. You can resume anytime from Manage Subscription.</p>
-          <button type="button" class="sx-sub-card__cta" data-sx-manage-confirm="pause">Pause for 1 month</button>
-          <p class="sx-sub-manage-panel__hint">Available after an active paid plan is connected.</p>
-        `,
+        html: `<p class="sx-sub-manage-panel__lead">Loading…</p>`,
       },
       cancel: {
         title: 'Cancel subscription',
-        html: `
-          <p class="sx-sub-manage-panel__lead">Cancel renewals. You keep access until the end of the current period.</p>
-          <button type="button" class="sx-sub-card__cta sx-sub-manage-danger-btn" data-sx-manage-confirm="cancel">Cancel subscription</button>
-          <p class="sx-sub-manage-panel__hint">You can re-subscribe later from the plans below.</p>
-        `,
+        html: `<p class="sx-sub-manage-panel__lead">Loading…</p>`,
       },
     }
     const entry = copy[kind]
@@ -402,6 +403,126 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
     manageTitle.textContent = entry.title
     manageBody.innerHTML = entry.html
     managePanel.hidden = false
+    if (kind === 'cancel') void renderCancelPanel()
+    if (kind === 'pause') void renderPausePanel()
+    if (kind === 'history') void renderHistoryPanel()
+    if (kind === 'address') void renderAddressPanel()
+  }
+
+  function planName(plan: BillingSubscription['plan']): string {
+    return plan === 'pro' ? 'Premium Plan' : 'Ultra Plan'
+  }
+
+  function formatWhen(ms: number): string {
+    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  }
+
+  function esc(value: string): string {
+    return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+  }
+
+  function syncStatusPrice(sub: BillingSubscription) {
+    if ((sub.plan !== 'pro' && sub.plan !== 'intermediate') || !isBillingCycle(sub.cycle)) return
+    applyCycle(sub.cycle)
+    const priceEl = shell.querySelector('.sx-sub-page__status-price')
+    const priced = PRICING[sub.cycle][sub.plan]
+    if (priceEl) priceEl.textContent = `$${priced.label}${priced.period}`
+  }
+
+  async function renderHistoryPanel() {
+    if (!manageBody) return
+    const data = await fetchMyBilling()
+    if (data) serverSub = data.subscription
+    const rows = data?.transactions ?? []
+    if (!rows.length) {
+      manageBody.innerHTML = `<p class="sx-sub-manage-panel__lead">Invoices show up here after the first payment.</p><div class="sx-sub-manage-empty">No payments yet.</div>`
+      return
+    }
+    manageBody.innerHTML = `<div class="sx-sub-manage-empty" style="display:block;text-align:left">
+      <table class="sx-sub-table"><thead><tr><th>Date</th><th>Plan</th><th>Total</th><th>Invoice</th></tr></thead><tbody>
+      ${rows
+        .map((row) => {
+          const name = row.plan === 'pro' ? 'Premium' : 'Ultra'
+          return `<tr><td>${esc(formatWhen(row.ts))}</td><td>${name}</td><td>$${row.total.toFixed(2)}</td><td><a href="/api/billing/invoices/${encodeURIComponent(row.id)}">PDF</a></td></tr>`
+        })
+        .join('')}
+      </tbody></table></div>`
+  }
+
+  function addressFormHtml(address: BillingAddress | null, note: string): string {
+    const v = (value: string) => esc(value)
+    return `
+      <p class="sx-sub-manage-panel__lead">${esc(note)}</p>
+      <label class="sx-sub-field">Full name<input type="text" data-sx-sub-addr="fullName" value="${v(address?.fullName ?? '')}" placeholder="Your name" autocomplete="name" /></label>
+      <label class="sx-sub-field">Address line 1<input type="text" data-sx-sub-addr="line1" value="${v(address?.line1 ?? '')}" placeholder="Street address" autocomplete="address-line1" /></label>
+      <label class="sx-sub-field">City<input type="text" data-sx-sub-addr="city" value="${v(address?.city ?? '')}" placeholder="City" autocomplete="address-level2" /></label>
+      <label class="sx-sub-field">Region<input type="text" data-sx-sub-addr="region" value="${v(address?.region ?? '')}" placeholder="State / region" autocomplete="address-level1" /></label>
+      <label class="sx-sub-field">Postal code<input type="text" data-sx-sub-addr="postalCode" value="${v(address?.postalCode ?? '')}" placeholder="ZIP / Postal" autocomplete="postal-code" /></label>
+      <label class="sx-sub-field">Country<input type="text" data-sx-sub-addr="country" value="${v(address?.country ?? '')}" placeholder="Country" autocomplete="country-name" /></label>
+      <p class="sx-sub-manage-panel__hint" data-sx-sub-addr-msg></p>
+      <button type="button" class="sx-sub-card__cta sx-sub-card__cta--primary" data-sx-manage-save-address>Save address</button>`
+  }
+
+  async function renderAddressPanel() {
+    if (!manageBody) return
+    const data = await fetchMyBilling()
+    if (data) serverSub = data.subscription
+    manageBody.innerHTML = addressFormHtml(data?.address ?? null, 'This address is printed on your invoices.')
+  }
+
+  function panelMessage(text: string, actionHtml = ''): string {
+    return `<p class="sx-sub-manage-panel__lead">${text}</p>${actionHtml}`
+  }
+
+  async function renderCancelPanel() {
+    if (!manageBody || !manageTitle) return
+    const sub = (await fetchMyBilling())?.subscription ?? null
+    if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) {
+      manageBody.innerHTML = panelMessage("You're on the Basic plan, so there's nothing to cancel.")
+      return
+    }
+    if (sub.status === 'active' && sub.cancelAtPeriodEnd) {
+      manageTitle.textContent = 'Undo cancellation'
+      manageBody.innerHTML = panelMessage(
+        `Renewal is off. You keep ${planName(sub.plan)} until ${formatWhen(sub.currentPeriodEnd)}, then the account moves to Basic.`,
+        `<button type="button" class="sx-sub-card__cta sx-sub-card__cta--primary" data-sx-manage-confirm="keep">Keep my subscription</button>`,
+      )
+      return
+    }
+    const ends = sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd
+    manageBody.innerHTML = panelMessage(
+      `Cancel renewal for ${planName(sub.plan)}? You keep it until ${formatWhen(ends)}. After that it will not renew and the account moves to Basic.`,
+      `<button type="button" class="sx-sub-card__cta sx-sub-manage-danger-btn" data-sx-manage-confirm="cancel">Cancel renewal</button>
+       <p class="sx-sub-manage-panel__hint">You can re-subscribe later from the plans below.</p>`,
+    )
+  }
+
+  async function renderPausePanel() {
+    if (!manageBody || !manageTitle) return
+    const sub = (await fetchMyBilling())?.subscription ?? null
+    if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) {
+      manageBody.innerHTML = panelMessage("You're on the Basic plan, so there's nothing to pause.")
+      return
+    }
+    if (sub.status === 'paused') {
+      manageTitle.textContent = 'Resume subscription'
+      const until = sub.accessUntil && Date.now() < sub.accessUntil ? ` You keep it until ${formatWhen(sub.accessUntil)}.` : ''
+      manageBody.innerHTML = panelMessage(
+        `${planName(sub.plan)} is paused.${until}`,
+        `<button type="button" class="sx-sub-card__cta sx-sub-card__cta--primary" data-sx-manage-confirm="resume">Resume subscription</button>`,
+      )
+      return
+    }
+    const until = formatWhen(sub.currentPeriodEnd)
+    manageBody.innerHTML = panelMessage(
+      `Pause ${planName(sub.plan)}. You keep it until ${until}, which is already paid. After that, billing stays off and the account moves to Basic limits.`,
+      `<div class="sx-sub-manage-panel__actions">
+        <button type="button" class="sx-sub-card__cta" data-sx-manage-confirm="pause" data-sx-pause-months="1">1 month</button>
+        <button type="button" class="sx-sub-card__cta" data-sx-manage-confirm="pause" data-sx-pause-months="2">2 months</button>
+        <button type="button" class="sx-sub-card__cta" data-sx-manage-confirm="pause" data-sx-pause-months="3">3 months</button>
+        <button type="button" class="sx-sub-card__cta" data-sx-manage-confirm="pause" data-sx-pause-months="0">Until I resume</button>
+      </div>`,
+    )
   }
 
   const onClick = (e: MouseEvent) => {
@@ -423,18 +544,134 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
       return
     }
     if (t.closest('[data-sx-manage-save-address]')) {
-      window.alert('Address saved locally for now. Payment provider sync coming soon.')
+      const read = (key: string) => manageBody?.querySelector<HTMLInputElement>(`[data-sx-sub-addr="${key}"]`)?.value.trim() ?? ''
+      const msg = manageBody?.querySelector<HTMLElement>('[data-sx-sub-addr-msg]')
+      const payload = {
+        fullName: read('fullName'),
+        line1: read('line1'),
+        line2: '',
+        city: read('city'),
+        region: read('region'),
+        postalCode: read('postalCode'),
+        country: read('country'),
+      }
+      if (!payload.fullName || !payload.line1 || !payload.city || !payload.postalCode || !payload.country) {
+        if (msg) msg.textContent = 'Fill in name, address, city, postal code, and country.'
+        return
+      }
+      const btn = t.closest<HTMLButtonElement>('[data-sx-manage-save-address]')
+      if (btn) btn.disabled = true
+      if (msg) msg.textContent = 'Saving…'
+      void saveBillingAddress(payload).then((result) => {
+        if (btn) btn.disabled = false
+        if (!result.ok) {
+          if (msg) msg.textContent = 'Could not save your address. Try again.'
+          return
+        }
+        if (msg) msg.textContent = 'Address saved.'
+      })
+      return
+    }
+    const switchCycle = t.closest<HTMLButtonElement>('[data-sx-manage-cycle]')
+    if (switchCycle) {
+      const next = switchCycle.getAttribute('data-sx-manage-cycle')
+      const plan = serverSub?.plan
+      const current = serverSub?.cycle
+      if (!isBillingCycle(next) || !current || (plan !== 'pro' && plan !== 'intermediate')) return
+      if (cycleRank(next) > cycleRank(current)) {
+        closeManagePanel()
+        checkout.open(plan, next)
+        return
+      }
+      switchCycle.disabled = true
+      void changeBillingCycle(next).then((result) => {
+        if (!result.ok) {
+          if (result.error === 'payment_required') {
+            closeManagePanel()
+            checkout.open(plan, next)
+            return
+          }
+          switchCycle.disabled = false
+          return
+        }
+        serverSub = result.subscription
+        syncStatusPrice(result.subscription)
+        closeManagePanel()
+      })
       return
     }
     const confirm = t.closest<HTMLButtonElement>('[data-sx-manage-confirm]')
     if (confirm) {
       const kind = confirm.getAttribute('data-sx-manage-confirm')
-      window.alert(
-        kind === 'cancel'
-          ? 'Cancel request noted. Live cancellation will connect when billing is enabled.'
-          : 'Pause request noted. Live pause will connect when billing is enabled.',
-      )
-      closeManagePanel()
+      confirm.disabled = true
+      if (manageBody) manageBody.querySelectorAll('button').forEach((b) => (b.disabled = true))
+      void (async () => {
+        const fail = (text: string) => {
+          if (!manageBody) return
+          manageBody.innerHTML = panelMessage(text)
+        }
+        if (kind === 'cancel') {
+          const result = await cancelBillingSubscription()
+          if (!result.ok) {
+            fail(result.error === 'already_canceling' ? 'Renewal is already off.' : 'Could not cancel. Try again.')
+            if (result.error === 'already_canceling') void renderCancelPanel()
+            return
+          }
+          opts.writeTier?.(entitledPlanFromSubscription(result.subscription))
+          const ends = formatWhen(result.subscription.currentPeriodEnd)
+          if (manageTitle) manageTitle.textContent = 'Renewal canceled'
+          if (manageBody) {
+            manageBody.innerHTML = panelMessage(
+              `Renewal is off. You keep ${planName(result.subscription.plan)} until ${ends}, then the account moves to Basic.`,
+            )
+          }
+          return
+        }
+        if (kind === 'keep') {
+          const result = await keepBillingSubscription()
+          if (!result.ok) {
+            fail('Could not restore renewal. Try again.')
+            return
+          }
+          opts.writeTier?.(entitledPlanFromSubscription(result.subscription))
+          if (manageTitle) manageTitle.textContent = 'Subscription kept'
+          if (manageBody) {
+            manageBody.innerHTML = panelMessage(
+              `${planName(result.subscription.plan)} will renew on ${formatWhen(result.subscription.currentPeriodEnd)}.`,
+            )
+          }
+          return
+        }
+        if (kind === 'resume') {
+          const result = await resumeBillingSubscription()
+          if (!result.ok) {
+            fail('Could not resume. Try again.')
+            return
+          }
+          opts.writeTier?.(entitledPlanFromSubscription(result.subscription))
+          if (manageTitle) manageTitle.textContent = 'Subscription resumed'
+          if (manageBody) {
+            manageBody.innerHTML = panelMessage(
+              `${planName(result.subscription.plan)} is active again and renews on ${formatWhen(result.subscription.currentPeriodEnd)}.`,
+            )
+          }
+          return
+        }
+        const months = Number(confirm.getAttribute('data-sx-pause-months') || '0')
+        const result = await pauseBillingSubscription(months > 0 ? months : null)
+        if (!result.ok) {
+          fail('Could not pause. Try again.')
+          return
+        }
+        opts.writeTier?.(entitledPlanFromSubscription(result.subscription))
+        const until = result.subscription.accessUntil ? formatWhen(result.subscription.accessUntil) : 'the end of this period'
+        if (manageTitle) manageTitle.textContent = 'Subscription paused'
+        if (manageBody) {
+          manageBody.innerHTML = panelMessage(
+            `${planName(result.subscription.plan)} is paused. You keep it until ${until}.`,
+          )
+        }
+      })()
       return
     }
 
@@ -464,6 +701,16 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
 
   shell.addEventListener('click', onClick)
   applyCycle('monthly')
+  void fetchMyBilling().then((data) => {
+    serverSub = data?.subscription ?? null
+    if (
+      serverSub &&
+      (serverSub.status === 'active' || serverSub.status === 'paused') &&
+      serverSub.plan === tier
+    ) {
+      syncStatusPrice(serverSub)
+    }
+  })
 
   return () => {
     checkout.dispose()

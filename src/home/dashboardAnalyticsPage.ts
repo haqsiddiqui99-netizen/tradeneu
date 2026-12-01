@@ -1763,7 +1763,16 @@ export function initAnalyticsPage(
   // A stop-loss distance smaller than this fraction of the entry price is almost certainly
   // tick/rounding noise rather than an intentionally tight stop, and dividing by it produces
   // wildly inflated (and meaningless) R-multiples. Trades below this floor are excluded.
-  const IDEAL_RR_MIN_RISK_PCT = 0.0005
+  // Floor is a millionth of price so a tight gold scalp stop still counts, while a
+  // dust stop cannot explode the R-multiple.
+  const IDEAL_RR_MIN_RISK_PCT = 0.000001
+
+  function priceIntervalForSpan(spanSec: number): { interval: '1m' | '15m' | '1h' | '4h'; barSec: number } {
+    if (spanSec <= 14 * 86_400) return { interval: '1m', barSec: 60 }
+    if (spanSec <= 45 * 86_400) return { interval: '15m', barSec: 15 * 60 }
+    if (spanSec <= 180 * 86_400) return { interval: '1h', barSec: 60 * 60 }
+    return { interval: '4h', barSec: 4 * 60 * 60 }
+  }
   // Even for legitimate tight stops, cap the per-trade ideal R-multiple so a single volatile
   // outlier can't dominate the plain average across all trades.
   const IDEAL_RR_CAP = 15
@@ -1825,9 +1834,10 @@ export function initAnalyticsPage(
       Array.from(byAsset.entries()).map(async ([asset, assetTrades]) => {
         const startSec = Math.floor(Math.min(...assetTrades.map((t) => t.entryTimeMs)) / 1000)
         const endSec = Math.ceil(Math.max(...assetTrades.map((t) => t.entryTimeMs)) / 1000) + WEEK_SEC
+        const { interval, barSec } = priceIntervalForSpan(endSec - startSec)
         let series: Awaited<ReturnType<typeof fetchMarketBarsSeries>> = null
         try {
-          series = await fetchMarketBarsSeries(asset, undefined, { startSec, endSec, interval: '4h', minBars: 1 })
+          series = await fetchMarketBarsSeries(asset, undefined, { startSec, endSec, interval, minBars: 1, timeoutMs: 20_000 })
         } catch {
           series = null
         }
@@ -1841,7 +1851,7 @@ export function initAnalyticsPage(
           const windowStartSec = Math.floor(t.entryTimeMs / 1000)
           const windowEndSec = windowStartSec + WEEK_SEC
           const windowBars = series.bars
-            .filter((b) => b.time >= windowStartSec && b.time <= windowEndSec)
+            .filter((b) => b.time < windowEndSec && b.time + barSec > windowStartSec)
             .sort((a, b) => a.time - b.time)
           if (!windowBars.length || risk <= minRisk) {
             // Stop distance is at/near zero (or too small to be a real intentional stop) -
@@ -2098,9 +2108,16 @@ export function initAnalyticsPage(
       Array.from(byAsset.entries()).map(async ([asset, assetTrades]) => {
         const startSec = Math.floor(Math.min(...assetTrades.map((t) => t.entryTimeMs)) / 1000)
         const endSec = Math.ceil(Math.max(...assetTrades.map((t) => t.exitTimeMs)) / 1000)
+        const { interval, barSec } = priceIntervalForSpan(Math.max(60, endSec - startSec))
         let series: Awaited<ReturnType<typeof fetchMarketBarsSeries>> = null
         try {
-          series = await fetchMarketBarsSeries(asset, undefined, { startSec, endSec, interval: '4h', minBars: 1 })
+          series = await fetchMarketBarsSeries(asset, undefined, {
+            startSec: startSec - barSec,
+            endSec: endSec + barSec,
+            interval,
+            minBars: 1,
+            timeoutMs: 20_000,
+          })
         } catch {
           series = null
         }
@@ -2114,7 +2131,7 @@ export function initAnalyticsPage(
           const minRisk = Math.abs(t.entryPrice) * IDEAL_RR_MIN_RISK_PCT
           const windowStartSec = Math.floor(t.entryTimeMs / 1000)
           const windowEndSec = Math.ceil(t.exitTimeMs / 1000)
-          const windowBars = series.bars.filter((b) => b.time >= windowStartSec && b.time <= windowEndSec)
+          const windowBars = series.bars.filter((b) => b.time < windowEndSec && b.time + barSec > windowStartSec)
           if (!windowBars.length || risk <= minRisk) {
             maeRCache.set(t.id, null)
             mfeRCache.set(t.id, null)
@@ -3858,20 +3875,60 @@ export function initAnalyticsPage(
     renderSlSimulator(trades)
   }
 
-  function renderAll() {
-    syncFilterBarUi()
-    renderPerformanceTab()
-    renderDrawdownTab()
-    renderSimulationTab()
+  // Sub-tabs that haven't been drawn since the data/filters last changed.
+  // Drawing all three on every refresh (Monte Carlo included) made switching to
+  // Analytics take over half a second, so only the visible one is drawn and the
+  // others catch up when they are opened.
+  const staleTabs = new Set<AnalyticsTabSegment>(['performance', 'drawdown', 'simulation'])
+
+  function activeMainTab(): AnalyticsTabSegment {
+    const key = root.querySelector('[data-sxa-panel].sxa-tab-panel--active')?.getAttribute('data-sxa-panel') ?? ''
+    return isAnalyticsTabSegment(key) ? key : 'performance'
   }
 
-  function showMainTab(tab: AnalyticsTabSegment) {
+  function renderMainTab(tab: AnalyticsTabSegment) {
+    if (tab === 'performance') renderPerformanceTab()
+    else if (tab === 'drawdown') renderDrawdownTab()
+    else renderSimulationTab()
+    staleTabs.delete(tab)
+  }
+
+  function invalidateAll() {
+    staleTabs.add('performance')
+    staleTabs.add('drawdown')
+    staleTabs.add('simulation')
+  }
+
+  /** Draw the visible sub-tab if it is out of date. Cheap when nothing changed. */
+  function renderStale() {
+    const tab = activeMainTab()
+    if (!staleTabs.has(tab)) return
+    syncFilterBarUi()
+    renderMainTab(tab)
+  }
+
+  function renderAll() {
+    syncFilterBarUi()
+    invalidateAll()
+    renderMainTab(activeMainTab())
+  }
+
+  function activateMainTab(tab: AnalyticsTabSegment) {
     root
       .querySelectorAll('[data-sxa-main-tabs] [data-sxa-tab]')
       .forEach((b) => b.classList.toggle('sxa-tab-nav__btn--active', b.getAttribute('data-sxa-tab') === tab))
     root.querySelectorAll('[data-sxa-panel]').forEach((p) => p.classList.toggle('sxa-tab-panel--active', p.getAttribute('data-sxa-panel') === tab))
-    if (tab === 'simulation') renderSimulationTab()
-    if (tab === 'drawdown') renderDrawdownTab()
+  }
+
+  function showMainTab(tab: AnalyticsTabSegment) {
+    activateMainTab(tab)
+    if (staleTabs.has(tab)) renderMainTab(tab)
+  }
+
+  /** Router entry: flip the visible sub-tab now, draw it after the frame is on screen. */
+  function showMainTabDeferred(tab: AnalyticsTabSegment) {
+    activateMainTab(tab)
+    requestAnimationFrame(() => window.setTimeout(renderStale, 0))
   }
 
   // Wire events once.
@@ -4320,5 +4377,5 @@ export function initAnalyticsPage(
     })
   })
 
-  return { renderAll, showTab: showMainTab }
+  return { renderAll, invalidate: invalidateAll, renderStale, showTab: showMainTabDeferred }
 }

@@ -204,6 +204,10 @@ export function closeTradeJournalDialog() {
 }
 
 export function openTradeJournalDialog(entry: TradeJournalDialogEntry, opts?: { instant?: boolean }) {
+  // Swapping from one open journal straight to another (clicking a different
+  // trade's Journal button, prev/next, or picking from All trades) must not
+  // replay the fade-in - the panel would drop to opacity 0 and read as a blink.
+  const instant = !!opts?.instant || activeOverlay !== null
   closeTradeJournalDialog()
   const { trade, asset, onSave, getPrev, getNext, onCaptureChartScreenshot, readOnly } = entry
 
@@ -261,7 +265,7 @@ export function openTradeJournalDialog(entry: TradeJournalDialogEntry, opts?: { 
   // window "blinking" every time you page through trades.
   overlay.className = [
     'sx-trade-journal-overlay',
-    opts?.instant ? 'sx-trade-journal-overlay--instant' : '',
+    instant ? 'sx-trade-journal-overlay--instant' : '',
     readOnly ? 'sx-trade-journal-overlay--readonly' : '',
   ]
     .filter(Boolean)
@@ -582,7 +586,7 @@ export function openTradeJournalDialog(entry: TradeJournalDialogEntry, opts?: { 
   // between trades (opts.instant) the whole dialog - including this grid -
   // is rebuilt from scratch, so animating every re-render made the thumbs
   // (and thus the window) look like they were blinking on every click.
-  let skipThumbAnim = !!opts?.instant
+  let skipThumbAnim = instant
   function thumbHtml(s: ReplayJournalScreenshot, i: number): string {
     const isChart = s.source === 'chart'
     const badgeIcon = isChart ? 'fa-solid fa-camera' : 'fa-regular fa-image'

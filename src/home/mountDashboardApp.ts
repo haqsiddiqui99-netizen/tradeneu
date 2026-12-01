@@ -293,17 +293,22 @@ function syncEquityCurveChart(canvas: HTMLCanvasElement, equity: ReturnType<type
 }
 
 const sxActivityChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
+const sxActivityMinuteScale = new WeakMap<HTMLCanvasElement, boolean>()
 const sxSymbolsChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
 const sxWinRateChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
 
-function sxFormatDurationHours(hoursValue: number): string {
-  const totalMinutes = Math.round(Math.max(0, hoursValue) * 60)
-  if (totalMinutes <= 0) return '0min'
-  const hrs = Math.floor(totalMinutes / 60)
-  const mins = totalMinutes % 60
-  if (hrs === 0) return `${mins}min`
-  if (mins === 0) return `${hrs}hr`
-  return `${hrs}hr ${mins}m`
+/** Minutes shown on the Time Invested chart. Matches the card: a positive span under 30s is 1m. */
+function pulseChartMinutes(ms: number): number {
+  if (!Number.isFinite(ms) || ms <= 0) return 0
+  const totalMin = Math.round(ms / 60_000)
+  if (totalMin < 60) return Math.max(1, totalMin)
+  return ms / 60_000
+}
+
+function formatActivityDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0m'
+  const label = formatPulseDuration(ms)
+  return label === '—' ? '0m' : label
 }
 
 const SX_NICE_HOUR_STEPS = [0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500]
@@ -324,12 +329,24 @@ function syncActivityBarChart(
 ) {
   const labels = points.map((d) => d.label)
   const fullLabels = points.map((d) => d.fullLabel ?? d.label)
-  const hours = points.map((d) => Math.round((d.practiceMs / 3_600_000) * 100) / 100)
-  const maxVal = Math.max(0, ...hours, 1)
-  const rawMax = Math.max(floorHours, sxNiceCeilStep(maxVal * 1.15))
-  const stepSize = sxNiceHourStep(rawMax)
+  const minutes = points.map((d) => pulseChartMinutes(d.practiceMs))
+  const maxMinutes = Math.max(0, ...minutes)
+  // Under an hour, plot minutes so a 1m card value is a real bar. Hour rounding
+  // turned that same span into 0 and a 4-hour axis hid it on the baseline.
+  const minuteScale = maxMinutes > 0 && maxMinutes < 60
+  sxActivityMinuteScale.set(canvas, minuteScale)
+  const data = minuteScale ? minutes : minutes.map((m) => m / 60)
+  const maxVal = Math.max(0, ...data)
+  const rawMax = minuteScale
+    ? Math.max(2, maxVal * 1.25)
+    : Math.max(floorHours, sxNiceCeilStep(Math.max(maxVal, 1) * 1.15))
+  const stepSize = minuteScale ? (maxVal <= 5 ? 1 : maxVal <= 15 ? 5 : 15) : sxNiceHourStep(rawMax)
   const suggestedMax = Math.ceil(rawMax / stepSize) * stepSize
   const axisColor = sxDashAxisLabelColor()
+  const formatTick = (value: number) => {
+    const asMinutes = sxActivityMinuteScale.get(canvas) === true
+    return formatActivityDuration(asMinutes ? value * 60_000 : value * 3_600_000)
+  }
 
   let chart = sxActivityChartRegistry.get(canvas)
   if (!chart) {
@@ -340,7 +357,7 @@ function syncActivityBarChart(
         labels,
         datasets: [
           {
-            data: hours,
+            data,
             backgroundColor: sxDashBarColor(),
             borderRadius: 0,
             borderSkipped: false,
@@ -362,7 +379,7 @@ function syncActivityBarChart(
                 const full = (chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels
                 return idx != null ? full?.[idx] ?? items[0]?.label ?? '' : ''
               },
-              label: (item) => `  ${sxFormatDurationHours(typeof item.raw === 'number' ? item.raw : 0)}`,
+              label: (item) => `  ${formatTick(typeof item.raw === 'number' ? item.raw : 0)}`,
             },
           },
         },
@@ -370,10 +387,11 @@ function syncActivityBarChart(
           y: {
             min: 0,
             suggestedMax,
+            max: minuteScale ? suggestedMax : undefined,
             ticks: {
               stepSize,
               color: axisColor,
-              callback: (value) => sxFormatDurationHours(Number(value)),
+              callback: (value) => formatTick(Number(value)),
             },
             // The zero line doubles as the chart's x-axis, so it stays solid; every
             // other horizontal gridline is dotted for less visual noise. Chart.js
@@ -400,13 +418,18 @@ function syncActivityBarChart(
     ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = fullLabels
   } else {
     chart.data.labels = labels
-    chart.data.datasets[0]!.data = hours
+    chart.data.datasets[0]!.data = data
     chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
     chart.data.datasets[0]!.borderRadius = 0
     ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = fullLabels
-    const yScale = chart.options.scales?.y as { suggestedMax?: number; ticks?: { stepSize?: number; color?: string } }
+    const yScale = chart.options.scales?.y as {
+      suggestedMax?: number
+      max?: number
+      ticks?: { stepSize?: number; color?: string }
+    }
     if (yScale) {
       yScale.suggestedMax = suggestedMax
+      yScale.max = minuteScale ? suggestedMax : undefined
       if (yScale.ticks) {
         yScale.ticks.stepSize = stepSize
         yScale.ticks.color = axisColor
@@ -679,7 +702,7 @@ import {
   buildPulsePracticeSplitHtml,
   buildPulseSymbolRowsHtml,
   buildPulseWinRingSvg,
-  computeDashboardPerfTotals,
+  computePulseMoneyTotals,
   computeSessionPulseStats,
   formatDashboardPerfMoney,
   formatDashboardWinRate,
@@ -1155,6 +1178,8 @@ function buildSessionRowHtml(session: StoredSession): string {
   const lastOpened = session.lastOpenedAt
     ? translate('sessions.lastOpened', { time: formatSessionTimestamp(session.lastOpenedAt) })
     : translate('sessions.updated', { time: formatSessionTimestamp(session.updatedAt) })
+  const balanceNumber = parseSessionBalanceNumber(session.balance)
+  const balanceLabel = balanceNumber != null ? formatDashMoney(balanceNumber) : escapeHtml(session.balance || '—')
   const actions = buildSessionActionsHtml()
   return `<li class="sx-dash-session-row rounded-2xl border border-white/[0.1] bg-white/[0.04] p-4 sm:p-5" data-session-id="${escapeHtml(session.id)}" data-session-name="${escapeHtml(sessionSearchBlob(session))}">
           <div class="sx-dash-session-row__main flex flex-col gap-4 lg:flex-row lg:items-start">
@@ -1173,7 +1198,7 @@ function buildSessionRowHtml(session: StoredSession): string {
                   <i class="fa-regular fa-calendar text-[0.75rem]" aria-hidden="true"></i>
                   <span class="sx-dash-session-date-range">${sessionDateRangeHtml(session)}</span>
                 </span>
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-wallet text-[0.75rem]" aria-hidden="true"></i>${escapeHtml(session.balance)}</span>
+                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-wallet text-[0.75rem]" aria-hidden="true"></i>${balanceLabel}</span>
               </div>
               ${lastBacktestStripHtml(session)}
               ${replayJournalStripHtml(session)}
@@ -2753,9 +2778,15 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     } else {
       list.innerHTML = sessions.map((s) => buildSessionRowHtml(s)).join('')
     }
-    syncDashboardPerf()
-    syncSessionPulse()
-    syncTradesUi()
+    // Only refresh panels that are on screen. `setTestingTab` re-syncs the
+    // destination panel whenever you switch tabs, so doing the hidden ones here
+    // just made every tab switch pay for work nobody could see.
+    const tabNow = activeTestingTab
+    if (tabNow === null || tabNow === 'dashboard' || tabNow === 'analytics') {
+      syncDashboardPerf()
+      syncSessionPulse()
+    }
+    if (tabNow === null || tabNow === 'trades') syncTradesUi()
   }
 
   function readTestingTab(): TestingTab {
@@ -2806,12 +2837,20 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       if (bar) bar.hidden = true
     }
     setSideNavActive(tab)
+    // syncRecentSessionsUi already refreshes the pulse and perf panels when the
+    // destination is the dashboard, so don't run them a second time here.
     if (tab === 'dashboard' || tab === 'sessions') syncRecentSessionsUi()
-    if (tab === 'dashboard' || tab === 'analytics') {
+    if (tab === 'analytics') {
       syncSessionPulse()
       syncDashboardPerf()
+      // Let the new tab paint first; the charts fill in on the next frame.
+      sxAnalyticsPage?.invalidate()
+      requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          if (activeTestingTab === 'analytics') sxAnalyticsPage?.renderStale()
+        }, 0)
+      })
     }
-    if (tab === 'analytics') sxAnalyticsPage?.renderAll()
     if (tab === 'trades') syncTradesUi()
   }
 
@@ -4859,7 +4898,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const range = readPulseRange()
     const sessions = sessionsForDeskPreview()
     const pulse = computeSessionPulseStats(sessions, range, Date.now(), getLastSessionId())
-    const pnlTotals = computeDashboardPerfTotals(sessions, 'backtest', range)
+    const pnlTotals = computePulseMoneyTotals(sessions, range)
     const directed = pulse.longTrades + pulse.shortTrades
     const longPct = directed > 0 ? Math.round((pulse.longTrades / directed) * 100) : 50
     const shortPct = directed > 0 ? 100 - longPct : 50
@@ -5036,7 +5075,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const activityPoints = activityPointsByRange[activityChartRange]
     const activityTotalMs = activityPoints.reduce((sum, p) => sum + p.practiceMs, 0)
     root.querySelectorAll<HTMLElement>('[data-sx-activity-total]').forEach((el) => {
-      el.textContent = sxFormatDurationHours(activityTotalMs / 3_600_000)
+      el.textContent = formatActivityDuration(activityTotalMs)
     })
     root.querySelectorAll<HTMLCanvasElement>('[data-sx-activity-chart-canvas]').forEach((canvas) => {
       syncActivityBarChart(canvas, activityPoints, activityFloorByRange[activityChartRange])

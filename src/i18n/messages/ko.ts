@@ -296,7 +296,7 @@ export const ko: MessageDict = {
   'kpi.replayedTimeHint': '과거 데이터 범위',
   'kpi.replayedTimeAbout': '리플레이 시간 정보',
   'kpi.netPnl': '순손익',
-  'kpi.netPnlHint': '백테스트 결과',
+  'kpi.netPnlHint': '청산된 거래',
   'kpi.netPnlAbout': '순손익 정보',
   'kpi.winRate': '승률',
   'kpi.winRateHint': '청산된 거래의 엣지',
@@ -308,7 +308,7 @@ export const ko: MessageDict = {
   'kpi.replayedInfo': '불러온 과거 시장 시간과 실제로 연습한 시간을 비교합니다.',
   'kpi.replayedInfoMultiplier': '불러온 시장 기록은 실제 연습 시간보다 {multiplier}배 깁니다.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo': '이 기간의 세션에서 얻은 백테스트 결과의 순손익입니다.',
+  'kpi.pnlInfo': '이 기간의 청산된 거래에서 나온 순손익입니다.',
   'kpi.winRateHintValue': '{total}건 중 {wins}승 / {losses}패',
   'kpi.winRateInfo': '저널에서 청산된 거래 중 이익으로 끝난 비율입니다.',
 

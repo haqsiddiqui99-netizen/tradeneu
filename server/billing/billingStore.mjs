@@ -106,6 +106,49 @@ export function readTransactions(dataDir, opts = {}) {
   }
 }
 
+const DAY_MS = 86_400_000
+const PAUSE_MONTH_DAYS = 30
+
+/**
+ * Applies scheduled changes that are due: a cancel takes effect when the paid
+ * period ends, and a pause with a resume date becomes active again on that date.
+ * Persists only when something actually changed.
+ * @param {string} dataDir @param {string} key @param {object | null} sub
+ */
+function settleSubscription(dataDir, key, sub) {
+  if (!sub) return null
+  const now = Date.now()
+  let next = sub
+  if (next.status === 'active' && next.cancelAtPeriodEnd && now >= Number(next.currentPeriodEnd || 0)) {
+    next = {
+      ...next,
+      status: 'canceled',
+      canceledAt: next.currentPeriodEnd,
+      cancelAtPeriodEnd: false,
+      updatedAt: now,
+    }
+  }
+  if (next.status === 'paused' && next.resumeAt && now >= Number(next.resumeAt)) {
+    next = {
+      ...next,
+      status: 'active',
+      pausedAt: null,
+      resumeAt: null,
+      accessUntil: null,
+      cancelAtPeriodEnd: false,
+      cancelRequestedAt: null,
+      currentPeriodEnd: periodEndMs(next.cycle, now),
+      updatedAt: now,
+    }
+  }
+  if (next !== sub) {
+    const subs = readSubscriptionsMap(dataDir)
+    subs[key] = next
+    writeSubscriptionsMap(dataDir, subs)
+  }
+  return next
+}
+
 /** @param {string} dataDir @param {string} email */
 export function readBillingForEmail(dataDir, email) {
   const key = String(email || '')
@@ -113,7 +156,7 @@ export function readBillingForEmail(dataDir, email) {
     .toLowerCase()
   if (!key) return { subscription: null, transactions: [], address: null }
 
-  const subscription = readSubscriptionsMap(dataDir)[key] ?? null
+  const subscription = settleSubscription(dataDir, key, readSubscriptionsMap(dataDir)[key] ?? null)
   const transactions = readTransactions(dataDir, { limit: 200 }).filter(
     (row) => String(row?.email || '').trim().toLowerCase() === key,
   )
@@ -121,11 +164,13 @@ export function readBillingForEmail(dataDir, email) {
   return { subscription, transactions, address }
 }
 
+/** Longer prepaid cycles are charged through checkout, not this free switch. */
+const CYCLE_RANK = { monthly: 0, quarterly: 1, yearly: 2 }
+
 /**
- * Switches an existing paid subscription to a different billing cycle. Starts
- * a fresh period from now rather than prorating, which keeps the demo billing
- * model honest — there is no recurring-charge engine behind this to prorate
- * against.
+ * Switches an existing paid subscription to a shorter billing cycle. Starts
+ * a fresh period from now rather than prorating. A longer cycle (monthly to
+ * quarterly or yearly, quarterly to yearly) is refused so it has to be paid.
  * @param {string} dataDir @param {string} email @param {string} cycle
  */
 export function changeSubscriptionCycle(dataDir, email, cycle) {
@@ -134,9 +179,10 @@ export function changeSubscriptionCycle(dataDir, email, cycle) {
   if (!BILLING_CYCLES.has(cycle)) return { ok: false, error: 'invalid_cycle' }
 
   const subs = readSubscriptionsMap(dataDir)
-  const sub = subs[key]
+  const sub = settleSubscription(dataDir, key, subs[key] ?? null)
   if (!sub || !PAID_PLANS.has(sub.plan)) return { ok: false, error: 'no_subscription' }
   if (sub.status !== 'active') return { ok: false, error: 'not_active' }
+  if ((CYCLE_RANK[cycle] ?? 0) > (CYCLE_RANK[sub.cycle] ?? 0)) return { ok: false, error: 'payment_required' }
 
   const now = Date.now()
   subs[key] = {
@@ -144,25 +190,46 @@ export function changeSubscriptionCycle(dataDir, email, cycle) {
     cycle,
     mrr: planMrr(sub.plan, cycle),
     currentPeriodEnd: periodEndMs(cycle, now),
+    cancelAtPeriodEnd: false,
+    cancelRequestedAt: null,
     updatedAt: now,
   }
   writeSubscriptionsMap(dataDir, subs)
   return { ok: true, subscription: subs[key] }
 }
 
-/** @param {string} dataDir @param {string} email */
-export function pauseSubscription(dataDir, email) {
+/**
+ * Stops renewal. The time already paid for stays available until the period
+ * ends (`accessUntil`); after that the plan is paused. `months` is 1, 2 or 3
+ * to resume automatically that long after access ends, or null to stay paused
+ * until the trader resumes by hand.
+ * @param {string} dataDir @param {string} email @param {number | null} months
+ */
+export function pauseSubscription(dataDir, email, months = null) {
   const key = String(email || '').trim().toLowerCase()
   if (!key) return { ok: false, error: 'missing_email' }
+  const span = months === null || months === undefined || months === 0 ? null : Number(months)
+  if (span !== null && span !== 1 && span !== 2 && span !== 3) return { ok: false, error: 'invalid_pause' }
 
   const subs = readSubscriptionsMap(dataDir)
-  const sub = subs[key]
+  const sub = settleSubscription(dataDir, key, subs[key] ?? null)
   if (!sub || !PAID_PLANS.has(sub.plan)) return { ok: false, error: 'no_subscription' }
-  if (sub.status === 'paused') return { ok: false, error: 'already_paused' }
   if (sub.status === 'canceled') return { ok: false, error: 'canceled' }
+  if (sub.status !== 'active' && sub.status !== 'paused') return { ok: false, error: 'not_active' }
 
   const now = Date.now()
-  subs[key] = { ...sub, status: 'paused', pausedAt: now, updatedAt: now }
+  const paidUntil = Number(sub.currentPeriodEnd || 0) > now ? Number(sub.currentPeriodEnd) : now
+  const accessUntil = sub.status === 'paused' && Number(sub.accessUntil || 0) > 0 ? Number(sub.accessUntil) : paidUntil
+  subs[key] = {
+    ...sub,
+    status: 'paused',
+    pausedAt: sub.pausedAt || now,
+    accessUntil,
+    resumeAt: span === null ? null : accessUntil + span * PAUSE_MONTH_DAYS * DAY_MS,
+    cancelAtPeriodEnd: false,
+    cancelRequestedAt: null,
+    updatedAt: now,
+  }
   writeSubscriptionsMap(dataDir, subs)
   return { ok: true, subscription: subs[key] }
 }
@@ -173,34 +240,82 @@ export function resumeSubscription(dataDir, email) {
   if (!key) return { ok: false, error: 'missing_email' }
 
   const subs = readSubscriptionsMap(dataDir)
-  const sub = subs[key]
+  const sub = settleSubscription(dataDir, key, subs[key] ?? null)
   if (!sub || !PAID_PLANS.has(sub.plan)) return { ok: false, error: 'no_subscription' }
   if (sub.status !== 'paused') return { ok: false, error: 'not_paused' }
 
   const now = Date.now()
+  // Resuming before the paid period runs out keeps that period. Resuming
+  // afterwards starts a fresh one — this billing store does not charge here.
+  const stillPaid = Number(sub.accessUntil || 0) > now
   subs[key] = {
     ...sub,
     status: 'active',
     pausedAt: null,
-    currentPeriodEnd: periodEndMs(sub.cycle, now),
+    resumeAt: null,
+    accessUntil: null,
+    currentPeriodEnd: stillPaid ? sub.currentPeriodEnd : periodEndMs(sub.cycle, now),
     updatedAt: now,
   }
   writeSubscriptionsMap(dataDir, subs)
   return { ok: true, subscription: subs[key] }
 }
 
-/** @param {string} dataDir @param {string} email */
+/**
+ * Ends renewal at the end of the time already paid for. Access stays until
+ * `currentPeriodEnd`; the plan becomes canceled on the next read after that.
+ * @param {string} dataDir @param {string} email
+ */
 export function cancelSubscription(dataDir, email) {
   const key = String(email || '').trim().toLowerCase()
   if (!key) return { ok: false, error: 'missing_email' }
 
   const subs = readSubscriptionsMap(dataDir)
-  const sub = subs[key]
+  const sub = settleSubscription(dataDir, key, subs[key] ?? null)
   if (!sub || !PAID_PLANS.has(sub.plan)) return { ok: false, error: 'no_subscription' }
   if (sub.status === 'canceled') return { ok: false, error: 'already_canceled' }
+  if (sub.status === 'active' && sub.cancelAtPeriodEnd) return { ok: false, error: 'already_canceling' }
 
   const now = Date.now()
-  subs[key] = { ...sub, status: 'canceled', canceledAt: now, updatedAt: now }
+  if (sub.status === 'paused') {
+    const accessUntil = Number(sub.accessUntil || 0)
+    if (accessUntil > now) {
+      subs[key] = {
+        ...sub,
+        status: 'active',
+        cancelAtPeriodEnd: true,
+        cancelRequestedAt: now,
+        currentPeriodEnd: accessUntil,
+        pausedAt: null,
+        resumeAt: null,
+        accessUntil: null,
+        updatedAt: now,
+      }
+      writeSubscriptionsMap(dataDir, subs)
+      return { ok: true, subscription: subs[key] }
+    }
+    subs[key] = { ...sub, status: 'canceled', canceledAt: now, cancelAtPeriodEnd: false, updatedAt: now }
+    writeSubscriptionsMap(dataDir, subs)
+    return { ok: true, subscription: subs[key] }
+  }
+  if (sub.status !== 'active') return { ok: false, error: 'not_active' }
+
+  subs[key] = { ...sub, cancelAtPeriodEnd: true, cancelRequestedAt: now, updatedAt: now }
+  writeSubscriptionsMap(dataDir, subs)
+  return { ok: true, subscription: subs[key] }
+}
+
+/** Clears a pending end-of-period cancellation so the plan renews again. */
+export function keepSubscription(dataDir, email) {
+  const key = String(email || '').trim().toLowerCase()
+  if (!key) return { ok: false, error: 'missing_email' }
+
+  const subs = readSubscriptionsMap(dataDir)
+  const sub = settleSubscription(dataDir, key, subs[key] ?? null)
+  if (!sub || !PAID_PLANS.has(sub.plan)) return { ok: false, error: 'no_subscription' }
+  if (sub.status !== 'active' || !sub.cancelAtPeriodEnd) return { ok: false, error: 'not_canceling' }
+
+  subs[key] = { ...sub, cancelAtPeriodEnd: false, cancelRequestedAt: null, updatedAt: Date.now() }
   writeSubscriptionsMap(dataDir, subs)
   return { ok: true, subscription: subs[key] }
 }

@@ -1,9 +1,17 @@
 import { fetchGatewayInfo, formatInr, usdToInr, type GatewayInfo } from '../billing/billingApi'
+import {
+  addCheckoutBillingAddress,
+  readLocalBillingAddresses,
+  useBillingAddress,
+  type LocalBillingAddress,
+} from '../billing/localBillingAddress'
+import { getAuthUser } from '../auth/authSession'
 import { tradeneuMarkSvg } from '../brand/tradeneuMark'
+import { activeDeskTheme } from '../feedback/deskTheme'
 
 export type CheckoutPlan = 'intermediate' | 'pro'
 export type CheckoutCycle = 'monthly' | 'quarterly' | 'yearly'
-export type CheckoutPaymentMethod = 'upi' | 'card' | 'debit' | 'netbanking' | 'paypal'
+export type CheckoutPaymentMethod = 'upi' | 'card' | 'debit' | 'netbanking' | 'paypal' | 'autopay'
 
 export type CheckoutOrder = {
   plan: CheckoutPlan
@@ -30,7 +38,7 @@ const COUPONS: Record<string, number> = {
   TRADENEU15: 15,
 }
 
-const COUNTRIES = [
+export const COUNTRIES = [
   'India',
   'United States',
   'United Kingdom',
@@ -41,7 +49,7 @@ const COUNTRIES = [
   'Germany',
 ] as const
 
-const INDIA_STATES = [
+export const INDIA_STATES = [
   'Andhra Pradesh',
   'Delhi',
   'Gujarat',
@@ -107,7 +115,7 @@ export type MountCheckoutOverlayOptions = {
 }
 
 /**
- * Checkout: order summary + billing address + accordion payment methods (single scroll).
+ * Checkout has two steps: confirm a billing address, then pay through Razorpay.
  */
 export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   el: HTMLElement
@@ -120,8 +128,9 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   let baseAmount = 9
   let discountPct = 0
   let couponCode: string | null = null
-  let method: CheckoutPaymentMethod = 'upi'
   let completed = false
+  let addingAddress = false
+  let selectedAddressId = ''
 
   const el = document.createElement('div')
   el.className = 'sx-checkout'
@@ -133,183 +142,114 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     <div class="sx-checkout__backdrop" data-sx-checkout-close></div>
     <div class="sx-checkout__shell" data-sx-checkout-shell>
       <header class="sx-checkout__top">
-        <div class="sx-checkout__brand">
-          <span class="sx-checkout__logo" aria-hidden="true">${tradeneuMarkSvg()}</span>
-          <div>
-            <p class="sx-checkout__product">Tradeneu checkout</p>
-            <p class="sx-checkout__eyebrow" data-sx-checkout-order-line>Pro · $19.00 · Monthly</p>
+        <div class="sx-checkout__top-row">
+          <div class="sx-checkout__brand">
+            <span class="sx-checkout__logo" aria-hidden="true">${tradeneuMarkSvg()}</span>
+            <div>
+              <p class="sx-checkout__product">Tradeneu checkout</p>
+              <p class="sx-checkout__eyebrow" data-sx-checkout-order-line>Pro · $19.00 · Monthly</p>
+            </div>
           </div>
+          <button type="button" class="sx-checkout__x" data-sx-checkout-close aria-label="Close checkout">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+          </button>
         </div>
-        <button type="button" class="sx-checkout__x" data-sx-checkout-close aria-label="Close checkout">
-          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-        </button>
+        <ol class="sx-checkout__steps" data-sx-checkout-steps>
+          <li class="sx-checkout__step is-current" data-sx-checkout-step="address"><span>1</span> Billing address</li>
+          <li class="sx-checkout__step" data-sx-checkout-step="payment"><span>2</span> Payment</li>
+        </ol>
       </header>
 
-      <div class="sx-checkout__scroll" data-sx-checkout-view="pay">
-        <div class="sx-checkout__order-bar">
-          <div>
-            <p class="sx-checkout__order-kicker">Your order</p>
-            <p class="sx-checkout__order-plan" data-sx-checkout-plan>Tradeneu Premium Plan</p>
-          </div>
-          <div class="sx-checkout__order-price-wrap">
-            <p class="sx-checkout__price" data-sx-checkout-price>$19.00</p>
-            <p class="sx-checkout__was" data-sx-checkout-was hidden></p>
-          </div>
-        </div>
-
-        <div class="sx-checkout__totals" aria-label="Price breakdown">
-          <div class="sx-checkout__totals-row">
-            <span>Subtotal</span>
-            <strong data-sx-checkout-subtotal>$19.00</strong>
-          </div>
-          <div class="sx-checkout__totals-row">
-            <span>Tax (GST ${(TAX_RATE * 100).toFixed(0)}%)</span>
-            <strong data-sx-checkout-tax>$3.42</strong>
-          </div>
-          <div class="sx-checkout__totals-row sx-checkout__totals-row--total">
-            <span>Total due</span>
-            <strong data-sx-checkout-total>$22.42</strong>
-          </div>
-        </div>
-
-        <label class="sx-checkout__coupon">
-          <i class="fa-solid fa-ticket sx-checkout__coupon-icon" aria-hidden="true"></i>
-          <input type="text" placeholder="Coupon code" autocomplete="off" spellcheck="false" data-sx-checkout-coupon />
-          <button type="button" data-sx-checkout-apply-coupon>Apply</button>
-        </label>
-        <p class="sx-checkout__coupon-msg" data-sx-checkout-coupon-msg aria-live="polite"></p>
-
-        <section class="sx-checkout__section" aria-labelledby="sx-checkout-billing-title">
-          <h2 id="sx-checkout-billing-title" class="sx-checkout__section-title">1. Billing address</h2>
-          <div class="sx-checkout__grid">
-            <label class="sx-checkout__field sx-checkout__field--full">
-              <span>Full name</span>
-              <input type="text" name="fullName" autocomplete="name" placeholder="First and last name" data-sx-checkout-full-name />
-            </label>
-            <label class="sx-checkout__field sx-checkout__field--full">
-              <span>Country</span>
-              <select name="country" data-sx-checkout-country>
-                ${COUNTRIES.map((c) => `<option value="${c}" ${c === 'India' ? 'selected' : ''}>${c}</option>`).join('')}
-              </select>
-            </label>
-            <label class="sx-checkout__field sx-checkout__field--full">
-              <span>Address line 1</span>
-              <input type="text" name="address1" autocomplete="address-line1" data-sx-checkout-address1 />
-            </label>
-            <label class="sx-checkout__field sx-checkout__field--full">
-              <span>Address line 2</span>
-              <input type="text" name="address2" autocomplete="address-line2" data-sx-checkout-address2 />
-            </label>
-            <label class="sx-checkout__field">
-              <span>City</span>
-              <input type="text" name="city" autocomplete="address-level2" data-sx-checkout-city />
-            </label>
-            <label class="sx-checkout__field">
-              <span>State / region</span>
-              <select name="state" data-sx-checkout-state>
-                <option value="">Select an option</option>
-                ${INDIA_STATES.map((s) => `<option value="${s}">${s}</option>`).join('')}
-              </select>
-            </label>
-            <label class="sx-checkout__field">
-              <span>ZIP / postal code</span>
-              <input type="text" name="postal" autocomplete="postal-code" data-sx-checkout-postal />
-            </label>
-          </div>
-        </section>
-
-        <p class="sx-checkout__hosted" data-sx-checkout-hosted hidden>
-          <i class="fa-solid fa-lock" aria-hidden="true"></i>
-          <span>You will choose cards, UPI, net banking or wallets in Razorpay's secure window.</span>
-        </p>
-        <p class="sx-checkout__inr" data-sx-checkout-inr hidden></p>
-
-        <section class="sx-checkout__section" data-sx-checkout-pay-section aria-labelledby="sx-checkout-pay-title">
-          <h2 id="sx-checkout-pay-title" class="sx-checkout__section-title">2. Payment method</h2>
-          <div class="sx-checkout__pay-list" role="radiogroup" aria-label="Payment method">
-            <div class="sx-checkout__pay-option is-open" data-sx-checkout-option="upi">
-              <button type="button" class="sx-checkout__pay-head" data-sx-checkout-method="upi" aria-pressed="true">
-                <span class="sx-checkout__radio" aria-hidden="true"></span>
-                <span class="sx-checkout__pay-name">UPI</span>
-                <span class="sx-checkout__pay-logos" aria-hidden="true">
-                  <span class="sx-checkout__upi-mark">UPI</span>
-                </span>
-              </button>
-              <div class="sx-checkout__pay-body">
-                <label class="sx-checkout__field">
-                  <span>Date of birth</span>
-                  <input type="date" name="dob" data-sx-checkout-dob />
-                </label>
-                <label class="sx-checkout__field">
-                  <span>PAN <i class="fa-solid fa-circle-info sx-checkout__info" title="Permanent Account Number" aria-hidden="true"></i></span>
-                  <input type="text" name="pan" maxlength="10" placeholder="ABCDE1234F" data-sx-checkout-pan autocomplete="off" />
-                </label>
-                <label class="sx-checkout__field">
-                  <span>UPI ID / VPA</span>
-                  <input type="text" name="upi" placeholder="name@upi" data-sx-checkout-upi autocomplete="off" />
-                </label>
-                <label class="sx-checkout__field">
-                  <span>Phone number</span>
-                  <div class="sx-checkout__phone-row">
-                    <input type="tel" name="phone" placeholder="+91" data-sx-checkout-phone autocomplete="tel" />
-                    <button type="button" class="sx-checkout__link-btn" data-sx-checkout-phone-add>Add</button>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            <div class="sx-checkout__pay-option" data-sx-checkout-option="card">
-              <button type="button" class="sx-checkout__pay-head" data-sx-checkout-method="card" aria-pressed="false">
-                <span class="sx-checkout__radio" aria-hidden="true"></span>
-                <span class="sx-checkout__pay-name">Credit or debit card</span>
-                <span class="sx-checkout__pay-logos" aria-hidden="true">
-                  <i class="fa-brands fa-cc-mastercard"></i>
-                  <i class="fa-brands fa-cc-visa"></i>
-                  <span class="sx-checkout__rupay-mark">RuPay</span>
-                </span>
-              </button>
-              <div class="sx-checkout__pay-body" hidden>
-                <label class="sx-checkout__field">
-                  <span>Name on card</span>
-                  <input type="text" name="cardName" autocomplete="cc-name" placeholder="Full name" data-sx-checkout-card-name />
-                </label>
-                <label class="sx-checkout__field">
-                  <span>Card number</span>
-                  <input type="text" name="cardNumber" inputmode="numeric" autocomplete="cc-number" maxlength="19" placeholder="ACCT-000003" data-sx-checkout-cc-number />
-                </label>
-                <div class="sx-checkout__field-row">
-                  <label class="sx-checkout__field">
-                    <span>Expiry</span>
-                    <input type="text" name="expiry" inputmode="numeric" autocomplete="cc-exp" maxlength="5" placeholder="MM/YY" data-sx-checkout-cc-exp />
+      <div class="sx-checkout__stage" data-sx-checkout-view="pay">
+        <div class="sx-checkout__scroll" data-sx-checkout-scroll>
+          <div class="sx-checkout__layout">
+            <section class="sx-checkout__section" data-sx-checkout-pane="address" aria-labelledby="sx-checkout-billing-title">
+              <h2 id="sx-checkout-billing-title" class="sx-checkout__section-title">Billing address</h2>
+              <p class="sx-checkout__addr-lead" data-sx-checkout-addr-lead hidden></p>
+              <div class="sx-checkout__addr-list" data-sx-checkout-addr-list hidden></div>
+              <div class="sx-checkout__grid" data-sx-checkout-addr-form>
+                  <label class="sx-checkout__field sx-checkout__field--full">
+                    <span>Full name</span>
+                    <input type="text" name="fullName" autocomplete="name" placeholder="First and last name" data-sx-checkout-full-name />
+                  </label>
+                  <label class="sx-checkout__field sx-checkout__field--full">
+                    <span>Address line 1</span>
+                    <input type="text" name="address1" autocomplete="address-line1" placeholder="Street, building" data-sx-checkout-address1 />
+                  </label>
+                  <label class="sx-checkout__field sx-checkout__field--full">
+                    <span>Address line 2</span>
+                    <input type="text" name="address2" autocomplete="address-line2" placeholder="Apartment, suite (optional)" data-sx-checkout-address2 />
                   </label>
                   <label class="sx-checkout__field">
-                    <span>CVC</span>
-                    <input type="text" name="cvc" inputmode="numeric" autocomplete="cc-csc" maxlength="4" placeholder="123" data-sx-checkout-cvc />
+                    <span>PIN code</span>
+                    <input type="text" name="postal" autocomplete="postal-code" placeholder="PIN code" data-sx-checkout-postal />
+                  </label>
+                  <label class="sx-checkout__field">
+                    <span>City</span>
+                    <input type="text" name="city" autocomplete="address-level2" placeholder="City" data-sx-checkout-city />
+                  </label>
+                  <label class="sx-checkout__field">
+                    <span>State</span>
+                    <select name="state" data-sx-checkout-state>
+                      <option value="">Select an option</option>
+                      ${INDIA_STATES.map((s) => `<option value="${s}">${s}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label class="sx-checkout__field">
+                    <span>Country</span>
+                    <select name="country" data-sx-checkout-country>
+                      ${COUNTRIES.map((c) => `<option value="${c}" ${c === 'India' ? 'selected' : ''}>${c}</option>`).join('')}
+                    </select>
                   </label>
                 </div>
-              </div>
-            </div>
+                <p class="sx-checkout__err" data-sx-checkout-addr-err aria-live="polite"></p>
+                <div class="sx-checkout__addr-actions">
+                  <button type="button" class="sx-checkout__cta" data-sx-checkout-confirm>
+                    <span data-sx-checkout-confirm-label>Continue to payment</span>
+                  </button>
+                  <button type="button" class="sx-checkout__ghost" data-sx-checkout-add hidden>Add another address</button>
+                </div>
+              </section>
 
-            <div class="sx-checkout__pay-option" data-sx-checkout-option="paypal">
-              <button type="button" class="sx-checkout__pay-head" data-sx-checkout-method="paypal" aria-pressed="false">
-                <span class="sx-checkout__radio" aria-hidden="true"></span>
-                <span class="sx-checkout__pay-name">PayPal</span>
-                <span class="sx-checkout__pay-logos" aria-hidden="true">
-                  <i class="fa-brands fa-paypal"></i>
-                </span>
+            <aside class="sx-checkout__summary" data-sx-checkout-pane="payment" hidden>
+              <button type="button" class="sx-checkout__back" data-sx-checkout-back>
+                <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Change address
               </button>
-              <div class="sx-checkout__pay-body" hidden>
-                <p class="sx-checkout__wallet-note">You'll continue with PayPal to confirm this Tradeneu upgrade. No card details needed here.</p>
-              </div>
-            </div>
-          </div>
-          <p class="sx-checkout__err" data-sx-checkout-err aria-live="polite"></p>
-        </section>
+              <p class="sx-checkout__recap" data-sx-checkout-recap></p>
 
-        <button type="button" class="sx-checkout__cta" data-sx-checkout-submit>
-          <span data-sx-checkout-cta-label>Pay $19.00</span>
-        </button>
-        <p class="sx-checkout__secure" data-sx-checkout-secure><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> <span>Encrypted demo checkout — no real charge</span></p>
+              <div class="sx-checkout__totals" aria-label="Price breakdown">
+                <div class="sx-checkout__totals-row">
+                  <span>Amount</span>
+                  <strong data-sx-checkout-subtotal>$19.00</strong>
+                </div>
+                <div class="sx-checkout__totals-row">
+                  <span>GST ${(TAX_RATE * 100).toFixed(0)}%</span>
+                  <strong data-sx-checkout-tax>$3.42</strong>
+                </div>
+                <div class="sx-checkout__totals-row sx-checkout__totals-row--total">
+                  <span>Total</span>
+                  <strong data-sx-checkout-total>$22.42</strong>
+                </div>
+              </div>
+
+              <label class="sx-checkout__coupon">
+                <i class="fa-solid fa-ticket sx-checkout__coupon-icon" aria-hidden="true"></i>
+                <input type="text" placeholder="Coupon code" autocomplete="off" spellcheck="false" data-sx-checkout-coupon />
+                <button type="button" data-sx-checkout-apply-coupon>Apply</button>
+              </label>
+              <p class="sx-checkout__coupon-msg" data-sx-checkout-coupon-msg aria-live="polite"></p>
+              <p class="sx-checkout__inr" data-sx-checkout-inr hidden></p>
+              <p class="sx-checkout__err" data-sx-checkout-err aria-live="polite"></p>
+              <button type="button" class="sx-checkout__cta" data-sx-checkout-submit>
+                <span data-sx-checkout-cta-label>Pay $19.00</span>
+              </button>
+              <p class="sx-checkout__secure" data-sx-checkout-secure><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> <span>Pay continues in Razorpay.</span></p>
+              <p class="sx-checkout__hosted" data-sx-checkout-hosted hidden>
+                Cards, UPI, and net banking are collected in Razorpay's secure window.
+              </p>
+            </aside>
+          </div>
+        </div>
       </div>
 
       <div class="sx-checkout__done" data-sx-checkout-view="done" hidden>
@@ -322,11 +262,23 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     </div>
   `
 
+  const syncTheme = () => el.setAttribute('data-dashboard-theme', activeDeskTheme())
+  syncTheme()
+  const themeObs = new MutationObserver(syncTheme)
+  const themeApp = document.getElementById('sx-app-root')
+  const themeChart = document.getElementById('view-chart')
+  if (themeApp) themeObs.observe(themeApp, { attributes: true, attributeFilter: ['data-dashboard-theme'] })
+  if (themeChart) themeObs.observe(themeChart, { attributes: true, attributeFilter: ['data-chart-theme', 'hidden'] })
+
   const payView = el.querySelector<HTMLElement>('[data-sx-checkout-view="pay"]')!
+  const payScroll = el.querySelector<HTMLElement>('[data-sx-checkout-scroll]')!
+  const syncFootInset = () => {
+    const gutter = Math.max(0, payScroll.offsetWidth - payScroll.clientWidth)
+    el.style.setProperty('--sx-checkout-scroll', `${gutter}px`)
+  }
+  const footObs = new ResizeObserver(syncFootInset)
+  footObs.observe(payScroll)
   const doneView = el.querySelector<HTMLElement>('[data-sx-checkout-view="done"]')!
-  const priceEl = el.querySelector('[data-sx-checkout-price]')!
-  const wasEl = el.querySelector<HTMLElement>('[data-sx-checkout-was]')!
-  const planEl = el.querySelector('[data-sx-checkout-plan]')!
   const orderLine = el.querySelector('[data-sx-checkout-order-line]')!
   const subtotalEl = el.querySelector('[data-sx-checkout-subtotal]')!
   const taxEl = el.querySelector('[data-sx-checkout-tax]')!
@@ -337,9 +289,19 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   const errEl = el.querySelector('[data-sx-checkout-err]')!
   const submitBtn = el.querySelector<HTMLButtonElement>('[data-sx-checkout-submit]')!
   const donePlan = el.querySelector('[data-sx-checkout-done-plan]')!
-  const phoneInput = el.querySelector<HTMLInputElement>('[data-sx-checkout-phone]')!
+  const stepsEl = el.querySelector<HTMLElement>('[data-sx-checkout-steps]')!
+  const stepAddress = el.querySelector<HTMLElement>('[data-sx-checkout-step="address"]')!
+  const stepPayment = el.querySelector<HTMLElement>('[data-sx-checkout-step="payment"]')!
+  const addressPane = el.querySelector<HTMLElement>('[data-sx-checkout-pane="address"]')!
+  const paymentPane = el.querySelector<HTMLElement>('[data-sx-checkout-pane="payment"]')!
+  const addrLead = el.querySelector<HTMLElement>('[data-sx-checkout-addr-lead]')!
+  const addrList = el.querySelector<HTMLElement>('[data-sx-checkout-addr-list]')!
+  const addrErr = el.querySelector<HTMLElement>('[data-sx-checkout-addr-err]')!
+  const confirmLabel = el.querySelector<HTMLElement>('[data-sx-checkout-confirm-label]')!
+  const addBtn = el.querySelector<HTMLButtonElement>('[data-sx-checkout-add]')!
+  const recapEl = el.querySelector<HTMLElement>('[data-sx-checkout-recap]')!
 
-  /** Set when the server has Razorpay configured: its window replaces our payment fields. */
+  /** Set when the server has Razorpay configured. Pay opens that window. */
   let gateway: GatewayInfo | null = null
   const hostedNote = el.querySelector<HTMLElement>('[data-sx-checkout-hosted]')!
   const inrNote = el.querySelector<HTMLElement>('[data-sx-checkout-inr]')!
@@ -348,10 +310,8 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   function applyGateway() {
     const hosted = Boolean(gateway?.razorpay)
     el.classList.toggle('is-hosted', hosted)
-    hostedNote.hidden = !hosted
-    secureNote.textContent = hosted
-      ? 'Payments are processed by Razorpay. Prices are in USD and charged in INR.'
-      : 'Encrypted demo checkout — no real charge'
+    hostedNote.hidden = false
+    secureNote.textContent = 'Pay continues in Razorpay.'
     if (hosted && gateway?.fx) {
       const inr = formatInr(usdToInr(currentTotal(), gateway.fx.rate))
       inrNote.textContent = `You pay in INR at 1 USD = ₹${gateway.fx.rate.toFixed(2)}, about ${inr}.`
@@ -380,50 +340,34 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     const subMoney = formatMoney(subtotal)
     const taxMoney = formatMoney(tax)
     const totalMoney = formatMoney(total)
-    priceEl.textContent = totalMoney
     subtotalEl.textContent = subMoney
     taxEl.textContent = taxMoney
     totalEl.textContent = totalMoney
     ctaLabel.textContent = `Pay ${totalMoney}`
     orderLine.textContent = `${planDisplayName(plan)} · ${totalMoney} · ${cycleLabel(cycle)}`
     applyGateway()
-    if (discountPct > 0) {
-      wasEl.hidden = false
-      wasEl.textContent = formatMoney(baseAmount)
-    } else {
-      wasEl.hidden = true
-      wasEl.textContent = ''
-    }
   }
 
-  function setMethod(next: CheckoutPaymentMethod, opts?: { scroll?: boolean }) {
-    method = next
-    el.querySelectorAll<HTMLElement>('[data-sx-checkout-option]').forEach((opt) => {
-      const id = opt.getAttribute('data-sx-checkout-option') as CheckoutPaymentMethod | null
-      const open = id === next
-      opt.classList.toggle('is-open', open)
-      const head = opt.querySelector<HTMLButtonElement>('[data-sx-checkout-method]')
-      const body = opt.querySelector<HTMLElement>('.sx-checkout__pay-body')
-      if (head) head.setAttribute('aria-pressed', open ? 'true' : 'false')
-      if (body) body.hidden = !open
-    })
-    errEl.textContent = ''
-    if (opts?.scroll) {
-      window.requestAnimationFrame(() => {
-        const active = el.querySelector<HTMLElement>(`[data-sx-checkout-option="${next}"]`)
-        active?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      })
-    }
+  function showStep(step: 'address' | 'payment') {
+    addressPane.hidden = step !== 'address'
+    paymentPane.hidden = step !== 'payment'
+    stepAddress.classList.toggle('is-current', step === 'address')
+    stepAddress.classList.toggle('is-done', step === 'payment')
+    stepPayment.classList.toggle('is-current', step === 'payment')
+    stepPayment.classList.toggle('is-done', false)
+    payScroll.scrollTop = 0
   }
 
   function showPay() {
     payView.hidden = false
     doneView.hidden = true
+    stepsEl.hidden = false
   }
 
   function showDone() {
     payView.hidden = true
     doneView.hidden = false
+    stepsEl.hidden = true
   }
 
   function open(nextPlan: CheckoutPlan, nextCycle: CheckoutCycle) {
@@ -437,8 +381,8 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     couponMsg.textContent = ''
     couponMsg.className = 'sx-checkout__coupon-msg'
     errEl.textContent = ''
-    el.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-      '[data-sx-checkout-full-name], [data-sx-checkout-address1], [data-sx-checkout-address2], [data-sx-checkout-city], [data-sx-checkout-postal], [data-sx-checkout-dob], [data-sx-checkout-pan], [data-sx-checkout-upi], [data-sx-checkout-phone], [data-sx-checkout-card-name], [data-sx-checkout-cc-number], [data-sx-checkout-cc-exp], [data-sx-checkout-cvc]',
+    el.querySelectorAll<HTMLInputElement>(
+      '[data-sx-checkout-full-name], [data-sx-checkout-address1], [data-sx-checkout-address2], [data-sx-checkout-city], [data-sx-checkout-postal]',
     ).forEach((n) => {
       n.value = ''
     })
@@ -446,25 +390,28 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     const state = el.querySelector<HTMLSelectElement>('[data-sx-checkout-state]')
     if (country) country.value = 'India'
     if (state) state.value = ''
-    const dob = el.querySelector<HTMLInputElement>('[data-sx-checkout-dob]')
-    if (dob) dob.value = ''
-    planEl.textContent = planFullLabel(plan)
+    addingAddress = false
+    selectedAddressId = ''
+    addrErr.textContent = ''
+    showAddressStep()
     donePlan.textContent = `${planFullLabel(plan)} is active`
-    setMethod('upi', { scroll: false })
     refreshAmounts()
-    // Learn whether Razorpay is live; until then the demo fields stay as they were.
+    // Learn whether Razorpay is live before Pay opens its window.
     void fetchGatewayInfo().then((info) => {
       gateway = info
       applyGateway()
     })
     showPay()
-    payView.scrollTop = 0
+    showStep('address')
+    syncTheme()
+    syncFootInset()
+    payScroll.scrollTop = 0
     el.scrollTop = 0
     el.hidden = false
     document.body.classList.add('sx-checkout-open')
     // Ensure the order summary / billing section is the first thing visible.
     window.requestAnimationFrame(() => {
-      payView.scrollTop = 0
+      payScroll.scrollTop = 0
       el.scrollTop = 0
     })
   }
@@ -474,6 +421,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     el.hidden = true
     document.body.classList.remove('sx-checkout-open')
     showPay()
+    showStep('address')
     if (wasCompleted) opts.onDismissAfterComplete?.()
   }
 
@@ -497,7 +445,6 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
 
   function finish(paidWith: CheckoutPaymentMethod) {
     if (submitting) return
-    method = paidWith
     const order = buildOrder()
     const complete = () => {
       completed = true
@@ -547,6 +494,25 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     refreshAmounts()
   }
 
+  function addressPreview(saved: {
+    name: string
+    line1: string
+    line2: string
+    city: string
+    region: string
+    postalCode: string
+    country: string
+    address: string
+  }): string {
+    const street = [saved.line1, saved.line2].map((part) => part.trim()).filter(Boolean).join(', ')
+    const regionPin = [saved.region, saved.postalCode].map((part) => part.trim()).filter(Boolean).join(' ')
+    const place = [saved.city.trim(), regionPin].filter(Boolean).join(', ')
+    const last = [place, saved.country.trim()].filter(Boolean).join(', ')
+    const lines = [saved.name.trim(), street, last].filter(Boolean)
+    if (lines.length < 2 && saved.address.trim()) lines.push(saved.address.trim())
+    return lines.slice(0, 3).join('\n')
+  }
+
   function requireBilling(): string | null {
     const fullName = el.querySelector<HTMLInputElement>('[data-sx-checkout-full-name]')?.value.trim() ?? ''
     const address1 = el.querySelector<HTMLInputElement>('[data-sx-checkout-address1]')?.value.trim() ?? ''
@@ -555,78 +521,138 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     const postal = el.querySelector<HTMLInputElement>('[data-sx-checkout-postal]')?.value.trim() ?? ''
     if (!fullName) return 'Enter your full name.'
     if (!address1) return 'Enter address line 1.'
+    if (!postal) return 'Enter your PIN code.'
     if (!city) return 'Enter your city.'
-    if (!state) return 'Select a state / region.'
-    if (!postal) return 'Enter ZIP / postal code.'
+    if (!state) return 'Select a state.'
     return null
   }
 
-  function formatCardNumber(raw: string): string {
-    const digits = raw.replace(/\D/g, '').slice(0, 16)
-    return digits.replace(/(\d{4})(?=\d)/g, '$1 ').trim()
+  function checkoutEmail(): string {
+    return getAuthUser()?.email ?? ''
   }
 
-  function formatExpiry(raw: string): string {
-    const digits = raw.replace(/\D/g, '').slice(0, 4)
-    if (digits.length <= 2) return digits
-    return `${digits.slice(0, 2)}/${digits.slice(2)}`
+  function savedAddresses(): LocalBillingAddress[] {
+    return readLocalBillingAddresses(checkoutEmail())
   }
 
-  function submitPay() {
-    const billingErr = requireBilling()
-    if (billingErr) {
-      errEl.textContent = billingErr
+  function readFormAddress() {
+    return {
+      name: el.querySelector<HTMLInputElement>('[data-sx-checkout-full-name]')?.value.trim() ?? '',
+      line1: el.querySelector<HTMLInputElement>('[data-sx-checkout-address1]')?.value.trim() ?? '',
+      line2: el.querySelector<HTMLInputElement>('[data-sx-checkout-address2]')?.value.trim() ?? '',
+      city: el.querySelector<HTMLInputElement>('[data-sx-checkout-city]')?.value.trim() ?? '',
+      region: el.querySelector<HTMLSelectElement>('[data-sx-checkout-state]')?.value ?? '',
+      postalCode: el.querySelector<HTMLInputElement>('[data-sx-checkout-postal]')?.value.trim() ?? '',
+      country: el.querySelector<HTMLSelectElement>('[data-sx-checkout-country]')?.value ?? '',
+    }
+  }
+
+  function renderSavedAddresses(list: LocalBillingAddress[]) {
+    addrList.replaceChildren()
+    if (!selectedAddressId || !list.some((row) => row.id === selectedAddressId)) {
+      selectedAddressId = list[0]?.id ?? ''
+    }
+    list.forEach((row) => {
+      const choice = document.createElement('label')
+      choice.className = 'sx-checkout__addr-choice'
+      const input = document.createElement('input')
+      input.type = 'radio'
+      input.name = 'sx-checkout-address'
+      input.value = row.id
+      input.checked = row.id === selectedAddressId
+      if (input.checked) choice.classList.add('is-selected')
+      const text = document.createElement('span')
+      text.textContent = addressPreview(row)
+      choice.append(input, text)
+      addrList.append(choice)
+    })
+  }
+
+  function showAddressStep() {
+    const list = savedAddresses()
+    const form = el.querySelector<HTMLElement>('[data-sx-checkout-addr-form]')
+    const showForm = addingAddress || list.length === 0
+    addrErr.textContent = ''
+    if (!showForm) {
+      addrLead.hidden = false
+      addrLead.textContent = 'Confirm this billing address, or add another.'
+      renderSavedAddresses(list)
+      addrList.hidden = false
+      if (form) form.hidden = true
+      confirmLabel.textContent = 'Confirm and continue'
+      addBtn.hidden = false
+      addBtn.textContent = 'Add another address'
       return
     }
+    addrList.hidden = true
+    addrList.replaceChildren()
+    if (form) form.hidden = false
+    addrLead.hidden = false
+    addrLead.textContent = list.length
+      ? 'Add another billing address. It is saved under Billing information.'
+      : 'Add a billing address. It is saved under Billing information.'
+    confirmLabel.textContent = list.length ? 'Save and continue' : 'Continue to payment'
+    addBtn.hidden = list.length === 0
+    addBtn.textContent = 'Use saved address'
+  }
 
-    if (gateway?.razorpay) {
-      errEl.textContent = ''
-      finish('card')
+  function confirmAddress() {
+    addrErr.textContent = ''
+    const email = checkoutEmail()
+    const form = el.querySelector<HTMLElement>('[data-sx-checkout-addr-form]')
+    if (form && !form.hidden) {
+      const billingErr = requireBilling()
+      if (billingErr) {
+        addrErr.textContent = billingErr
+        return
+      }
+      if (!email) {
+        addrErr.textContent = 'Sign in to save a billing address.'
+        return
+      }
+      const saved = addCheckoutBillingAddress(email, readFormAddress())
+      if (!saved) {
+        addrErr.textContent = 'Could not save this address.'
+        return
+      }
+      selectedAddressId = saved.id
+      addingAddress = false
+      recapEl.textContent = addressPreview(saved)
+      showStep('payment')
       return
     }
-
-    if (method === 'upi') {
-      const pan = el.querySelector<HTMLInputElement>('[data-sx-checkout-pan]')?.value.trim() ?? ''
-      const upi = el.querySelector<HTMLInputElement>('[data-sx-checkout-upi]')?.value.trim() ?? ''
-      const phone = phoneInput.value.trim()
-      const dob = el.querySelector<HTMLInputElement>('[data-sx-checkout-dob]')?.value ?? ''
-      if (!dob) {
-        errEl.textContent = 'Enter your date of birth for UPI.'
-        return
-      }
-      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(pan)) {
-        errEl.textContent = 'Enter a valid PAN (e.g. ABCDE1234F).'
-        return
-      }
-      if (!upi.includes('@')) {
-        errEl.textContent = 'Enter a valid UPI ID (name@bank).'
-        return
-      }
-      if (phone.replace(/\D/g, '').length < 10) {
-        errEl.textContent = 'Enter a valid phone number.'
-        return
-      }
-      errEl.textContent = ''
-      finish('upi')
+    const checked = addrList.querySelector<HTMLInputElement>('input[name="sx-checkout-address"]:checked')
+    const id = checked?.value || selectedAddressId
+    const chosen = savedAddresses().find((row) => row.id === id)
+    if (!chosen) {
+      addrErr.textContent = 'Confirm a billing address to continue.'
       return
     }
+    selectedAddressId = chosen.id
+    if (email) useBillingAddress(email, chosen.id)
+    recapEl.textContent = addressPreview(chosen)
+    showStep('payment')
+  }
 
-    if (method === 'card') {
-      const name = el.querySelector<HTMLInputElement>('[data-sx-checkout-card-name]')?.value.trim() ?? ''
-      const number = (el.querySelector<HTMLInputElement>('[data-sx-checkout-cc-number]')?.value ?? '').replace(/\s/g, '')
-      const expiry = el.querySelector<HTMLInputElement>('[data-sx-checkout-cc-exp]')?.value ?? ''
-      const cvc = el.querySelector<HTMLInputElement>('[data-sx-checkout-cvc]')?.value ?? ''
-      if (!name || number.length < 13 || !/^\d{2}\/\d{2}$/.test(expiry) || cvc.length < 3) {
-        errEl.textContent = 'Check your card details and try again.'
-        return
-      }
-      errEl.textContent = ''
-      finish('card')
-      return
-    }
-
+  async function submitPay() {
+    if (submitting) return
+    if (paymentPane.hidden) return
+    submitting = true
+    submitBtn.disabled = true
     errEl.textContent = ''
-    finish('paypal')
+    if (!gateway) {
+      gateway = await fetchGatewayInfo()
+      applyGateway()
+    }
+    if (!gateway?.razorpay) {
+      submitting = false
+      submitBtn.disabled = false
+      errEl.textContent = 'Online payments are not available right now. You have not been charged.'
+      return
+    }
+    submitting = false
+    submitBtn.disabled = false
+    finish('card')
   }
 
   const onClick = (e: MouseEvent) => {
@@ -640,18 +666,33 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
       applyCoupon()
       return
     }
-    if (t.closest('[data-sx-checkout-phone-add]')) {
-      phoneInput.focus()
+    if (t.closest('[data-sx-checkout-confirm]')) {
+      confirmAddress()
       return
     }
-    const methodBtn = t.closest<HTMLButtonElement>('[data-sx-checkout-method]')
-    if (methodBtn) {
-      const m = methodBtn.getAttribute('data-sx-checkout-method') as CheckoutPaymentMethod | null
-      if (m) setMethod(m, { scroll: true })
+    if (t.closest('[data-sx-checkout-add]')) {
+      const form = el.querySelector<HTMLElement>('[data-sx-checkout-addr-form]')
+      addingAddress = Boolean(form?.hidden)
+      if (addingAddress) {
+        el.querySelectorAll<HTMLInputElement>(
+          '[data-sx-checkout-full-name], [data-sx-checkout-address1], [data-sx-checkout-address2], [data-sx-checkout-city], [data-sx-checkout-postal]',
+        ).forEach((n) => {
+          n.value = ''
+        })
+        const state = el.querySelector<HTMLSelectElement>('[data-sx-checkout-state]')
+        if (state) state.value = ''
+      }
+      showAddressStep()
+      return
+    }
+    if (t.closest('[data-sx-checkout-back]')) {
+      addingAddress = false
+      showAddressStep()
+      showStep('address')
       return
     }
     if (t.closest('[data-sx-checkout-submit]')) {
-      submitPay()
+      void submitPay()
       return
     }
     if (t.closest('[data-sx-checkout-finish]')) {
@@ -673,16 +714,18 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     }
   }
 
-  const onInput = (e: Event) => {
-    const input = e.target as HTMLInputElement
-    if (input.matches('[data-sx-checkout-cc-number]')) input.value = formatCardNumber(input.value)
-    if (input.matches('[data-sx-checkout-cc-exp]')) input.value = formatExpiry(input.value)
-    if (input.matches('[data-sx-checkout-pan]')) input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10)
+  const onAddressPick = (event: Event) => {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement) || input.name !== 'sx-checkout-address') return
+    selectedAddressId = input.value
+    addrList.querySelectorAll<HTMLElement>('.sx-checkout__addr-choice').forEach((choice) => {
+      choice.classList.toggle('is-selected', choice.querySelector('input')?.checked === true)
+    })
   }
 
   el.addEventListener('click', onClick)
   el.addEventListener('keydown', onKeydown)
-  el.addEventListener('input', onInput)
+  addrList.addEventListener('change', onAddressPick)
   couponInput.addEventListener('keydown', onCouponKey)
   document.body.append(el)
 
@@ -691,10 +734,12 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     open,
     close,
     dispose: () => {
+      themeObs.disconnect()
+      footObs.disconnect()
       document.body.classList.remove('sx-checkout-open')
       el.removeEventListener('click', onClick)
       el.removeEventListener('keydown', onKeydown)
-      el.removeEventListener('input', onInput)
+      addrList.removeEventListener('change', onAddressPick)
       couponInput.removeEventListener('keydown', onCouponKey)
       el.remove()
     },

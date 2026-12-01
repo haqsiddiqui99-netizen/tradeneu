@@ -23,6 +23,21 @@ export type BillingSubscription = {
   updatedAt: number
   pausedAt?: number | null
   canceledAt?: number | null
+  /** Paid access continues until this timestamp while status is paused. */
+  accessUntil?: number | null
+  /** When a timed pause turns the plan back on. Null means resume by hand. */
+  resumeAt?: number | null
+  /** Renewal is off; access lasts until currentPeriodEnd, then the plan ends. */
+  cancelAtPeriodEnd?: boolean
+  cancelRequestedAt?: number | null
+}
+
+/** Plan the subscription currently grants. Paused keeps access until accessUntil. */
+export function entitledPlanFromSubscription(sub: BillingSubscription | null | undefined): AccountTierValue {
+  if (!sub || (sub.plan !== 'pro' && sub.plan !== 'intermediate')) return 'free'
+  if (sub.status === 'active') return sub.plan
+  if (sub.status === 'paused' && typeof sub.accessUntil === 'number' && Date.now() < sub.accessUntil) return sub.plan
+  return 'free'
 }
 
 export type BillingTransaction = {
@@ -269,8 +284,7 @@ export async function syncAccountTierFromServer(): Promise<AccountTierValue | nu
     } else if (res.ok) {
       const body = (await res.json()) as { ok?: boolean; subscription?: BillingSubscription | null }
       if (body.ok !== true) return null
-      const sub = body.subscription
-      tier = sub && sub.status === 'active' && (sub.plan === 'pro' || sub.plan === 'intermediate') ? sub.plan : 'free'
+      tier = entitledPlanFromSubscription(body.subscription)
     } else {
       return null
     }
@@ -292,8 +306,11 @@ export async function changeBillingCycle(
   return postBillingAction('/api/billing/change-cycle', { cycle })
 }
 
-export async function pauseBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
-  return postBillingAction('/api/billing/pause')
+/** `months` is 1, 2 or 3 for an automatic resume, or null to pause until resumed by hand. */
+export async function pauseBillingSubscription(
+  months: number | null,
+): Promise<ActionResult<{ subscription: BillingSubscription }>> {
+  return postBillingAction('/api/billing/pause', { months })
 }
 
 export async function resumeBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
@@ -302,6 +319,11 @@ export async function resumeBillingSubscription(): Promise<ActionResult<{ subscr
 
 export async function cancelBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
   return postBillingAction('/api/billing/cancel')
+}
+
+/** Undoes an end-of-period cancellation so the plan renews again. */
+export async function keepBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
+  return postBillingAction('/api/billing/keep')
 }
 
 export async function saveBillingAddress(

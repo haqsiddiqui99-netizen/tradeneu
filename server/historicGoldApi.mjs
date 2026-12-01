@@ -45,6 +45,7 @@ import { mountGoogleAuthRoutes } from './auth/googleOAuth.mjs'
 import { mountAdminRoutes } from './admin/adminRoutes.mjs'
 import { mountBillingRoutes } from './billing/billingRoutes.mjs'
 import { mountFeedbackRoutes } from './feedback/feedbackRoutes.mjs'
+import { mountDemoRoutes } from './demo/demoRoutes.mjs'
 import { parseAdminEmails } from './auth/adminAccess.mjs'
 import { mountTelemetryRoutes } from './telemetry/telemetryRoutes.mjs'
 import { mountGuestRoutes } from './guest/guestRoutes.mjs'
@@ -128,6 +129,9 @@ applyProductionDataDefaults()
 initMarketBarsDiskCache(DATA_DIR)
 
 const app = express()
+// Railway terminates TLS in front of this process. Trust that one hop so the
+// public Host is tradeneu.com / www.tradeneu.com, not the internal proxy host.
+app.set('trust proxy', 1)
 
 // Bar JSON and the TradingView bundles shrink ~4-6x; brotli when the browser accepts it, else gzip.
 app.use(compression({ threshold: 1024 }))
@@ -148,10 +152,19 @@ app.get('/health', (_req, res) => {
   res.status(200).json({ ok: true, service: 'tradeneu' })
 })
 
+function publicHost(req) {
+  const forwarded = req.get('x-forwarded-host')
+  const raw = String(forwarded || req.hostname || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  return raw.replace(/:\d+$/, '').replace(/\.$/, '')
+}
+
 // One public host for search engines: the bare domain permanently redirects to www.
 app.use((req, res, next) => {
-  if ((req.method === 'GET' || req.method === 'HEAD') && req.hostname === 'tradeneu.com') {
-    res.redirect(301, `https://www.tradeneu.com${req.originalUrl}`)
+  if ((req.method === 'GET' || req.method === 'HEAD') && publicHost(req) === 'tradeneu.com') {
+    res.redirect(301, `https://www.tradeneu.com${req.originalUrl || '/'}`)
     return
   }
   next()
@@ -220,6 +233,7 @@ mountGuestRoutes(app, { dataDir: DATA_DIR })
 mountBillingRoutes(app, { dataDir: DATA_DIR })
 mountAdminRoutes(app, { dataDir: DATA_DIR })
 mountFeedbackRoutes(app, { dataDir: DATA_DIR })
+mountDemoRoutes(app)
 mountStrategyAiRoutes(app)
 const authStorage = authStorageStatus()
 if (authStorage.ready) {

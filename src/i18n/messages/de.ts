@@ -308,7 +308,7 @@ export const de: MessageDict = {
   'kpi.replayedTimeHint': 'Historische Abdeckung',
   'kpi.replayedTimeAbout': 'Über abgespielte Zeit',
   'kpi.netPnl': 'Netto-P&L',
-  'kpi.netPnlHint': 'Backtest-Ergebnisse',
+  'kpi.netPnlHint': 'Geschlossene Trades',
   'kpi.netPnlAbout': 'Über Netto-P&L',
   'kpi.winRate': 'Trefferquote',
   'kpi.winRateHint': 'Edge geschlossener Trades',
@@ -323,8 +323,7 @@ export const de: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'Die geladene Markthistorie ist {multiplier}× länger als die Zeit, die du tatsächlich damit geübt hast.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo':
-    'Netto-Gewinn oder -Verlust aus deinen Backtest-Ergebnissen über die Sitzungen dieses Zeitraums.',
+  'kpi.pnlInfo': 'Nettogewinn oder -verlust aus geschlossenen Trades in diesem Zeitraum.',
   'kpi.winRateHintValue': '{wins}G / {losses}V von {total}',
   'kpi.winRateInfo': 'Anteil deiner geschlossenen Journal-Trades, die im Gewinn endeten.',
 

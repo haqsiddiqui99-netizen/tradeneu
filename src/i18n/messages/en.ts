@@ -356,7 +356,7 @@ export const en = {
   'kpi.replayedTimeHint': 'Historical coverage',
   'kpi.replayedTimeAbout': 'About replayed time',
   'kpi.netPnl': 'Net P&L',
-  'kpi.netPnlHint': 'Backtest results',
+  'kpi.netPnlHint': 'Closed trades',
   'kpi.netPnlAbout': 'About net P&L',
   'kpi.winRate': 'Win rate',
   'kpi.winRateHint': 'Closed trade edge',
@@ -372,7 +372,7 @@ export const en = {
   'kpi.replayedInfoMultiplier':
     'The market history you loaded is {multiplier}× longer than the actual time you spent practicing on it.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo': 'Net profit or loss from your backtest results across sessions in this range.',
+  'kpi.pnlInfo': 'Net profit or loss from closed replay trades in this range.',
   'kpi.winRateHintValue': '{wins}W / {losses}L on {total}',
   'kpi.winRateInfo': 'Share of your closed journal trades that ended as wins.',
 
@@ -1704,6 +1704,10 @@ export const en = {
   'billing.pay.saved': 'Saved on this device',
   'billing.pay.notSet': 'Not set up yet',
   'billing.pay.due': 'Due today',
+  'billing.pay.upgradeTotal': 'Upgrade total',
+  'billing.pay.checkoutCta': 'Continue to checkout',
+  'billing.pay.checkoutLead': 'Nothing is charged on this page. Checkout is the same window as Upgrade to Ultra or Premium, and the total includes GST.',
+  'billing.pay.gstIncluded': 'Includes GST 18%',
   'billing.pay.orderTitle': 'Order summary',
   'billing.pay.subtotal': 'Subtotal',
   'billing.pay.gst': 'GST 18%',

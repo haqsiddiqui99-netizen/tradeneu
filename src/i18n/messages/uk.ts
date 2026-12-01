@@ -308,7 +308,7 @@ export const uk: MessageDict = {
   'kpi.replayedTimeHint': 'Історичне покриття',
   'kpi.replayedTimeAbout': 'Про відтворений час',
   'kpi.netPnl': 'Чистий P&L',
-  'kpi.netPnlHint': 'Результати бектесту',
+  'kpi.netPnlHint': 'Закриті угоди',
   'kpi.netPnlAbout': 'Про чистий P&L',
   'kpi.winRate': 'Частка виграшів',
   'kpi.winRateHint': 'Перевага за закритими угодами',
@@ -323,8 +323,7 @@ export const uk: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'Завантажена історія ринку в {multiplier}× довша за фактичний час, який ви витратили на практику.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo':
-    'Чистий прибуток або збиток за результатами бектестів у сесіях цього діапазону.',
+  'kpi.pnlInfo': 'Чистий прибуток або збиток за закритими угодами в цьому діапазоні.',
   'kpi.winRateHintValue': '{wins}П / {losses}З із {total}',
   'kpi.winRateInfo': 'Частка закритих угод у журналі, що завершилися прибутком.',
 

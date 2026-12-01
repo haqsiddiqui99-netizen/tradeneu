@@ -4,7 +4,9 @@ import { resolveAppPath } from '../appPaths'
 import {
   cancelBillingSubscription,
   changeBillingCycle,
+  entitledPlanFromSubscription,
   fetchMyBilling,
+  keepBillingSubscription,
   pauseBillingSubscription,
   recordCheckoutComplete,
   resumeBillingSubscription,
@@ -369,6 +371,32 @@ export type AccountPageHandle = {
   showTab: (tab: AccountTabKey) => void
 }
 
+const acctChevronDown = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`
+const acctChevronUp = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`
+
+/** Custom list for a native select, matching the language menu on this page. */
+function acctPick(labelId: string, selectHtml: string): string {
+  return `<div class="sx-acct-pick" data-sx-acct-pick>
+    ${selectHtml}
+    <button type="button" class="sx-acct-pick__trigger" data-sx-acct-pick-trigger aria-labelledby="${labelId}" aria-haspopup="listbox" aria-expanded="false">
+      <span data-sx-acct-pick-value></span>
+      ${acctChevronDown}
+    </button>
+    <div class="sx-acct-pick__menu" data-sx-acct-pick-menu hidden role="listbox" aria-labelledby="${labelId}"></div>
+  </div>`
+}
+
+/** Number field with the app stepper instead of the browser's up/down arrows. */
+function acctStepper(label: string, inputHtml: string): string {
+  return `<div class="sx-acct-stepper">
+    ${inputHtml}
+    <span class="sx-acct-stepper__btns">
+      <button type="button" data-sx-acct-step="up" aria-label="Increase ${label}" tabindex="-1">${acctChevronUp}</button>
+      <button type="button" data-sx-acct-step="down" aria-label="Decrease ${label}" tabindex="-1">${acctChevronDown}</button>
+    </span>
+  </div>`
+}
+
 export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOptions): AccountPageHandle {
   root.replaceChildren()
 
@@ -469,10 +497,13 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
             <p class="sx-acct-saved" data-sx-acct-email-msg aria-live="polite"></p>
             <div class="sx-acct-account-foot">
               <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-timezone" data-i18n="acct.regional.timezone">${te('acct.regional.timezone')}</label>
-                <select id="sx-acct-timezone" class="sx-acct-select" data-sx-acct-timezone>
+                <label class="sx-acct-label" id="sx-acct-timezone-label" for="sx-acct-timezone" data-i18n="acct.regional.timezone">${te('acct.regional.timezone')}</label>
+                ${acctPick(
+                  'sx-acct-timezone-label',
+                  `<select id="sx-acct-timezone" class="sx-acct-select" data-sx-acct-timezone hidden>
                   ${SETTINGS_TIMEZONE_OPTIONS.map((z) => `<option value="${z.id}">${escapeHtml(z.label)}</option>`).join('')}
-                </select>
+                </select>`,
+                )}
               </div>
               <div class="sx-acct-field">
                 <span class="sx-acct-label" id="sx-acct-locale-label" data-i18n="acct.regional.language">${te('acct.regional.language')}</span>
@@ -617,7 +648,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
                   </button>
                   <button type="button" role="menuitem" class="sx-acct-manage__item sx-acct-manage__item--danger" data-sx-acct-manage-item="cancel">
                     <i class="fa-regular fa-circle-xmark" aria-hidden="true"></i>
-                    <span><strong>Cancel subscription</strong><em>End renewals at period end</em></span>
+                    <span><strong data-sx-acct-manage-cancel-title>Cancel subscription</strong><em data-sx-acct-manage-cancel-sub>End renewals at period end</em></span>
                   </button>
                 </div>
               </div>
@@ -647,7 +678,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
                 ${
                   tier === 'free'
                     ? '<button type="button" class="sx-acct-btn" disabled>Included with your account</button>'
-                    : '<button type="button" class="sx-acct-btn" data-sx-acct-manage-plan>Switch to Basic</button>'
+                    : '<button type="button" class="sx-acct-btn" data-sx-acct-switch-basic>Switch to Basic</button>'
                 }
               </article>
 
@@ -736,17 +767,25 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
             <div class="sx-acct-fields sx-acct-fields--3">
               <div class="sx-acct-field">
                 <label class="sx-acct-label" for="sx-acct-balance">Default account balance</label>
-                <input id="sx-acct-balance" class="sx-acct-input" type="number" min="1000" max="10000000" step="1000" value="${readDefaultSessionBalance()}" data-sx-acct-balance />
+                ${acctStepper(
+                  'default account balance',
+                  `<input id="sx-acct-balance" class="sx-acct-input" type="number" min="1000" max="10000000" step="1000" value="${readDefaultSessionBalance()}" data-sx-acct-balance />`,
+                )}
               </div>
               <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-interval">Default timeframe</label>
-                <select id="sx-acct-interval" class="sx-acct-select" data-sx-acct-interval>
+                <label class="sx-acct-label" id="sx-acct-interval-label" for="sx-acct-interval">Default timeframe</label>
+                ${acctPick(
+                  'sx-acct-interval-label',
+                  `<select id="sx-acct-interval" class="sx-acct-select" data-sx-acct-interval hidden>
                   ${SETTINGS_INTERVAL_OPTIONS.map((p) => `<option value="${p}"${p === defaultInterval ? ' selected' : ''}>${p}</option>`).join('')}
-                </select>
+                </select>`,
+                )}
               </div>
               <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-strategy">Default strategy</label>
-                <select id="sx-acct-strategy" class="sx-acct-select" data-sx-acct-strategy>
+                <label class="sx-acct-label" id="sx-acct-strategy-label" for="sx-acct-strategy">Default strategy</label>
+                ${acctPick(
+                  'sx-acct-strategy-label',
+                  `<select id="sx-acct-strategy" class="sx-acct-select" data-sx-acct-strategy hidden>
                   <option value="">No strategy preselected</option>
                   ${strategies
                     .map(
@@ -754,7 +793,8 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
                         `<option value="${escapeAttr(s.id)}"${s.id === defaultStrategyId ? ' selected' : ''}>${escapeHtml(strategySelectLabel(s))}</option>`,
                     )
                     .join('')}
-                </select>
+                </select>`,
+                )}
               </div>
             </div>
             <label class="sx-acct-toggle" for="sx-acct-confirm-close">
@@ -780,18 +820,27 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
             <div class="sx-acct-fields">
               <div class="sx-acct-field">
                 <label class="sx-acct-label" for="sx-acct-commission">Commission per trade (USD)</label>
-                <input id="sx-acct-commission" class="sx-acct-input" type="number" min="0" max="1000" step="0.5" value="${readDefaultCommission()}" data-sx-acct-commission />
+                ${acctStepper(
+                  'commission',
+                  `<input id="sx-acct-commission" class="sx-acct-input" type="number" min="0" max="1000" step="0.5" value="${readDefaultCommission()}" data-sx-acct-commission />`,
+                )}
               </div>
               <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-slippage-mode">Spread / slippage</label>
-                <select id="sx-acct-slippage-mode" class="sx-acct-select" data-sx-acct-slippage-mode>
+                <label class="sx-acct-label" id="sx-acct-slippage-label" for="sx-acct-slippage-mode">Spread / slippage</label>
+                ${acctPick(
+                  'sx-acct-slippage-label',
+                  `<select id="sx-acct-slippage-mode" class="sx-acct-select" data-sx-acct-slippage-mode hidden>
                   <option value="auto"${slippageMode === 'auto' ? ' selected' : ''}>Automatic per symbol</option>
                   <option value="fixed"${slippageMode === 'fixed' ? ' selected' : ''}>Fixed for all symbols</option>
-                </select>
+                </select>`,
+                )}
               </div>
               <div class="sx-acct-field" data-sx-acct-slippage-fixed-field ${slippageMode === 'fixed' ? '' : 'hidden'}>
                 <label class="sx-acct-label" for="sx-acct-slippage-fixed">Fixed slippage (price units)</label>
-                <input id="sx-acct-slippage-fixed" class="sx-acct-input" type="number" min="0" max="100" step="0.0001" value="${readFixedSlippage()}" data-sx-acct-slippage-fixed />
+                ${acctStepper(
+                  'fixed slippage',
+                  `<input id="sx-acct-slippage-fixed" class="sx-acct-input" type="number" min="0" max="100" step="0.0001" value="${readFixedSlippage()}" data-sx-acct-slippage-fixed />`,
+                )}
               </div>
             </div>
             <div class="sx-acct-actions">
@@ -921,8 +970,19 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
   const onBack = () => opts.onBack?.()
   q('[data-sx-acct-back]')?.addEventListener('click', onBack)
 
-  const onManagePlan = () => opts.onOpenSubscription?.()
-  shell.querySelectorAll('[data-sx-acct-manage-plan]').forEach((b) => b.addEventListener('click', onManagePlan))
+  shell.querySelectorAll('[data-sx-acct-manage-plan]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const trigger = shell.querySelector<HTMLButtonElement>('#sx-acct-manage-trigger')
+      const menu = shell.querySelector<HTMLElement>('#sx-acct-manage-menu')
+      if (!trigger || !menu) return
+      menu.hidden = false
+      trigger.setAttribute('aria-expanded', 'true')
+      trigger.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  })
+  shell.querySelector('[data-sx-acct-switch-basic]')?.addEventListener('click', () => openCancelPanel())
 
   /* ——— Subscription tab: pricing switcher, checkout and invoices ——— */
   let cycle: BillingCycle = 'monthly'
@@ -949,7 +1009,14 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
   shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-cycle]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.getAttribute('data-sx-acct-cycle')
-      if (isBillingCycle(next)) applyCycle(next)
+      if (!isBillingCycle(next)) return
+      const sub = latestBilling?.subscription ?? null
+      const billingOpen = shell.querySelector('[data-sx-acct-manage-panel]:not([hidden]) [data-sx-acct-panel-cycle]')
+      if (billingOpen && sub && isBillingCycle(sub.cycle)) {
+        applyCycle(sub.cycle)
+        return
+      }
+      applyCycle(next)
     })
   })
   applyCycle('monthly')
@@ -1001,7 +1068,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       const kind = btn.getAttribute('data-sx-acct-manage-item')
       closeManageMenu()
       if (kind === 'billing') openBillingCyclePanel()
-      else if (kind === 'history') q('[data-sx-acct-billing-card]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      else if (kind === 'history') openHistoryPanel()
       else if (kind === 'address') openAddressPanel()
       else if (kind === 'pause') openPausePanel()
       else if (kind === 'cancel') openCancelPanel()
@@ -1044,6 +1111,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     latestBilling = data
     const sub = data?.subscription ?? null
     const noSub = tier === 'free' ? 'No subscription' : 'Not recorded'
+    if (sub && isBillingCycle(sub.cycle)) applyCycle(sub.cycle)
     setPlanStat('cycle', sub ? CYCLE_LABELS[sub.cycle] : tier === 'free' ? '—' : 'Monthly')
     setPlanStat('renews', sub ? formatDate(sub.currentPeriodEnd) : '—')
     setPlanStat('status', sub ? sub.status.charAt(0).toUpperCase() + sub.status.slice(1) : noSub)
@@ -1052,12 +1120,31 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     // paused, so the entry point to get out of the state is the same one
     // that got you into it.
     const paused = sub?.status === 'paused'
+    const canceling = sub?.status === 'active' && sub.cancelAtPeriodEnd === true
     const pauseTitle = q<HTMLElement>('[data-sx-acct-manage-pause-title]')
     const pauseSub = q<HTMLElement>('[data-sx-acct-manage-pause-sub]')
     const pauseIco = q<HTMLElement>('[data-sx-acct-manage-pause-ico]')
     if (pauseTitle) pauseTitle.textContent = paused ? 'Resume subscription' : 'Pause subscription'
-    if (pauseSub) pauseSub.textContent = paused ? 'Restart billing and access' : 'Temporarily stop billing'
+    if (pauseSub) {
+      pauseSub.textContent = paused
+        ? sub?.resumeAt
+          ? `Billing restarts ${formatDate(sub.resumeAt)}`
+          : 'Billing is off until you resume'
+        : 'Temporarily stop billing'
+    }
     if (pauseIco) pauseIco.className = paused ? 'fa-solid fa-play' : 'fa-solid fa-pause'
+    const cancelTitle = q<HTMLElement>('[data-sx-acct-manage-cancel-title]')
+    const cancelSub = q<HTMLElement>('[data-sx-acct-manage-cancel-sub]')
+    if (cancelTitle) cancelTitle.textContent = canceling ? 'Undo cancellation' : 'Cancel subscription'
+    if (cancelSub) {
+      cancelSub.textContent = canceling && sub ? `Access until ${formatDate(sub.currentPeriodEnd)}` : 'End renewals at period end'
+    }
+    if (sub?.status === 'active' && sub.cancelAtPeriodEnd) {
+      setPlanStat('status', `Ends ${formatDate(sub.currentPeriodEnd)}`)
+    } else if (sub?.status === 'paused') {
+      const until = sub.accessUntil && Date.now() < sub.accessUntil ? ` · until ${formatDate(sub.accessUntil)}` : ''
+      setPlanStat('status', `Paused${until}`)
+    }
 
     if (!billingHost) return
 
@@ -1066,7 +1153,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
           <div><dt>Subscription</dt><dd>${escapeHtml(PLAN_NAMES[sub.plan])}</dd></div>
           <div><dt>Billing cycle</dt><dd>${CYCLE_LABELS[sub.cycle]}</dd></div>
           <div><dt>Monthly value</dt><dd>${escapeHtml(formatAmount(sub.mrr))}</dd></div>
-          <div><dt>Next charge</dt><dd>${escapeHtml(formatDate(sub.currentPeriodEnd))}</dd></div>
+          <div><dt>${sub.cancelAtPeriodEnd ? 'Access until' : sub.status === 'paused' ? 'Paid through' : 'Next charge'}</dt><dd>${escapeHtml(formatDate(sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd))}</dd></div>
         </dl>`
       : ''
 
@@ -1150,20 +1237,30 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
 
   function openBillingCyclePanel() {
     const sub = latestBilling?.subscription ?? null
+    if (sub && isBillingCycle(sub.cycle)) applyCycle(sub.cycle)
     if (!sub || sub.status !== 'active') {
       openManagePanel('Billing option', upgradeHintPanel('View plans'))
       wirePanelScrollToPlans()
       return
     }
     const others = BILLING_CYCLES.filter((c) => c !== sub.cycle)
+    const cycleRank = (c: BillingCycle) => (c === 'yearly' ? 2 : c === 'quarterly' ? 1 : 0)
+    const hasUpgrade = others.some((c) => cycleRank(c) > cycleRank(sub.cycle))
+    const lead = hasUpgrade
+      ? `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A longer cycle is charged today through checkout, the same way an upgrade is, and starts a fresh period. A shorter cycle switches today with no extra charge.`
+      : `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. Switching to a shorter cycle starts a fresh period today and is not charged.`
     const html = `
-      <p class="sx-acct-manage-panel__lead">You're on the ${escapeHtml(CYCLE_LABELS[sub.cycle])} cycle for ${escapeHtml(PLAN_NAMES[sub.plan])}. Switching starts a fresh period today.</p>
+      <p class="sx-acct-manage-panel__lead">${escapeHtml(lead)}</p>
       <div class="sx-acct-manage-panel__actions">
         ${others
-          .map(
-            (c) =>
-              `<button type="button" class="sx-acct-btn" data-sx-acct-panel-cycle="${c}">Switch to ${escapeHtml(CYCLE_LABELS[c])}</button>`,
-          )
+          .map((c) => {
+            const upgrade = cycleRank(c) > cycleRank(sub.cycle)
+            const price = PRICING[c][sub.plan].amount
+            const label = upgrade
+              ? `Switch to ${CYCLE_LABELS[c]} · $${price}`
+              : `Switch to ${CYCLE_LABELS[c]}`
+            return `<button type="button" class="sx-acct-btn${upgrade ? ' sx-acct-btn--primary' : ''}" data-sx-acct-panel-cycle="${c}">${escapeHtml(label)}</button>`
+          })
           .join('')}
       </div>
       <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>`
@@ -1173,12 +1270,22 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       btn.addEventListener('click', () => {
         const next = btn.getAttribute('data-sx-acct-panel-cycle')
         if (!isBillingCycle(next)) return
+        if (cycleRank(next) > cycleRank(sub.cycle)) {
+          closeManagePanel()
+          checkout.open(sub.plan, next)
+          return
+        }
         btn.disabled = true
         if (msg) msg.textContent = 'Updating…'
         void changeBillingCycle(next).then((result) => {
           if (!result.ok) {
             btn.disabled = false
-            if (msg) msg.textContent = 'Could not update your billing cycle. Try again.'
+            if (msg) {
+              msg.textContent =
+                result.error === 'payment_required'
+                  ? 'That cycle has to be paid through checkout.'
+                  : 'Could not update your billing cycle. Try again.'
+            }
             return
           }
           applyCycle(next)
@@ -1240,11 +1347,52 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     })
   }
 
+  function applySubscriptionResult(result: { ok: true; subscription: NonNullable<MyBilling['subscription']> } | { ok: false }) {
+    if (!result.ok) return false
+    const next = entitledPlanFromSubscription(result.subscription)
+    opts.writeTier?.(next)
+    void refreshBilling().then(() => {
+      closeManagePanel()
+      opts.onTierChange?.(next)
+    })
+    return true
+  }
+
+  function openHistoryPanel() {
+    const rows = latestBilling?.transactions ?? []
+    const html = rows.length
+      ? `<div class="sx-acct-tablewrap">
+          <table class="sx-acct-table">
+            <thead><tr><th scope="col">Date</th><th scope="col">Plan</th><th scope="col">Total</th><th scope="col">Invoice</th></tr></thead>
+            <tbody>
+              ${rows
+                .map(
+                  (t) => `<tr>
+                    <td>${escapeHtml(formatDate(t.ts))}</td>
+                    <td>${escapeHtml(PLAN_NAMES[t.plan])}</td>
+                    <td>${escapeHtml(formatAmount(t.total))}</td>
+                    <td><a href="/api/billing/invoices/${encodeURIComponent(t.id)}">PDF</a></td>
+                  </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>`
+      : `<div class="sx-acct-empty">
+          <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
+          <strong>No payments yet</strong>
+          <span>Invoices show up here as soon as your first upgrade goes through.</span>
+        </div>`
+    openManagePanel('Payment history', html)
+  }
+
   function openPausePanel() {
     const sub = latestBilling?.subscription ?? null
     if (sub?.status === 'paused') {
+      const accessLeft = sub.accessUntil && Date.now() < sub.accessUntil
+      const restart = sub.resumeAt ? ` Billing turns back on ${formatDate(sub.resumeAt)}.` : ' It stays paused until you resume.'
       const html = `
-        <p class="sx-acct-manage-panel__lead">${escapeHtml(PLAN_NAMES[sub.plan])} is paused. Resume to restore your sessions, indicators, and retention.</p>
+        <p class="sx-acct-manage-panel__lead">${escapeHtml(PLAN_NAMES[sub.plan])} is paused.${accessLeft ? ` You keep it until ${escapeHtml(formatDate(sub.accessUntil!))}, which is already paid.` : ' Billing is off, so the account is on Basic limits.'}${escapeHtml(restart)}</p>
         <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
         <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-resume>Resume subscription</button>`
       openManagePanel('Resume subscription', html)
@@ -1254,16 +1402,10 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
         btn.disabled = true
         if (msg) msg.textContent = 'Resuming…'
         void resumeBillingSubscription().then((result) => {
-          if (!result.ok) {
+          if (!applySubscriptionResult(result)) {
             btn.disabled = false
             if (msg) msg.textContent = 'Could not resume. Try again.'
-            return
           }
-          opts.writeTier?.(result.subscription.plan)
-          void refreshBilling().then(() => {
-            closeManagePanel()
-            opts.onTierChange?.(result.subscription.plan)
-          })
         })
       })
       return
@@ -1273,26 +1415,32 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       wirePanelScrollToPlans()
       return
     }
+    const until = formatDate(sub.currentPeriodEnd)
     const html = `
-      <p class="sx-acct-manage-panel__lead">Pause ${escapeHtml(PLAN_NAMES[sub.plan])}. You'll drop to the Basic plan until you resume — nothing here schedules a real recurring charge to stop.</p>
-      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-      <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause>Pause for now</button>`
+      <p class="sx-acct-manage-panel__lead">Pause ${escapeHtml(PLAN_NAMES[sub.plan])}. You keep it until ${escapeHtml(until)}, which is already paid. After that, billing stays off and the account moves to Basic limits.</p>
+      <div class="sx-acct-manage-panel__actions">
+        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="1">1 month</button>
+        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="2">2 months</button>
+        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="3">3 months</button>
+        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="0">Until I resume</button>
+      </div>
+      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>`
     openManagePanel('Pause subscription', html)
     const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-    managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-pause]')?.addEventListener('click', (e) => {
-      const btn = e.currentTarget as HTMLButtonElement
-      btn.disabled = true
-      if (msg) msg.textContent = 'Pausing…'
-      void pauseBillingSubscription().then((result) => {
-        if (!result.ok) {
-          btn.disabled = false
-          if (msg) msg.textContent = 'Could not pause. Try again.'
-          return
-        }
-        opts.writeTier?.('free')
-        void refreshBilling().then(() => {
-          closeManagePanel()
-          opts.onTierChange?.('free')
+    managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const months = Number(btn.getAttribute('data-sx-acct-panel-pause'))
+        managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((b) => {
+          b.disabled = true
+        })
+        if (msg) msg.textContent = 'Pausing…'
+        void pauseBillingSubscription(months > 0 ? months : null).then((result) => {
+          if (!applySubscriptionResult(result)) {
+            managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((b) => {
+              b.disabled = false
+            })
+            if (msg) msg.textContent = 'Could not pause. Try again.'
+          }
         })
       })
     })
@@ -1303,36 +1451,51 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     if (sub?.status === 'canceled') {
       openManagePanel(
         'Cancel subscription',
-        `<p class="sx-acct-hint">Your ${escapeHtml(PLAN_NAMES[sub.plan])} subscription was already canceled${sub.canceledAt ? ` on ${escapeHtml(formatDate(sub.canceledAt))}` : ''}.</p>`,
+        `<p class="sx-acct-hint">Your ${escapeHtml(PLAN_NAMES[sub.plan])} subscription ended${sub.canceledAt ? ` on ${escapeHtml(formatDate(sub.canceledAt))}` : ''}. Pick a plan below to subscribe again.</p>`,
       )
       return
     }
-    if (!sub) {
+    if (sub?.status === 'active' && sub.cancelAtPeriodEnd) {
+      const html = `
+        <p class="sx-acct-manage-panel__lead">Renewal is off. You keep ${escapeHtml(PLAN_NAMES[sub.plan])} until ${escapeHtml(formatDate(sub.currentPeriodEnd))}, then the account moves to Basic.</p>
+        <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
+        <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-keep>Keep my subscription</button>`
+      openManagePanel('Undo cancellation', html)
+      const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
+      managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-keep]')?.addEventListener('click', (e) => {
+        const btn = e.currentTarget as HTMLButtonElement
+        btn.disabled = true
+        if (msg) msg.textContent = 'Restoring renewal…'
+        void keepBillingSubscription().then((result) => {
+          if (!applySubscriptionResult(result)) {
+            btn.disabled = false
+            if (msg) msg.textContent = 'Could not restore renewal. Try again.'
+          }
+        })
+      })
+      return
+    }
+    if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) {
       openManagePanel('Cancel subscription', upgradeHintPanel('View plans'))
       wirePanelScrollToPlans()
       return
     }
+    const ends = sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd
     const html = `
-      <p class="sx-acct-manage-panel__lead">Cancel ${escapeHtml(PLAN_NAMES[sub.plan])}? You'll move to the Basic plan right away.</p>
+      <p class="sx-acct-manage-panel__lead">Cancel renewal for ${escapeHtml(PLAN_NAMES[sub.plan])}? You keep it until ${escapeHtml(formatDate(ends))}. After that it will not renew and the account moves to Basic.</p>
       <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-      <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-panel-cancel>Cancel subscription</button>`
+      <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-panel-cancel>Cancel renewal</button>`
     openManagePanel('Cancel subscription', html)
     const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
     managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-cancel]')?.addEventListener('click', (e) => {
       const btn = e.currentTarget as HTMLButtonElement
       btn.disabled = true
-      if (msg) msg.textContent = 'Canceling…'
+      if (msg) msg.textContent = 'Canceling renewal…'
       void cancelBillingSubscription().then((result) => {
-        if (!result.ok) {
+        if (!applySubscriptionResult(result)) {
           btn.disabled = false
           if (msg) msg.textContent = 'Could not cancel. Try again.'
-          return
         }
-        opts.writeTier?.('free')
-        void refreshBilling().then(() => {
-          closeManagePanel()
-          opts.onTierChange?.('free')
-        })
       })
     })
   }
@@ -1538,9 +1701,62 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     return match ? dashLocaleMenuLabel(match.code, match.name) : code.toUpperCase()
   }
 
+  const floatedMenus = new Map<HTMLElement, { home: HTMLElement; trigger: HTMLElement }>()
+
+  function paintFloatMenu(menu: HTMLElement) {
+    const style = getComputedStyle(shell)
+    for (const name of ['--panel', '--raise', '--raise2', '--line', '--line2', '--tx', '--dim', '--accent'] as const) {
+      const value = style.getPropertyValue(name)
+      if (value) menu.style.setProperty(name, value)
+    }
+    menu.style.fontFamily = style.fontFamily
+  }
+
+  function placeFloatMenu(menu: HTMLElement, trigger: HTMLElement): boolean {
+    const rect = trigger.getBoundingClientRect()
+    if (rect.bottom < 8 || rect.top > window.innerHeight - 8) return false
+    const gap = 6
+    const max = 280
+    menu.hidden = false
+    menu.style.left = `${rect.left}px`
+    menu.style.width = `${rect.width}px`
+    const needed = Math.min(menu.scrollHeight, max)
+    const spaceBelow = window.innerHeight - rect.bottom - gap - 12
+    const spaceAbove = rect.top - gap - 12
+    if (spaceBelow >= Math.min(needed, 160) || spaceBelow >= spaceAbove) {
+      menu.style.top = `${rect.bottom + gap}px`
+      menu.style.maxHeight = `${Math.max(140, Math.min(max, spaceBelow))}px`
+    } else {
+      const height = Math.max(140, Math.min(max, spaceAbove))
+      menu.style.maxHeight = `${height}px`
+      menu.style.top = `${Math.max(8, rect.top - gap - height)}px`
+    }
+    return true
+  }
+
+  function dockFloatMenu(menu: HTMLElement) {
+    const state = floatedMenus.get(menu)
+    floatedMenus.delete(menu)
+    menu.hidden = true
+    menu.classList.remove('sx-acct-menu--float')
+    menu.style.left = ''
+    menu.style.top = ''
+    menu.style.width = ''
+    menu.style.maxHeight = ''
+    if (state && menu.parentElement !== state.home) state.home.appendChild(menu)
+  }
+
+  function floatMenu(home: HTMLElement, trigger: HTMLElement, menu: HTMLElement) {
+    floatedMenus.set(menu, { home, trigger })
+    if (menu.parentElement !== document.body) document.body.appendChild(menu)
+    menu.classList.add('sx-acct-menu--float')
+    paintFloatMenu(menu)
+    if (!placeFloatMenu(menu, trigger)) dockFloatMenu(menu)
+  }
+
   function closeLocaleMenu() {
     if (!localeMenu) return
-    localeMenu.hidden = true
+    dockFloatMenu(localeMenu)
     localeTrigger?.setAttribute('aria-expanded', 'false')
   }
 
@@ -1557,10 +1773,11 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
   localeTrigger?.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
+    closeAcctPicks()
     if (!localeMenu) return
-    if (localeMenu.hidden) {
-      localeMenu.hidden = false
-      localeTrigger.setAttribute('aria-expanded', 'true')
+    if (!floatedMenus.has(localeMenu) && localePicker) {
+      floatMenu(localePicker, localeTrigger, localeMenu)
+      localeTrigger.setAttribute('aria-expanded', localeMenu.hidden ? 'false' : 'true')
     } else {
       closeLocaleMenu()
     }
@@ -1582,10 +1799,101 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     })
   })
 
+  function pickMenu(pick: HTMLElement): HTMLElement | null {
+    const inside = pick.querySelector<HTMLElement>('[data-sx-acct-pick-menu]')
+    if (inside) return inside
+    for (const [menu, state] of floatedMenus) {
+      if (state.home === pick) return menu
+    }
+    return null
+  }
+
+  function closeAcctPicks(keep?: Node | null) {
+    shell.querySelectorAll<HTMLElement>('[data-sx-acct-pick]').forEach((pick) => {
+      const menu = pickMenu(pick)
+      if (keep && (pick.contains(keep) || (menu?.contains(keep) ?? false))) return
+      const trigger = pick.querySelector<HTMLButtonElement>('[data-sx-acct-pick-trigger]')
+      if (menu) dockFloatMenu(menu)
+      trigger?.setAttribute('aria-expanded', 'false')
+    })
+  }
+
+  function syncAcctPick(pick: HTMLElement) {
+    const select = pick.querySelector('select')
+    const valueEl = pick.querySelector<HTMLElement>('[data-sx-acct-pick-value]')
+    const menu = pickMenu(pick)
+    if (!select || !valueEl || !menu) return
+    const selected = select.selectedOptions[0]
+    valueEl.textContent = selected?.textContent ?? ''
+    menu.innerHTML = [...select.options]
+      .map((opt, index) => {
+        const active = index === select.selectedIndex
+        return `<button type="button" class="sx-acct-pick__option${active ? ' is-active' : ''}" role="option" data-sx-acct-pick-option="${index}" aria-selected="${active ? 'true' : 'false'}">${escapeHtml(opt.textContent ?? '')}</button>`
+      })
+      .join('')
+  }
+
+  shell.querySelectorAll<HTMLElement>('[data-sx-acct-pick]').forEach((pick) => {
+    syncAcctPick(pick)
+    const select = pick.querySelector('select')
+    const trigger = pick.querySelector<HTMLButtonElement>('[data-sx-acct-pick-trigger]')
+    const menu = pick.querySelector<HTMLElement>('[data-sx-acct-pick-menu]')
+    trigger?.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      closeLocaleMenu()
+      const willOpen = !menu || !floatedMenus.has(menu)
+      closeAcctPicks()
+      if (willOpen && menu && trigger) {
+        floatMenu(pick, trigger, menu)
+        trigger.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true')
+      }
+    })
+    menu?.addEventListener('click', (e) => {
+      const option = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-sx-acct-pick-option]')
+      if (!option || !select) return
+      e.preventDefault()
+      e.stopPropagation()
+      const index = Number(option.getAttribute('data-sx-acct-pick-option'))
+      if (!Number.isInteger(index) || !select.options[index]) return
+      select.selectedIndex = index
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      syncAcctPick(pick)
+      closeAcctPicks()
+    })
+  })
+
+  shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = btn.closest('.sx-acct-stepper')?.querySelector<HTMLInputElement>('input')
+      if (!input) return
+      if (btn.getAttribute('data-sx-acct-step') === 'up') input.stepUp()
+      else input.stepDown()
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  })
+
   const onDocumentClick = (e: MouseEvent) => {
-    if (localePicker && !localePicker.contains(e.target as Node)) closeLocaleMenu()
+    const target = e.target as Node
+    const inLocale = (localePicker?.contains(target) ?? false) || (localeMenu?.contains(target) ?? false)
+    if (!inLocale) closeLocaleMenu()
+    closeAcctPicks(target)
+  }
+  const onFloatLayout = () => {
+    for (const [menu, state] of [...floatedMenus]) {
+      if (!placeFloatMenu(menu, state.trigger)) dockFloatMenu(menu)
+    }
   }
   document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onAcctPickKey)
+  window.addEventListener('scroll', onFloatLayout, true)
+  window.addEventListener('resize', onFloatLayout)
+
+  function onAcctPickKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return
+    closeLocaleMenu()
+    closeAcctPicks()
+  }
 
   /* ——— Backtesting defaults ——— */
   q('[data-sx-acct-save-backtesting]')?.addEventListener('click', () => {
@@ -1839,7 +2147,11 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       savedTimers.forEach((t) => clearTimeout(t))
       savedTimers.clear()
       checkout.dispose()
+      for (const menu of [...floatedMenus.keys()]) dockFloatMenu(menu)
       document.removeEventListener('click', onDocumentClick)
+      document.removeEventListener('keydown', onAcctPickKey)
+      window.removeEventListener('scroll', onFloatLayout, true)
+      window.removeEventListener('resize', onFloatLayout)
       document.removeEventListener('click', onDocumentClickManage)
     },
   }

@@ -308,7 +308,7 @@ export const ru: MessageDict = {
   'kpi.replayedTimeHint': 'Историческое покрытие',
   'kpi.replayedTimeAbout': 'О воспроизведённом времени',
   'kpi.netPnl': 'Чистый P&L',
-  'kpi.netPnlHint': 'Результаты бэктеста',
+  'kpi.netPnlHint': 'Закрытые сделки',
   'kpi.netPnlAbout': 'О чистом P&L',
   'kpi.winRate': 'Доля побед',
   'kpi.winRateHint': 'Преимущество по закрытым сделкам',
@@ -323,7 +323,7 @@ export const ru: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'Загруженная история рынка в {multiplier}× длиннее фактического времени, потраченного на практику.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo': 'Чистая прибыль или убыток по результатам бэктестов в сессиях этого диапазона.',
+  'kpi.pnlInfo': 'Чистая прибыль или убыток по закрытым сделкам в этом диапазоне.',
   'kpi.winRateHintValue': '{wins}П / {losses}У из {total}',
   'kpi.winRateInfo': 'Доля закрытых сделок в журнале, которые завершились прибылью.',
 

@@ -753,7 +753,11 @@ function parseSessionBoundaryMs(value?: string): number | null {
 function sessionPracticeMs(session: StoredSession): number {
   const end = session.replayState?.savedAt ?? session.lastOpenedAt ?? session.updatedAt
   const start = session.lastOpenedAt ?? session.createdAt
-  if (!Number.isFinite(end) || !Number.isFinite(start) || end <= start) {
+  if (Number.isFinite(end) && Number.isFinite(start) && end <= start) {
+    // Reopened after the last save. The new visit has no duration yet, so do not invent 15 minutes.
+    return 0
+  }
+  if (!Number.isFinite(end) || !Number.isFinite(start)) {
     return session.replayState || session.lastBacktest ? 15 * MS_MIN : 0
   }
   return Math.min(end - start, MAX_PRACTICE_PER_SESSION_MS)
@@ -820,6 +824,39 @@ function sessionPnlInRange(
     }
   }
   return { netPnl: 0, profit: 0, loss: 0, hasPnl: false }
+}
+
+/** Net P&L for the dashboard card. Uses closed journal trades, then a backtest snapshot when a session has none. */
+export function computePulseMoneyTotals(
+  sessions: StoredSession[],
+  range: DashboardPerfRange = 'lifetime',
+  now = Date.now(),
+): DashboardPerfTotals {
+  let netPnl = 0
+  let tradesTaken = 0
+  let sessionsActive = 0
+  for (const session of sessions) {
+    if (session.sessionType !== 'backtest' && session.sessionType !== 'prop') continue
+    const journal = collectPulseJournalTrades(session, range, now)
+    if (journal.length) {
+      sessionsActive += 1
+      tradesTaken += journal.length
+      for (const trade of journal) netPnl += trade.pnl
+      continue
+    }
+    const money = sessionPnlInRange(session, range, now)
+    if (!money.hasPnl) continue
+    sessionsActive += 1
+    netPnl += money.netPnl
+    tradesTaken += session.lastBacktest?.totalTrades ?? 0
+  }
+  return {
+    netPnl,
+    sessionsActive,
+    tradesTaken,
+    winRate: null,
+    hasData: tradesTaken > 0 || Math.abs(netPnl) > 1e-6,
+  }
 }
 
 export function computeSessionPulseStats(

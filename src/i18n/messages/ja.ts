@@ -299,7 +299,7 @@ export const ja: MessageDict = {
   'kpi.replayedTimeHint': '過去データの範囲',
   'kpi.replayedTimeAbout': 'リプレイ時間について',
   'kpi.netPnl': '純損益',
-  'kpi.netPnlHint': 'バックテスト結果',
+  'kpi.netPnlHint': '決済済みトレード',
   'kpi.netPnlAbout': '純損益について',
   'kpi.winRate': '勝率',
   'kpi.winRateHint': '決済済みトレードのエッジ',
@@ -311,7 +311,7 @@ export const ja: MessageDict = {
   'kpi.replayedInfo': '読み込んだ過去のマーケット時間と、実際に練習した時間を比較します。',
   'kpi.replayedInfoMultiplier': '読み込んだマーケット履歴は、実際に練習した時間の{multiplier}倍の長さです。',
   'kpi.pnlHint': '{sessions}・{trades}',
-  'kpi.pnlInfo': 'この期間のセッションにおけるバックテスト結果の純損益です。',
+  'kpi.pnlInfo': 'この期間の決済済みトレードの純損益です。',
   'kpi.winRateHintValue': '{total} 件中 {wins}勝 / {losses}敗',
   'kpi.winRateInfo': 'ジャーナルの決済済みトレードのうち利益で終わった割合です。',
 

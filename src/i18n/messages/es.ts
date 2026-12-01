@@ -308,7 +308,7 @@ export const es: MessageDict = {
   'kpi.replayedTimeHint': 'Cobertura histórica',
   'kpi.replayedTimeAbout': 'Sobre el tiempo reproducido',
   'kpi.netPnl': 'P&L neto',
-  'kpi.netPnlHint': 'Resultados del backtest',
+  'kpi.netPnlHint': 'Operaciones cerradas',
   'kpi.netPnlAbout': 'Sobre el P&L neto',
   'kpi.winRate': 'Tasa de acierto',
   'kpi.winRateHint': 'Ventaja en operaciones cerradas',
@@ -323,8 +323,7 @@ export const es: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'El historial de mercado que cargaste es {multiplier}× más largo que el tiempo real que dedicaste a practicar con él.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo':
-    'Beneficio o pérdida neta de los resultados de tus backtests en las sesiones de este rango.',
+  'kpi.pnlInfo': 'Beneficio o pérdida neta de las operaciones cerradas en este rango.',
   'kpi.winRateHintValue': '{wins}G / {losses}P de {total}',
   'kpi.winRateInfo': 'Porcentaje de tus operaciones cerradas del diario que terminaron en ganancia.',
 

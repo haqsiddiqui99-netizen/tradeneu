@@ -309,7 +309,7 @@ export const pt: MessageDict = {
   'kpi.replayedTimeHint': 'Cobertura histórica',
   'kpi.replayedTimeAbout': 'Sobre o tempo reproduzido',
   'kpi.netPnl': 'P&L líquido',
-  'kpi.netPnlHint': 'Resultados do backtest',
+  'kpi.netPnlHint': 'Operações fechadas',
   'kpi.netPnlAbout': 'Sobre o P&L líquido',
   'kpi.winRate': 'Taxa de acerto',
   'kpi.winRateHint': 'Vantagem em operações encerradas',
@@ -324,8 +324,7 @@ export const pt: MessageDict = {
   'kpi.replayedInfoMultiplier':
     'O histórico de mercado carregado é {multiplier}× mais longo que o tempo real que você passou praticando nele.',
   'kpi.pnlHint': '{sessions} · {trades}',
-  'kpi.pnlInfo':
-    'Lucro ou prejuízo líquido dos resultados dos seus backtests nas sessões deste intervalo.',
+  'kpi.pnlInfo': 'Lucro ou prejuízo líquido das operações fechadas neste intervalo.',
   'kpi.winRateHintValue': '{wins}G / {losses}P em {total}',
   'kpi.winRateInfo': 'Parcela das suas operações encerradas no diário que terminaram com ganho.',
 

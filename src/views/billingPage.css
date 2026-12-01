@@ -393,8 +393,36 @@
 .sx-billing__lower-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 0.9fr);
-  align-items: start;
+  align-items: stretch;
   gap: 1rem;
+}
+
+.sx-billing-card[data-billing-transactions] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 821px) {
+  .sx-billing__lower-grid {
+    min-height: 28rem;
+  }
+
+  .sx-billing-card[data-billing-transactions] {
+    height: 0;
+    min-height: 100%;
+  }
+}
+
+.sx-billing-card[data-billing-transactions] .sx-billing-card__head {
+  flex: 0 0 auto;
+}
+
+.sx-billing-card[data-billing-transactions] .sx-billing-transactions {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .sx-billing-card {
@@ -795,12 +823,13 @@
   gap: 0.22rem;
 }
 
-.sx-billing-dialog__panel--address input {
+.sx-billing-dialog__panel--address input,
+.sx-billing-dialog__panel--address select {
   height: 2.15rem;
 }
 
 .sx-billing-address-form__wide {
-  grid-column: 1;
+  grid-column: 1 / -1;
 }
 
 .sx-billing-dialog__panel--address footer {
@@ -877,10 +906,12 @@
   justify-content: space-between;
   gap: 0.7rem;
   padding: 0.75rem 0.7rem;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 0.75rem;
-  background: #f6f7f9;
-  color: #172033;
+  border: 1px solid rgba(124, 58, 237, 0.18);
+  border-radius: 16px;
+  background:
+    radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.16), transparent 72%),
+    #fff;
+  color: #111214;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 650;
@@ -894,9 +925,11 @@
 }
 
 .sx-billing-pay__mode.is-active {
-  border-color: #111214;
-  background: #111214;
-  color: #fff;
+  border-color: rgba(124, 58, 237, 0.45);
+  background:
+    radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.22), transparent 72%),
+    #fff;
+  color: #111214;
 }
 
 .sx-billing-pay__mode-icon {
@@ -906,8 +939,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 0.6rem;
-  background: #fff;
-  color: #111214;
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
   font-size: 1.35rem;
 }
 
@@ -923,8 +956,8 @@
 }
 
 .sx-billing-pay__mode.is-active .sx-billing-pay__mode-icon {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: rgba(124, 58, 237, 0.16);
+  color: #6d28d9;
 }
 
 .sx-billing-pay__upi {
@@ -945,7 +978,7 @@
 }
 
 .sx-billing-pay__mode.is-active .sx-billing-pay__dot {
-  box-shadow: 0 0 0 2px #111214;
+  box-shadow: 0 0 0 2px #fff;
 }
 
 .sx-billing-pay__pane {
@@ -1078,6 +1111,120 @@
 .sx-billing-bankpick__opt:hover,
 .sx-billing-bankpick__opt.is-selected {
   background: #f2f4f7;
+}
+
+/* In-app dropdown (replaces the native <select>); the select stays hidden as the form value. */
+.sx-billing-pick {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.sx-billing-pick .sx-billing-pick__native {
+  display: none;
+}
+
+.sx-billing-pick__label {
+  color: #344054;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.sx-billing-pick__btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+  height: 2.15rem;
+  padding: 0 0.7rem;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  border-radius: 0.55rem;
+  background: #fff;
+  color: #172033;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-billing-pick__btn:hover,
+.sx-billing-pick__btn[aria-expanded='true'] {
+  border-color: rgba(124, 58, 237, 0.45);
+}
+
+.sx-billing-pick__btn:focus-visible {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.18);
+  outline: none;
+}
+
+.sx-billing-pick__value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sx-billing-pick__btn > .fa-chevron-down {
+  flex: 0 0 auto;
+  color: #667085;
+  font-size: 0.7rem;
+  transition: transform 0.15s ease;
+}
+
+.sx-billing-pick__btn[aria-expanded='true'] > .fa-chevron-down {
+  transform: rotate(180deg);
+}
+
+.sx-billing-pick__list {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  width: 100%;
+  min-width: 9rem;
+  max-height: 15rem;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.3rem;
+  overflow-y: auto;
+  border: 1px solid rgba(124, 58, 237, 0.2);
+  border-radius: 0.7rem;
+  background: #fff;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, 0.18);
+}
+
+.sx-billing-pick__list[hidden] {
+  display: none;
+}
+
+.sx-billing-pick__opt {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: #172033;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-billing-pick__opt:hover {
+  background: rgba(124, 58, 237, 0.08);
+}
+
+.sx-billing-pick__opt.is-selected {
+  background: rgba(124, 58, 237, 0.12);
+  color: #6d28d9;
+  font-weight: 650;
 }
 
 .sx-billing-bank__mark {
@@ -1297,6 +1444,47 @@
   padding-inline: 1.15rem;
 }
 
+.sx-billing-upgrade {
+  grid-template-columns: minmax(0, 1fr) minmax(13.5rem, 16.5rem);
+  align-items: stretch;
+  gap: 0.85rem 1.15rem;
+}
+
+.sx-billing-upgrade__choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-content: start;
+  padding-top: calc(0.85rem + 1px);
+}
+
+.sx-billing-upgrade__summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.85rem 0.95rem 0.8rem;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.sx-billing-upgrade__summary .sx-billing-pay__breakdown {
+  justify-self: stretch;
+  width: 100%;
+  min-width: 0;
+  gap: 0.42rem;
+}
+
+.sx-billing-upgrade__summary .sx-billing__btn {
+  width: 100%;
+  min-height: 2.45rem;
+}
+
+.sx-billing-upgrade > .sx-billing-pay__ok {
+  grid-column: 1 / -1;
+}
+
 .sx-billing-pay__due {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
@@ -1315,6 +1503,43 @@
   font-size: 0.92rem;
   font-weight: 650;
   letter-spacing: -0.03em;
+}
+
+.sx-billing-pay__breakdown {
+  display: grid;
+  gap: 0.28rem;
+  justify-self: end;
+  min-width: 11rem;
+}
+
+.sx-billing-pay__breakdown p {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.25rem;
+  margin: 0;
+  color: #667085;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.sx-billing-pay__breakdown strong {
+  color: #111214;
+  font-weight: 700;
+}
+
+.sx-billing-pay__breakdown p.is-total {
+  margin-top: 0.15rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  color: #111214;
+  font-size: 0.88rem;
+  font-weight: 750;
+}
+
+.sx-billing-pay__breakdown p.is-total strong {
+  color: #6d28d9;
+  font-size: 1.05rem;
 }
 
 .sx-billing-pay__due-total {
@@ -1371,6 +1596,8 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .sx-billing-upgrade,
+  .sx-billing-upgrade__choices,
   .sx-billing-pay__due,
   .sx-billing-pay__due--locked,
   .sx-billing-pay__autopay-row,
@@ -1551,12 +1778,14 @@
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__form label,
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__hint,
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__gst,
-#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due-total span {
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due-total span,
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__breakdown p {
   color: #a1a1aa;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due-plan,
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due-total strong,
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__breakdown strong,
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-bank__name,
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-gateway__bank strong {
   color: #fafafa;
@@ -1583,34 +1812,80 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__label {
+  color: #a1a1aa;
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__btn {
+  border-color: rgba(196, 140, 255, 0.18);
+  background: #1a1028;
+  color: #f6f2fb;
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__btn:hover,
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__btn[aria-expanded='true'] {
+  border-color: rgba(192, 132, 252, 0.45);
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__btn > .fa-chevron-down {
+  color: #c4b5d4;
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__list {
+  border-color: rgba(196, 140, 255, 0.22);
+  background: #1a1028;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5);
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__opt {
+  color: #f6f2fb;
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__opt:hover {
+  background: rgba(168, 85, 247, 0.16);
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pick__opt.is-selected {
+  background: rgba(168, 85, 247, 0.26);
+  color: #e9d5ff;
+}
+
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__plan {
   background: rgba(143, 123, 255, 0.16);
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: #f4f4f5;
+  border-color: rgba(196, 140, 255, 0.18);
+  background:
+    radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
+    #1a1028;
+  color: #f6f2fb;
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode:hover {
+  border-color: rgba(232, 121, 249, 0.55);
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode.is-active {
-  border-color: #f4f4f5;
-  background: #f4f4f5;
-  color: #111214;
+  border-color: rgba(192, 132, 252, 0.45);
+  background:
+    radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
+    #1a1028;
+  color: #f6f2fb;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode-icon {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f4f4f5;
+  background: rgba(168, 85, 247, 0.22);
+  color: #e9d5ff;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode.is-active .sx-billing-pay__mode-icon {
-  background: rgba(17, 18, 20, 0.08);
-  color: #111214;
+  background: rgba(232, 121, 249, 0.2);
+  color: #f0abfc;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__mode.is-active .sx-billing-pay__dot {
-  box-shadow: 0 0 0 2px #f4f4f5;
+  box-shadow: 0 0 0 2px #1a1028;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__pane {
@@ -1618,12 +1893,18 @@
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__form,
-#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due {
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__due,
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__breakdown p.is-total {
   border-color: rgba(255, 255, 255, 0.08);
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__form {
   background: rgba(255, 255, 255, 0.04);
+}
+
+#sx-app-root[data-dashboard-theme='dark'] .sx-billing-upgrade__summary {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-billing-pay__status {
