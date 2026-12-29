@@ -15,18 +15,10 @@ import {
   Tooltip,
   Filler,
   type ChartConfiguration,
-  type ChartType,
-  type TooltipModel,
-  type TooltipPositionerFunction,
   type Plugin,
 } from 'chart.js'
-import { sxAxisLinePlugin } from './dashboardChartAxis'
-
-declare module 'chart.js' {
-  interface TooltipPositionerMap {
-    barMiddle: TooltipPositionerFunction<ChartType>
-  }
-}
+import { makeAiFabDraggable } from './aiFabDrag'
+import { mountHomeBoard, type HomeBoard } from './homeBoard'
 
 Chart.register(
   LineController,
@@ -40,25 +32,6 @@ Chart.register(
   Filler,
 )
 
-// Custom tooltip positioner: anchors the tooltip caret to the horizontal
-// midpoint of the hovered bar segment instead of Chart.js's default (the
-// segment's end edge), so the tooltip points at the middle of each trade
-// win/loss bar rather than its tip.
-Tooltip.positioners.barMiddle = ((items, eventPosition) => {
-  const el = items[0]?.element as unknown as { getProps?: (props: string[], final?: boolean) => Record<string, number> } | undefined
-  if (!el?.getProps) return eventPosition
-  const props = el.getProps(['x', 'y', 'base', 'height'], true)
-  const halfHeight = Number.isFinite(props.height) ? props.height / 2 : 9
-  return {
-    x: (props.x + props.base) / 2,
-    y: props.y + halfHeight + 6,
-  }
-}) as TooltipPositionerFunction<ChartType>
-
-const DASH_KPI_INFO_ICON_SVG = `<img src="/icons/kpi-info.png" alt="" aria-hidden="true" />`
-
-const sxEquityChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'line'> & { $sxFullLabels?: string[] }>()
-
 function sxNiceCeilStep(v: number): number {
   if (!(v > 0)) return 100
   const pow = 10 ** Math.floor(Math.log10(v))
@@ -67,40 +40,10 @@ function sxNiceCeilStep(v: number): number {
   return nice * pow
 }
 
-function sxEquityTooltipHandler(context: { chart: Chart; tooltip: TooltipModel<'line'> }) {
-  const { chart, tooltip } = context
-  const parent = chart.canvas.parentNode as HTMLElement | null
-  if (!parent) return
-  let tipEl = parent.querySelector<HTMLDivElement>('.sx-dash-equity-tip')
-  if (!tipEl) {
-    tipEl = document.createElement('div')
-    tipEl.className = 'sx-dash-equity-tip'
-    parent.appendChild(tipEl)
-  }
-  if (tooltip.opacity === 0) {
-    tipEl.style.opacity = '0'
-    return
-  }
-  if (tooltip.body) {
-    const point = tooltip.dataPoints[0]
-    const idx = point?.dataIndex ?? 0
-    const fullLabels = (chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels
-    const title = fullLabels?.[idx] ?? tooltip.title[0] ?? ''
-    const raw = point?.raw
-    const valueText = formatDashboardPerfMoney(typeof raw === 'number' ? raw : 0)
-    tipEl.innerHTML = `<div class="sx-dash-equity-tip__title">${title}</div><div class="sx-dash-equity-tip__row"><span class="sx-dash-equity-tip__dot"></span><span>P&amp;L: ${valueText}</span></div>`
-  }
-  const { offsetLeft: posX, offsetTop: posY } = chart.canvas
-  tipEl.style.opacity = '1'
-  tipEl.style.left = `${posX + tooltip.caretX}px`
-  tipEl.style.top = `${posY + tooltip.caretY}px`
-}
-
 const SX_EQUITY_GAIN = '#2a2e34'
 const SX_EQUITY_LOSS = '#d2544a'
 const SX_EQUITY_ZERO = '#9aa1ac'
 const SX_INK = '#e7e4de'
-const SX_INK_BAR = '#d9d6d0'
 const SX_INK_LOSS = '#e7a8a2'
 
 function sxDashIsDark(): boolean {
@@ -115,513 +58,6 @@ function sxEquityLoss(): string {
   return sxDashIsDark() ? SX_INK_LOSS : SX_EQUITY_LOSS
 }
 
-function sxDashBarColor(): string {
-  return sxDashIsDark() ? SX_INK_BAR : SX_EQUITY_GAIN
-}
-
-/** Area under the equity line. Dark stays a single warm wash. Light splits
- *  charcoal above zero and rose below it, so a profit month and a loss month read apart. */
-function sxEquityAreaFill(chart: Chart): string | CanvasGradient {
-  if (sxDashIsDark()) return 'rgba(231, 228, 222, 0.22)'
-  const scale = chart.scales?.y
-  const area = chart.chartArea
-  if (!scale || !area || area.bottom <= area.top) return 'rgba(42, 46, 52, 0.16)'
-  const zero = scale.getPixelForValue(0)
-  const span = area.bottom - area.top
-  const stop = Math.min(1, Math.max(0, (zero - area.top) / span))
-  const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom)
-  gradient.addColorStop(0, 'rgba(42, 46, 52, 0.22)')
-  gradient.addColorStop(stop, 'rgba(42, 46, 52, 0.04)')
-  if (stop < 0.999) {
-    gradient.addColorStop(Math.min(1, stop + 0.001), 'rgba(210, 84, 74, 0.06)')
-    gradient.addColorStop(1, 'rgba(210, 84, 74, 0.28)')
-  }
-  return gradient
-}
-
-function sxDashGridColor(zero: boolean): string {
-  if (!sxDashIsDark()) return zero ? '#9aa0ac' : '#d7dae1'
-  return zero ? 'rgba(231, 228, 222, 0.28)' : 'rgba(231, 228, 222, 0.1)'
-}
-
-// Chart.js draws axis tick labels straight onto <canvas>, so they can't pick up CSS colors
-// automatically the way DOM text does. This mirrors `.sx-dash-graph__title`'s own color
-// tokens (`#475467` light / `#a1a1aa` dark, see dashboardTheme.css) so the "Time Invested",
-// "Equity Curve", "Win Rate" and "Trades by symbol" chart axes stay legible in both themes.
-function sxDashAxisLabelColor(): string {
-  return sxDashIsDark() ? '#c4b5d4' : '#475467'
-}
-
-function sxEquityPointColor(values: (number | null)[], idx: number): string {
-  const v = values[idx]
-  if (typeof v !== 'number') return sxEquityGain()
-  if (v === 0) return sxDashIsDark() ? '#c8c6c2' : SX_EQUITY_ZERO
-  return v < 0 ? sxEquityLoss() : sxEquityGain()
-}
-
-function sxEquitySegmentColor(values: (number | null)[], ctx: { p0DataIndex: number; p1DataIndex: number }): string {
-  const y0 = values[ctx.p0DataIndex]
-  const y1 = values[ctx.p1DataIndex]
-  return (typeof y0 === 'number' && y0 < 0) || (typeof y1 === 'number' && y1 < 0) ? sxEquityLoss() : sxEquityGain()
-}
-
-function syncEquityCurveChart(canvas: HTMLCanvasElement, equity: ReturnType<typeof computeEquityCurveSeries>) {
-  // Only plot months the trader actually traded in. The cumulative total
-  // naturally stays flat before the first trade and after the last one, so
-  // plotting the full year drew dots across months that had no activity and
-  // read as though trades had happened there — including $0 points sitting on
-  // the zero line. A single trading month is therefore a single dot, and no
-  // trades at all leaves bare axes rather than a flat $0 line across the year.
-  const first = equity.firstActivityIndex
-  const last = equity.lastActivityIndex
-  const inRange = equity.hasData && first >= 0
-  const cumulative: (number | null)[] = equity.cumulative.map((v, i) =>
-    inRange && i >= first && i <= last ? v : null,
-  )
-  const plottedValues = cumulative.filter((v): v is number => v != null)
-  const maxVal = Math.max(0, ...plottedValues, 1)
-  const minVal = Math.min(0, ...plottedValues, 0)
-  // Mirror the axis around zero: whatever the larger absolute magnitude is
-  // (positive or negative side) becomes the rounded bound used on *both*
-  // sides, so +20,000 on top means -20,000 on the bottom too.
-  const maxAbs = Math.max(maxVal, -minVal, 1)
-  const bound = sxNiceCeilStep(maxAbs * 1.15)
-  const suggestedMax = bound
-  const suggestedMin = -bound
-  const pointRadius = cumulative.map(() => 4)
-  const pointColors = cumulative.map((_, i) => sxEquityPointColor(cumulative, i))
-  const tickCallback = (v: number | string) => {
-    const n = typeof v === 'number' ? v : Number(v)
-    return Math.round(n).toLocaleString()
-  }
-
-  const axisColor = sxDashAxisLabelColor()
-  let chart = sxEquityChartRegistry.get(canvas)
-  if (!chart) {
-    const parent = canvas.parentElement
-    if (parent) parent.style.position = 'relative'
-    const config: ChartConfiguration<'line'> = {
-      type: 'line',
-      plugins: [sxAxisLinePlugin],
-      data: {
-        labels: equity.labels,
-        datasets: [
-          {
-            data: cumulative,
-            borderColor: sxEquityGain(),
-            backgroundColor: (ctx) => sxEquityAreaFill(ctx.chart),
-            pointBackgroundColor: pointColors,
-            pointBorderColor: pointColors,
-            pointRadius,
-            pointHoverRadius: 6,
-            borderWidth: 2.5,
-            tension: 0.35,
-            fill: 'origin',
-            segment: {
-              borderColor: (ctx) => sxEquitySegmentColor(cumulative, ctx),
-            },
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'nearest', intersect: false },
-        plugins: {
-          legend: { display: false },
-          tooltip: { enabled: false, external: sxEquityTooltipHandler },
-        },
-        scales: {
-          y: {
-            min: suggestedMin,
-            suggestedMax,
-            ticks: { stepSize: (suggestedMax - suggestedMin) / 4, color: axisColor, callback: tickCallback },
-            // The zero line doubles as the chart's x-axis, so it stays solid; every
-            // other horizontal gridline is dotted for less visual noise. Chart.js
-            // draws gridlines using the scale's `border.dash`, not `grid.borderDash`.
-            // `drawTicks` is off so no tick stubs poke out to the left of the
-            // y-axis line into the label gutter.
-            grid: {
-              color: (ctx) => sxDashGridColor(ctx.tick?.value === 0),
-              lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
-              drawTicks: false,
-            },
-            border: { display: false, dash: (ctx) => (ctx.tick?.value === 0 ? [] : [4, 4]) },
-          },
-          x: {
-            grid: { display: false },
-            ticks: { color: axisColor },
-            border: { display: false },
-          },
-        },
-      },
-    }
-    chart = new Chart(canvas, config)
-    sxEquityChartRegistry.set(canvas, chart)
-  } else {
-    chart.data.labels = equity.labels
-    const dataset = chart.data.datasets[0]!
-    dataset.data = cumulative
-    dataset.borderColor = sxEquityGain()
-    dataset.backgroundColor = (ctx) => sxEquityAreaFill(ctx.chart)
-    dataset.fill = 'origin'
-    ;(dataset as { tension?: number }).tension = 0.35
-    dataset.pointBackgroundColor = pointColors
-    dataset.pointBorderColor = pointColors
-    ;(dataset as any).segment = {
-      borderColor: (ctx: any) => sxEquitySegmentColor(cumulative, ctx),
-    }
-    const yScale = chart.options.scales?.y as {
-      min?: number
-      suggestedMax?: number
-      ticks?: { stepSize?: number; callback?: (v: number | string) => string; color?: string }
-    }
-    if (yScale) {
-      yScale.min = suggestedMin
-      yScale.suggestedMax = suggestedMax
-      if (yScale.ticks) {
-        yScale.ticks.stepSize = (suggestedMax - suggestedMin) / 4
-        yScale.ticks.callback = tickCallback
-        yScale.ticks.color = axisColor
-      }
-    }
-    const xScale = chart.options.scales?.x as { ticks?: { color?: string } }
-    if (xScale?.ticks) xScale.ticks.color = axisColor
-  }
-  ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = equity.monthLabels
-  chart.update()
-}
-
-const sxActivityChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
-const sxActivityMinuteScale = new WeakMap<HTMLCanvasElement, boolean>()
-const sxSymbolsChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
-const sxWinRateChartRegistry = new WeakMap<HTMLCanvasElement, Chart<'bar'>>()
-
-/** Minutes shown on the Time Invested chart. Matches the card: a positive span under 30s is 1m. */
-function pulseChartMinutes(ms: number): number {
-  if (!Number.isFinite(ms) || ms <= 0) return 0
-  const totalMin = Math.round(ms / 60_000)
-  if (totalMin < 60) return Math.max(1, totalMin)
-  return ms / 60_000
-}
-
-function formatActivityDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0m'
-  const label = formatPulseDuration(ms)
-  return label === '—' ? '0m' : label
-}
-
-const SX_NICE_HOUR_STEPS = [0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500]
-
-/** Picks a round hour increment (2hr, 4hr, 6hr, ...) targeting ~5 ticks. */
-function sxNiceHourStep(max: number): number {
-  const target = max / 5
-  for (const step of SX_NICE_HOUR_STEPS) {
-    if (step >= target) return step
-  }
-  return SX_NICE_HOUR_STEPS[SX_NICE_HOUR_STEPS.length - 1]!
-}
-
-function syncActivityBarChart(
-  canvas: HTMLCanvasElement,
-  points: { label: string; fullLabel?: string; practiceMs: number }[],
-  floorHours = 4,
-) {
-  const labels = points.map((d) => d.label)
-  const fullLabels = points.map((d) => d.fullLabel ?? d.label)
-  const minutes = points.map((d) => pulseChartMinutes(d.practiceMs))
-  const maxMinutes = Math.max(0, ...minutes)
-  // Under an hour, plot minutes so a 1m card value is a real bar. Hour rounding
-  // turned that same span into 0 and a 4-hour axis hid it on the baseline.
-  const minuteScale = maxMinutes > 0 && maxMinutes < 60
-  sxActivityMinuteScale.set(canvas, minuteScale)
-  const data = minuteScale ? minutes : minutes.map((m) => m / 60)
-  const maxVal = Math.max(0, ...data)
-  const rawMax = minuteScale
-    ? Math.max(2, maxVal * 1.25)
-    : Math.max(floorHours, sxNiceCeilStep(Math.max(maxVal, 1) * 1.15))
-  const stepSize = minuteScale ? (maxVal <= 5 ? 1 : maxVal <= 15 ? 5 : 15) : sxNiceHourStep(rawMax)
-  const suggestedMax = Math.ceil(rawMax / stepSize) * stepSize
-  const axisColor = sxDashAxisLabelColor()
-  const formatTick = (value: number) => {
-    const asMinutes = sxActivityMinuteScale.get(canvas) === true
-    return formatActivityDuration(asMinutes ? value * 60_000 : value * 3_600_000)
-  }
-
-  let chart = sxActivityChartRegistry.get(canvas)
-  if (!chart) {
-    const config: ChartConfiguration<'bar'> = {
-      type: 'bar',
-      plugins: [sxAxisLinePlugin],
-      data: {
-        labels,
-        datasets: [
-          {
-            data,
-            backgroundColor: sxDashBarColor(),
-            borderRadius: 0,
-            borderSkipped: false,
-            barPercentage: 0.5,
-            categoryPercentage: 0.7,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            enabled: true,
-            callbacks: {
-              title: (items) => {
-                const idx = items[0]?.dataIndex
-                const full = (chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels
-                return idx != null ? full?.[idx] ?? items[0]?.label ?? '' : ''
-              },
-              label: (item) => `  ${formatTick(typeof item.raw === 'number' ? item.raw : 0)}`,
-            },
-          },
-        },
-        scales: {
-          y: {
-            min: 0,
-            suggestedMax,
-            max: minuteScale ? suggestedMax : undefined,
-            ticks: {
-              stepSize,
-              color: axisColor,
-              callback: (value) => formatTick(Number(value)),
-            },
-            // The zero line doubles as the chart's x-axis, so it stays solid; every
-            // other horizontal gridline is dotted for less visual noise. Chart.js
-            // draws gridlines using the scale's `border.dash`, not `grid.borderDash`.
-            // `drawTicks` is off so no tick stubs poke out to the left of the
-            // y-axis line into the label gutter.
-            grid: {
-              color: (ctx) => sxDashGridColor(ctx.tick?.value === 0),
-              lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
-              drawTicks: false,
-            },
-            border: { display: false, dash: (ctx) => (ctx.tick?.value === 0 ? [] : [4, 4]) },
-          },
-          x: {
-            grid: { display: false },
-            ticks: { color: axisColor, font: { weight: '500' } },
-            border: { display: false },
-          },
-        },
-      },
-    }
-    chart = new Chart(canvas, config)
-    sxActivityChartRegistry.set(canvas, chart)
-    ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = fullLabels
-  } else {
-    chart.data.labels = labels
-    chart.data.datasets[0]!.data = data
-    chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
-    chart.data.datasets[0]!.borderRadius = 0
-    ;(chart as Chart & { $sxFullLabels?: string[] }).$sxFullLabels = fullLabels
-    const yScale = chart.options.scales?.y as {
-      suggestedMax?: number
-      max?: number
-      ticks?: { stepSize?: number; color?: string }
-    }
-    if (yScale) {
-      yScale.suggestedMax = suggestedMax
-      yScale.max = minuteScale ? suggestedMax : undefined
-      if (yScale.ticks) {
-        yScale.ticks.stepSize = stepSize
-        yScale.ticks.color = axisColor
-      }
-    }
-    const xScale = chart.options.scales?.x as { ticks?: { color?: string } }
-    if (xScale?.ticks) xScale.ticks.color = axisColor
-  }
-  chart.update()
-}
-
-function syncSymbolsBarChart(
-  canvas: HTMLCanvasElement,
-  points: { symbol: string; trades: number; wins: number; losses: number }[],
-) {
-  const top = points.slice(0, 8)
-  const labels = top.map((p) => p.symbol)
-  const winValues = top.map((p) => p.wins)
-  const lossValues = top.map((p) => p.losses)
-  const totalValues = top.map((p) => p.wins + p.losses)
-  const maxVal = Math.max(0, ...totalValues, 1)
-  // Trade counts are always whole numbers, so pick an integer step (1, 2, 5,
-  // 10, 20, 50, ...) and derive the max from it — avoids decimal axis ticks
-  // like 12.5 / 37.5.
-  const stepSize = Math.max(1, Math.round(sxNiceCeilStep(Math.max(1, maxVal / 4))))
-  const suggestedMax = stepSize * 4
-  const axisColor = sxDashAxisLabelColor()
-
-  let chart = sxSymbolsChartRegistry.get(canvas)
-  if (!chart) {
-    const config: ChartConfiguration<'bar'> = {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: 'Wins',
-            data: winValues,
-            backgroundColor: sxDashBarColor(),
-            borderRadius: 0,
-            borderSkipped: false,
-            barThickness: 18,
-            stack: 'trades',
-          },
-          {
-            label: 'Losses',
-            data: lossValues,
-            backgroundColor: sxDashIsDark() ? 'rgba(246, 242, 251, 0.22)' : '#9ca3af',
-            borderRadius: 0,
-            borderSkipped: false,
-            barThickness: 18,
-            stack: 'trades',
-          },
-        ],
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            enabled: true,
-            position: 'barMiddle',
-            yAlign: 'top',
-            callbacks: {
-              label: (item) => `${item.dataset.label}: ${item.raw} trade${item.raw === 1 ? '' : 's'}`,
-            },
-          },
-        },
-        scales: {
-          x: {
-            stacked: true,
-            min: 0,
-            suggestedMax,
-            ticks: { stepSize, precision: 0, color: axisColor },
-            // The zero line doubles as the chart's y-axis, so it stays solid; every
-            // other vertical gridline is dotted for less visual noise. Chart.js
-            // draws gridlines using the scale's `border.dash`, not `grid.borderDash`.
-            grid: {
-              color: (ctx) => sxDashGridColor(ctx.tick?.value === 0),
-              lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
-            },
-            border: { display: false, dash: (ctx) => (ctx.tick?.value === 0 ? [] : [4, 4]) },
-          },
-          y: {
-            stacked: true,
-            grid: { display: false },
-            ticks: { color: axisColor, font: { size: 12 } },
-            border: { display: false },
-          },
-        },
-      },
-    }
-    chart = new Chart(canvas, config)
-    sxSymbolsChartRegistry.set(canvas, chart)
-  } else {
-    chart.data.labels = labels
-    chart.data.datasets[0]!.data = winValues
-    chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
-    chart.data.datasets[0]!.borderRadius = 0
-    chart.data.datasets[1]!.data = lossValues
-    chart.data.datasets[1]!.backgroundColor = sxDashIsDark() ? 'rgba(246, 242, 251, 0.22)' : '#9ca3af'
-    chart.data.datasets[1]!.borderRadius = 0
-    const xScale = chart.options.scales?.x as { suggestedMax?: number; ticks?: { stepSize?: number; color?: string } }
-    if (xScale) {
-      xScale.suggestedMax = suggestedMax
-      if (xScale.ticks) {
-        xScale.ticks.stepSize = stepSize
-        xScale.ticks.color = axisColor
-      }
-    }
-    const yScale = chart.options.scales?.y as { ticks?: { color?: string } }
-    if (yScale?.ticks) yScale.ticks.color = axisColor
-  }
-  chart.update()
-}
-
-function syncWinRateBarChart(canvas: HTMLCanvasElement, points: { label: string; winRate: number | null }[]) {
-  const labels = points.map((p) => p.label)
-  const values = points.map((p) => (p.winRate == null ? 0 : Math.round(p.winRate * 100) / 100))
-  const axisColor = sxDashAxisLabelColor()
-
-  let chart = sxWinRateChartRegistry.get(canvas)
-  if (!chart) {
-    const config: ChartConfiguration<'bar'> = {
-      type: 'bar',
-      plugins: [sxAxisLinePlugin],
-      data: {
-        labels,
-        datasets: [
-          {
-            data: values,
-            backgroundColor: sxDashBarColor(),
-            borderRadius: 0,
-            borderSkipped: false,
-            barPercentage: 0.5,
-            categoryPercentage: 0.7,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            enabled: true,
-            callbacks: {
-              label: (item) => `${typeof item.raw === 'number' ? item.raw.toFixed(0) : 0}% win rate`,
-            },
-          },
-        },
-        scales: {
-          y: {
-            min: 0,
-            max: 100,
-            ticks: { stepSize: 20, color: axisColor, callback: (v) => `${v}%` },
-            // The zero line doubles as the chart's x-axis, so it stays solid; every
-            // other horizontal gridline is dotted for less visual noise. Chart.js
-            // draws gridlines using the scale's `border.dash`, not `grid.borderDash`.
-            // `drawTicks` is off so no tick stubs poke out to the left of the
-            // y-axis line into the label gutter.
-            grid: {
-              color: (ctx) => sxDashGridColor(ctx.tick?.value === 0),
-              lineWidth: (ctx) => (ctx.tick?.value === 0 ? 1.25 : 1),
-              drawTicks: false,
-            },
-            border: { display: false, dash: (ctx) => (ctx.tick?.value === 0 ? [] : [4, 4]) },
-          },
-          x: {
-            grid: { display: false },
-            ticks: { color: axisColor, font: { weight: '500' } },
-            border: { display: false },
-          },
-        },
-      },
-    }
-    chart = new Chart(canvas, config)
-    sxWinRateChartRegistry.set(canvas, chart)
-  } else {
-    chart.data.labels = labels
-    chart.data.datasets[0]!.data = values
-    chart.data.datasets[0]!.backgroundColor = sxDashBarColor()
-    chart.data.datasets[0]!.borderRadius = 0
-    const yScale = chart.options.scales?.y as { ticks?: { color?: string } }
-    if (yScale?.ticks) yScale.ticks.color = axisColor
-    const xScale = chart.options.scales?.x as { ticks?: { color?: string } }
-    if (xScale?.ticks) xScale.ticks.color = axisColor
-  }
-  chart.update()
-}
 import {
   appPageFromPath,
   appViewFromPath,
@@ -692,24 +128,7 @@ import {
   type MessageKey,
 } from '../i18n'
 import { readDisplayName, readUserAvatar } from './dashboardUserPrefs'
-import { buildDashboardSampleSessions } from './dashboardSamplePreview'
-import {
-  buildDashboardPerfChartSvg,
-  computeEquityCurveSeries,
-  describeDashboardPerfChartPeriod,
-  buildPulseActivityChartSvg,
-  buildPulsePracticeRowsHtml,
-  buildPulsePracticeSplitHtml,
-  buildPulseSymbolRowsHtml,
-  buildPulseWinRingSvg,
-  computePulseMoneyTotals,
-  computeSessionPulseStats,
-  formatDashboardPerfMoney,
-  formatDashboardWinRate,
-  formatPulseDuration,
-  monthShortLabel,
-  type DashboardPerfRange,
-} from './dashboardPerfStats'
+import { monthShortLabel } from './dashboardPerfStats'
 import { openSessionSummaryDialog } from '../views/sessionSummaryDialog'
 
 const LS_LOCALE = 'suplexity-dash-locale'
@@ -717,7 +136,6 @@ const LS_SESSION_FILTER = 'suplexity-dash-session-filter'
 const LS_SESSION_SORT = 'suplexity-dash-session-sort'
 const LS_THEME = 'suplexity-dash-theme-v3'
 const LS_ACCOUNT_TIER = 'suplexity-account-tier'
-const LS_PULSE_RANGE = 'suplexity-dash-pulse-range'
 const LS_TESTING_TAB = 'suplexity-dash-testing-tab'
 const LS_TRADES_HIDDEN_COLUMNS = 'suplexity-dash-trades-hidden-columns'
 
@@ -776,8 +194,6 @@ type TestingTab = (typeof TESTING_TABS)[number]
 
 /** Sidebar entries — the four testing tabs plus the standalone pages. */
 type DashNavKey = TestingTab | 'strategy' | 'billing' | 'settings'
-
-const PERF_RANGE_VALUES = ['week', 'month', 'lifetime'] as const
 
 const SESSION_FILTER_VALUES = [
   'all',
@@ -868,24 +284,6 @@ function readSessionSort(): SessionSortValue {
 function writeSessionSort(sort: SessionSortValue) {
   try {
     localStorage.setItem(LS_SESSION_SORT, sort)
-  } catch {
-    /* noop */
-  }
-}
-
-function readPulseRange(): DashboardPerfRange {
-  try {
-    const v = localStorage.getItem(LS_PULSE_RANGE)
-    if (v && PERF_RANGE_VALUES.includes(v as DashboardPerfRange)) return v as DashboardPerfRange
-  } catch {
-    /* noop */
-  }
-  return 'lifetime'
-}
-
-function writePulseRange(range: DashboardPerfRange) {
-  try {
-    localStorage.setItem(LS_PULSE_RANGE, range)
   } catch {
     /* noop */
   }
@@ -1219,7 +617,7 @@ function readDashTheme(): DashboardThemeMode {
   } catch {
     /* noop */
   }
-  return 'dark'
+  return 'light'
 }
 
 function writeDashTheme(mode: DashboardThemeMode) {
@@ -1284,112 +682,6 @@ function appendElementsFromHtml(host: HTMLElement, html: string) {
 
 function saveSessionDraft(p: SessionCreatedPayload) {
   saveSessionDraftCompat(p)
-}
-
-function buildPulseRangeHtml(): string {
-  return `<div class="sx-dash-pulse__range" role="group" aria-label="${te('perf.rangeAria')}" data-i18n-aria-label="perf.rangeAria">
-                  <button type="button" class="sx-dash-pulse__range-btn" data-pulse-range="week" data-i18n="perf.range7d">${te('perf.range7d')}</button>
-                  <button type="button" class="sx-dash-pulse__range-btn" data-pulse-range="month" data-i18n="perf.range30d">${te('perf.range30d')}</button>
-                  <button type="button" class="sx-dash-pulse__range-btn sx-dash-pulse__range-btn--active" data-pulse-range="lifetime" aria-pressed="true" data-i18n="perf.rangeAll">${te('perf.rangeAll')}</button>
-                </div>`
-}
-
-function buildSessionPulseKpiHtml(opts?: {
-  titleId?: string
-  extraClass?: string
-  /** Render only the KPI grid — used where the page already has a title and range picker. */
-  bare?: boolean
-}): string {
-  const titleId = opts?.titleId ?? 'sx-dash-pulse-title'
-  const extraClass = opts?.extraClass ? ` ${opts.extraClass}` : ''
-  const head = opts?.bare
-    ? ''
-    : `<div class="sx-dash-pulse__head">
-                <div>
-                  <h3 id="${titleId}" class="sx-dash-pulse__title" data-i18n="pulse.title">${te('pulse.title')}</h3>
-                  <p class="sx-dash-pulse__sub" data-i18n="pulse.subtitle">${te('pulse.subtitle')}</p>
-                </div>
-                ${buildPulseRangeHtml()}
-              </div>`
-  const labelAttr = opts?.bare
-    ? `aria-label="${te('kpi.groupAria')}" data-i18n-aria-label="kpi.groupAria"`
-    : `aria-labelledby="${titleId}"`
-  const bareClass = opts?.bare ? ' sx-dash-pulse--bare' : ''
-  return `
-            <section class="sx-dash-pulse sx-dash-pulse--pro sx-dash-pulse--kpi-only${bareClass}${extraClass}" ${labelAttr} data-sx-session-pulse>
-              ${head}
-
-              <div class="sx-dash-pulse__kpi" role="group" aria-label="${te('kpi.groupAria')}" data-i18n-aria-label="kpi.groupAria">
-                <div class="sx-dash-pulse__kpi-item">
-                  <div class="sx-dash-pulse__kpi-top">
-                    <span class="sx-dash-pulse__kpi-label" data-i18n="kpi.timeInvested">${te('kpi.timeInvested')}</span>
-                    <span class="sx-dash-pulse__kpi-icon" aria-hidden="true"><i class="fa-solid fa-stopwatch"></i></span>
-                  </div>
-                  <p class="sx-dash-pulse__kpi-value" data-sx-pulse="practice">—</p>
-                  <div class="sx-dash-pulse__kpi-foot">
-                    <p class="sx-dash-pulse__kpi-meta" data-sx-pulse="practice-hint">${te('kpi.timeInvestedHint')}</p>
-                    <button
-                      type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-sx-pulse="practice-info"
-                      data-tip="${te('kpi.timeInvestedHint')}"
-                      aria-label="${te('kpi.timeInvestedAbout')}"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-                  </div>
-                </div>
-                <div class="sx-dash-pulse__kpi-item">
-                  <div class="sx-dash-pulse__kpi-top">
-                    <span class="sx-dash-pulse__kpi-label" data-i18n="kpi.replayedTime">${te('kpi.replayedTime')}</span>
-                    <span class="sx-dash-pulse__kpi-icon sx-dash-pulse__kpi-icon--blue" aria-hidden="true"><i class="fa-solid fa-chart-line"></i></span>
-                  </div>
-                  <p class="sx-dash-pulse__kpi-value" data-sx-pulse="historical">—</p>
-                  <div class="sx-dash-pulse__kpi-foot">
-                    <p class="sx-dash-pulse__kpi-meta" data-sx-pulse="historical-hint">${te('kpi.replayedTimeHint')}</p>
-                    <button
-                      type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-sx-pulse="historical-info"
-                      data-tip="${te('kpi.replayedTimeHint')}"
-                      aria-label="${te('kpi.replayedTimeAbout')}"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-                  </div>
-                </div>
-                <div class="sx-dash-pulse__kpi-item">
-                  <div class="sx-dash-pulse__kpi-top">
-                    <span class="sx-dash-pulse__kpi-label" data-i18n="kpi.netPnl">${te('kpi.netPnl')}</span>
-                    <span class="sx-dash-pulse__kpi-icon sx-dash-pulse__kpi-icon--green" aria-hidden="true"><i class="fa-solid fa-sack-dollar"></i></span>
-                  </div>
-                  <p class="sx-dash-pulse__kpi-value" data-sx-pulse="pnl">—</p>
-                  <div class="sx-dash-pulse__kpi-foot">
-                    <p class="sx-dash-pulse__kpi-meta" data-sx-pulse="pnl-hint">${te('kpi.netPnlHint')}</p>
-                    <button
-                      type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-sx-pulse="pnl-info"
-                      data-tip="${te('kpi.netPnlHint')}"
-                      aria-label="${te('kpi.netPnlAbout')}"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-                  </div>
-                </div>
-                <div class="sx-dash-pulse__kpi-item">
-                  <div class="sx-dash-pulse__kpi-top">
-                    <span class="sx-dash-pulse__kpi-label" data-i18n="kpi.winRate">${te('kpi.winRate')}</span>
-                    <span class="sx-dash-pulse__kpi-icon sx-dash-pulse__kpi-icon--gold" aria-hidden="true"><i class="fa-solid fa-trophy"></i></span>
-                  </div>
-                  <p class="sx-dash-pulse__kpi-value" data-sx-pulse="winrate">—</p>
-                  <div class="sx-dash-pulse__kpi-foot">
-                    <p class="sx-dash-pulse__kpi-meta" data-sx-pulse="winrate-hint">${te('kpi.winRateHint')}</p>
-                    <button
-                      type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-sx-pulse="winrate-info"
-                      data-tip="${te('kpi.winRateHint')}"
-                      aria-label="${te('kpi.winRateAbout')}"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-                  </div>
-                </div>
-              </div>
-            </section>`
 }
 
 function buildPartnersSectionHtml(): string {
@@ -1576,6 +868,7 @@ function buildDashTopbarHtml(): string {
             <i class="fa-solid fa-bars" aria-hidden="true"></i>
           </label>
 
+
           <div class="sx-dash-bar__brand">
             ${tradeneuBrandHtml()}
           </div>
@@ -1640,132 +933,11 @@ function buildDashTopbarHtml(): string {
 }
 
 /**
- * Home hero: the "Backtesting" eyebrow, a headline that changes with whether
- * the trader has a session to come back to, and a preview card for that last
- * session. Copy, the resume button and the card are all filled in by
- * `syncDashHero()`, so the static markup ships the empty state.
- */
-function buildDashboardPageHeadHtml(): string {
-  return `
-            <section class="sx-dash-hero" data-sx-dash-hero>
-              <div class="sx-desk-stage">
-              <div class="sx-dash-hero__copy">
-                <h1 class="sx-dash-hero__title">
-                  <span class="sx-dash-hero__title-lead" data-sx-hero-title>${te('dash.hero.emptyLead')}</span>
-                  <span class="sx-dash-hero__accent" data-sx-hero-accent>${te('dash.hero.emptyAccent')}</span>
-                </h1>
-                <p class="sx-dash-hero__sub" data-sx-hero-sub>${te('dash.hero.emptySub')}</p>
-                <p class="sx-dash-hero__note" data-sx-hero-note data-i18n="dash.hero.firstRunNote" hidden>${te('dash.hero.firstRunNote')}</p>
-              </div>
-              <div class="sx-dash-hero__paths">
-                <button type="button" class="sx-dash-path sx-dash-path--lead" data-action="resume-session" data-sx-hero-resume hidden>
-                  <span class="sx-dash-path__mark" aria-hidden="true">01</span>
-                  <span class="sx-dash-path__main">
-                    <span class="sx-dash-path__badge" data-i18n="dash.hero.pathResumeBadge">${te('dash.hero.pathResumeBadge')}</span>
-                    <span class="sx-dash-path__title" data-sx-hero-resume-title>${te('dash.hero.resumeSession', { name: '' })}</span>
-                    <span class="sx-dash-path__link" data-sx-hero-resume-link>${te('dash.hero.pathResumeLink')}</span>
-                    <span class="sx-dash-path__desc" data-sx-hero-resume-desc></span>
-                  </span>
-                  <span class="sx-dash-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-                </button>
-                <button type="button" class="sx-dash-path" data-action="backtest" data-sx-hero-new>
-                  <span class="sx-dash-path__mark" data-sx-hero-new-mark aria-hidden="true">02</span>
-                  <span class="sx-dash-path__main">
-                    <span class="sx-dash-path__title" data-sx-hero-new-title>${te('dash.hero.pathNewTitle')}</span>
-                    <span class="sx-dash-path__link" data-sx-hero-new-link>${te('dash.hero.pathNewLink')}</span>
-                    <span class="sx-dash-path__desc" data-sx-hero-new-desc>${te('dash.hero.pathNewDesc')}</span>
-                  </span>
-                  <span class="sx-dash-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-                </button>
-                <button type="button" class="sx-dash-path" data-action="open-strategy">
-                  <span class="sx-dash-path__mark" data-sx-hero-strategy-mark aria-hidden="true">03</span>
-                  <span class="sx-dash-path__main">
-                    <span class="sx-dash-path__title" data-i18n="dash.hero.pathStrategyTitle">${te('dash.hero.pathStrategyTitle')}</span>
-                    <span class="sx-dash-path__link" data-i18n="dash.hero.pathStrategyLink">${te('dash.hero.pathStrategyLink')}</span>
-                    <span class="sx-dash-path__desc" data-i18n="dash.hero.pathStrategyDesc">${te('dash.hero.pathStrategyDesc')}</span>
-                  </span>
-                  <span class="sx-dash-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-                </button>
-              </div>
-              </div>
-            </section>`
-}
-
-function buildDashGraphCardsHtml(): string {
-  return `
-            <div class="sx-dash-graphs">
-              <div class="sx-dash-graph--full sx-dash-graphs-row">
-                <article class="sx-dash-graph">
-                  <div class="sx-dash-graph__head sx-dash-graph__head--range">
-                    <h3 class="sx-dash-graph__title" data-i18n="charts.timeInvested">${te('charts.timeInvested')}</h3>
-                    <div class="sx-dash-graph__head-right">
-                      <div class="sx-dash-graph__tabs" role="tablist" aria-label="${te('charts.timeInvestedRangeAria')}" data-i18n-aria-label="charts.timeInvestedRangeAria">
-                        <button type="button" class="sx-dash-graph__tab sx-dash-graph__tab--active" data-sx-activity-range="daily" role="tab" aria-selected="true" aria-label="${te('charts.daily')}" data-i18n-aria-label="charts.daily">D</button>
-                        <button type="button" class="sx-dash-graph__tab" data-sx-activity-range="weekly" role="tab" aria-selected="false" aria-label="${te('charts.weekly')}" data-i18n-aria-label="charts.weekly">W</button>
-                        <button type="button" class="sx-dash-graph__tab" data-sx-activity-range="monthly" role="tab" aria-selected="false" aria-label="${te('charts.monthly')}" data-i18n-aria-label="charts.monthly">M</button>
-                        <button type="button" class="sx-dash-graph__tab" data-sx-activity-range="yearly" role="tab" aria-selected="false" aria-label="${te('charts.yearly')}" data-i18n-aria-label="charts.yearly">Y</button>
-                      </div>
-                      <strong class="sx-dash-graph__total" data-sx-activity-total>—</strong>
-                    </div>
-                  </div>
-                  <div class="sx-dash-graph__chart sx-dash-activity-chart" role="img" aria-label="${te('charts.practiceByDayAria')}" data-i18n-aria-label="charts.practiceByDayAria">
-                    <canvas data-sx-activity-chart-canvas></canvas>
-            </div>
-                </article>
-
-                <article class="sx-dash-graph">
-                  <h3 class="sx-dash-graph__title" data-i18n="charts.equityCurve">${te('charts.equityCurve')}</h3>
-                  <div class="sx-dash-graph__chart sx-dash-equity-chart" role="img" aria-label="${te('charts.equityAria')}" data-i18n-aria-label="charts.equityAria">
-                    <canvas data-sx-equity-chart-canvas></canvas>
-                  </div>
-                </article>
-          </div>
-
-              <div class="sx-dash-graph--full sx-dash-graphs-row">
-                <article class="sx-dash-graph">
-                  <div class="sx-dash-graph__head">
-                    <h3 class="sx-dash-graph__title" data-i18n="charts.winRate">${te('charts.winRate')}</h3>
-            <button
-              type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-tip="${te('charts.winRateTip')}"
-                      data-i18n-data-tip="charts.winRateTip"
-                      aria-label="${te('kpi.winRateAbout')}"
-                      data-i18n-aria-label="kpi.winRateAbout"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-        </div>
-                  <div class="sx-dash-graph__chart sx-dash-winrate-chart" role="img" aria-label="${te('charts.winRateAria')}" data-i18n-aria-label="charts.winRateAria">
-                    <canvas data-sx-winrate-chart-canvas></canvas>
-                  </div>
-                </article>
-
-                <article class="sx-dash-graph">
-                  <div class="sx-dash-graph__head">
-                    <h3 class="sx-dash-graph__title" data-i18n="charts.tradesBySymbol">${te('charts.tradesBySymbol')}</h3>
-            <button
-              type="button"
-                      class="sx-dash-pulse__kpi-info"
-                      data-tip="${te('charts.tradesBySymbolTip')}"
-                      data-i18n-data-tip="charts.tradesBySymbolTip"
-                      aria-label="${te('charts.tradesBySymbolAbout')}"
-                      data-i18n-aria-label="charts.tradesBySymbolAbout"
-                    >${DASH_KPI_INFO_ICON_SVG}</button>
-        </div>
-                  <div class="sx-dash-graph__chart sx-dash-symbols-chart" role="img" aria-label="${te('charts.tradesBySymbol')}" data-i18n-aria-label="charts.tradesBySymbol">
-                    <canvas data-sx-symbols-chart-canvas></canvas>
-                  </div>
-                </article>
-              </div>
-            </div>`
-}
-
-/**
  * TraderLocal-style dark dashboard — session launcher & markets.
  */
 export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   document.documentElement.removeAttribute('data-theme')
   document.title = `Tradeneu — ${translate('nav.dashboard')}`
-  let activityChartRange: 'daily' | 'weekly' | 'monthly' | 'yearly' = 'daily'
 
   root.replaceChildren()
   appendElementsFromHtml(
@@ -1799,26 +971,8 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
 
           <div class="sx-dash-testing__panels">
           <div class="sx-dash-testing-panel sx-dash-testing-panel--dashboard" data-testing-panel="dashboard" role="tabpanel">
-            ${buildDashboardPageHeadHtml()}
-
-            <section class="sx-dash-performance" aria-labelledby="sx-dash-performance-title">
-              <header class="sx-dash-performance__head">
-                <div class="sx-dash-partners__head">
-                  <span class="sx-dash-partners__rule" aria-hidden="true"></span>
-                  <h2 id="sx-dash-performance-title" class="sx-dash-partners__title" data-i18n="perf.title">${te('perf.title')}</h2>
-                  <span class="sx-dash-partners__rule sx-dash-partners__rule--end" aria-hidden="true"></span>
-                </div>
-                <p class="sx-dash-perf-sample" data-sx-perf-sample hidden data-i18n="dash.perfSample.note">${te('dash.perfSample.note')}</p>
-                ${buildPulseRangeHtml()}
-        </header>
-
-              ${buildSessionPulseKpiHtml({ bare: true })}
-
-              ${buildDashGraphCardsHtml()}
-            </section>
-
-            <div class="sx-dash-recent-sessions-host" data-sx-recent-sessions-anchor="dashboard"></div>
-            </div>
+            <div data-sx-home-board></div>
+          </div>
 
           <div class="sx-dash-testing-panel hidden" data-testing-panel="sessions" role="tabpanel" hidden>
             <div class="sx-dash-recent-sessions-host" data-sx-recent-sessions-anchor="sessions">
@@ -2116,6 +1270,20 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   const mlPill = root.querySelector('#sx-ml-pill')
   const mlPillMobiles = root.querySelectorAll('[data-sx-ml-pill-mobile]')
 
+  const homeBoardHost = root.querySelector<HTMLElement>('[data-sx-home-board]')
+  const homeBoard: HomeBoard | null = homeBoardHost
+    ? mountHomeBoard(homeBoardHost, {
+        getSessions: listSessions,
+        getLastSessionId,
+        openJournal: (key) => sxOpenTradeJournalDialog(key),
+        startReplay: (draft) => {
+          void ensureSessionSlot().then((ok) => {
+            if (ok) sessionModal.open({ sessionType: 'backtest', draft })
+          })
+        },
+      })
+    : null
+
   if (appRoot) {
     applyDashTheme(appRoot, readDashTheme())
     syncDashFullscreenUi(appRoot)
@@ -2129,14 +1297,12 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         // Chart.js draws axis labels onto <canvas>, so they don't repaint on their own when
         // the CSS theme variables flip — force a redraw so they pick up the new text color.
         sxAnalyticsPage?.renderAll()
-        syncSessionPulse()
-        syncDashboardPerf()
         syncTradesUi()
       })
     })
 
     root.querySelectorAll<HTMLButtonElement>('[data-action="ai-chat"]').forEach((el) => {
-      el.addEventListener('click', () => setAiChatOpen(appRoot, true))
+      makeAiFabDraggable(el, () => setAiChatOpen(appRoot, true))
     })
     root.querySelectorAll<HTMLButtonElement>('[data-action="ai-chat-close"]').forEach((el) => {
       el.addEventListener('click', () => setAiChatOpen(appRoot, false))
@@ -2729,9 +1895,9 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   }
 
   function syncRecentSessionsUi() {
-    // Ahead of the guard below: the hero and its onboarding state don't live in
-    // the sessions section, so they must still sync if that section is absent.
-    syncDashHero()
+    // Ahead of the guard below: the home board doesn't live in the sessions
+    // section, so it must still sync if that section is absent.
+    homeBoard?.sync()
 
     const list = root.querySelector('#sx-dash-session-list')
     const countEl = root.querySelector('[data-sx-sessions-count]')
@@ -2782,10 +1948,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     // destination panel whenever you switch tabs, so doing the hidden ones here
     // just made every tab switch pay for work nobody could see.
     const tabNow = activeTestingTab
-    if (tabNow === null || tabNow === 'dashboard' || tabNow === 'analytics') {
-      syncDashboardPerf()
-      syncSessionPulse()
-    }
     if (tabNow === null || tabNow === 'trades') syncTradesUi()
   }
 
@@ -2817,13 +1979,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       panel.classList.toggle('hidden', !on)
       panel.hidden = !on
     })
-    if (tab === 'dashboard' || tab === 'sessions') {
-      const sessionsSection = root.querySelector<HTMLElement>('.sx-dash-recent-sessions-block')
-      const targetAnchor = root.querySelector<HTMLElement>(`[data-sx-recent-sessions-anchor="${tab}"]`)
-      if (sessionsSection && targetAnchor && sessionsSection.parentElement !== targetAnchor) {
-        targetAnchor.appendChild(sessionsSection)
-      }
-    }
     const partnersSection = root.querySelector<HTMLElement>('[data-sx-partners-section]')
     if (partnersSection) {
       const hidePartners = tab === 'trades' || tab === 'sessions' || tab === 'analytics'
@@ -2837,12 +1992,8 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       if (bar) bar.hidden = true
     }
     setSideNavActive(tab)
-    // syncRecentSessionsUi already refreshes the pulse and perf panels when the
-    // destination is the dashboard, so don't run them a second time here.
     if (tab === 'dashboard' || tab === 'sessions') syncRecentSessionsUi()
     if (tab === 'analytics') {
-      syncSessionPulse()
-      syncDashboardPerf()
       // Let the new tab paint first; the charts fill in on the next frame.
       sxAnalyticsPage?.invalidate()
       requestAnimationFrame(() => {
@@ -3348,9 +2499,9 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         updateSessionReplay(sessionId, {
           ...liveSession.replayState,
           account: { ...liveSession.replayState.account, closedTrades },
-          savedAt: Date.now(),
         })
         syncTradesUi()
+        homeBoard?.sync()
       },
       getPrev: prevKey ? () => sxBuildJournalEntry(prevKey) : undefined,
       getNext: nextKey ? () => sxBuildJournalEntry(nextKey) : undefined,
@@ -4796,337 +3947,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     })
   }
 
-  /**
-   * Fills the home hero from the session the trader would most likely want back:
-   * the last one they opened, falling back to the newest. With no sessions at all
-   * the resume button and preview card stay hidden and the copy switches to the
-   * first-run pitch.
-   */
-  function syncDashHero() {
-    const hero = root.querySelector<HTMLElement>('[data-sx-dash-hero]')
-    if (!hero) return
-    const titleEl = hero.querySelector<HTMLElement>('[data-sx-hero-title]')
-    const accentEl = hero.querySelector<HTMLElement>('[data-sx-hero-accent]')
-    const subEl = hero.querySelector<HTMLElement>('[data-sx-hero-sub]')
-    const resumeBtn = hero.querySelector<HTMLButtonElement>('[data-sx-hero-resume]')
-    const newBtn = hero.querySelector<HTMLButtonElement>('[data-sx-hero-new]')
-    const noteEl = hero.querySelector<HTMLElement>('[data-sx-hero-note]')
-    const countEl = hero.querySelector<HTMLElement>('[data-sx-hero-count]')
-    const sessions = listSessions()
-    const lastId = getLastSessionId()
-    const session = (lastId ? getSession(lastId) : null) ?? sessions[0] ?? null
-    const firstRun = session == null
-
-    const sampleNote = root.querySelector<HTMLElement>('[data-sx-perf-sample]')
-    if (sampleNote) sampleNote.hidden = !firstRun
-    hero.classList.toggle('is-first-run', firstRun)
-    if (noteEl) noteEl.hidden = true
-    if (subEl) subEl.hidden = firstRun
-
-    if (countEl) {
-      countEl.hidden = firstRun
-      countEl.textContent = firstRun ? '' : tCount('unit.sessions', sessions.length)
-    }
-
-    if (accentEl) accentEl.hidden = false
-    if (firstRun) {
-      if (titleEl) titleEl.textContent = translate('dash.hero.emptyLead')
-      if (accentEl) accentEl.textContent = translate('dash.hero.emptyAccent')
-      if (subEl) subEl.textContent = translate('dash.hero.emptySub')
-    } else {
-      if (titleEl) titleEl.textContent = translate('dash.hero.resumeTitle')
-      if (accentEl) accentEl.textContent = translate('dash.hero.resumeAccent')
-      if (subEl) {
-        subEl.textContent = translate('dash.hero.resumeSub', {
-          sessions: tCount('unit.sessions', sessions.length),
-        })
-      }
-    }
-
-    const newTitle = hero.querySelector<HTMLElement>('[data-sx-hero-new-title]')
-    const newLink = hero.querySelector<HTMLElement>('[data-sx-hero-new-link]')
-    const newDesc = hero.querySelector<HTMLElement>('[data-sx-hero-new-desc]')
-    const newMark = hero.querySelector<HTMLElement>('[data-sx-hero-new-mark]')
-    const strategyMark = hero.querySelector<HTMLElement>('[data-sx-hero-strategy-mark]')
-    if (newBtn) newBtn.classList.toggle('sx-dash-path--lead', firstRun)
-    if (newMark) newMark.textContent = firstRun ? '01' : '02'
-    if (strategyMark) strategyMark.textContent = firstRun ? '02' : '03'
-    if (newTitle) newTitle.textContent = translate(firstRun ? 'dash.hero.pathFirstTitle' : 'dash.hero.pathNewTitle')
-    if (newLink) newLink.textContent = translate(firstRun ? 'dash.hero.pathFirstLink' : 'dash.hero.pathNewLink')
-    if (newDesc) newDesc.textContent = translate(firstRun ? 'dash.hero.pathFirstDesc' : 'dash.hero.pathNewDesc')
-
-    if (!resumeBtn) return
-    if (firstRun || !session) {
-      resumeBtn.hidden = true
-      resumeBtn.removeAttribute('data-session-id')
-      return
-    }
-
-    const bt = session.lastBacktest
-    const replay = session.replayState
-    const closed = replay?.account.closedTrades ?? []
-    const useReplay = closed.length > 0 && (bt == null || (replay?.savedAt ?? 0) >= bt.ranAt)
-    const netPnl = useReplay ? closed.reduce((sum, trade) => sum + trade.pnl, 0) : bt?.netPnl ?? 0
-    const tradeCount = useReplay ? closed.length : bt?.totalTrades ?? 0
-    const initialBalance = parseSessionBalanceNumber(session.balance)
-    const equity = initialBalance != null ? formatDashMoney(initialBalance + netPnl) : ''
-    const status =
-      tradeCount > 0
-        ? translate('dash.hero.lastSession', { trades: tCount('unit.trades', tradeCount) })
-        : translate('dash.hero.lastSessionNoTrades')
-
-    resumeBtn.hidden = false
-    resumeBtn.setAttribute('data-session-id', session.id)
-    const resumeTitle = hero.querySelector<HTMLElement>('[data-sx-hero-resume-title]')
-    const resumeLink = hero.querySelector<HTMLElement>('[data-sx-hero-resume-link]')
-    const resumeDesc = hero.querySelector<HTMLElement>('[data-sx-hero-resume-desc]')
-    if (resumeTitle) resumeTitle.textContent = translate('dash.hero.resumeSession', { name: session.name })
-    if (resumeLink) {
-      resumeLink.textContent = translate('dash.hero.replayLabel', {
-        symbol: primarySessionSymbol(session.assets),
-      })
-    }
-    if (resumeDesc) resumeDesc.textContent = equity ? `${status} · ${equity}` : status
-  }
-
-  function sessionsForDeskPreview(): StoredSession[] {
-    const sessions = listSessions()
-    return sessions.length > 0 ? sessions : buildDashboardSampleSessions()
-  }
-
-  function syncSessionPulse() {
-    const range = readPulseRange()
-    const sessions = sessionsForDeskPreview()
-    const pulse = computeSessionPulseStats(sessions, range, Date.now(), getLastSessionId())
-    const pnlTotals = computePulseMoneyTotals(sessions, range)
-    const directed = pulse.longTrades + pulse.shortTrades
-    const longPct = directed > 0 ? Math.round((pulse.longTrades / directed) * 100) : 50
-    const shortPct = directed > 0 ? 100 - longPct : 50
-    const longPctPrecise = directed > 0 ? (pulse.longTrades / directed) * 100 : 50
-    const shortPctPrecise = directed > 0 ? 100 - longPctPrecise : 50
-
-    const practiceText = formatPulseDuration(pulse.practiceMs)
-    const histText = formatPulseDuration(pulse.historicalMs)
-    const practiceHintText = pulse.sessionsTouched
-      ? translate('kpi.practiceHint', {
-          sessions: tCount('unit.sessions', pulse.sessionsTouched),
-          active: formatPulseDuration(pulse.activePracticeMs),
-        })
-      : translate('kpi.timeInvestedHint')
-    const practiceInfoText = translate('kpi.practiceInfo')
-    // Floor the practice time to the same 1-minute granularity the "Time Invested" KPI
-    // displays (formatPulseDuration never shows less than 1m). Dividing by the raw,
-    // sub-minute practice duration produced wildly inflated multipliers (e.g. 378210×)
-    // that didn't line up with the "1m" the user actually sees on screen.
-    const histMultiplierPracticeFloorMs = 60_000
-    const histMultiplier =
-      pulse.practiceMs > 0 && pulse.historicalMs > 0
-        ? Math.max(1, Math.round(pulse.historicalMs / Math.max(pulse.practiceMs, histMultiplierPracticeFloorMs)))
-        : null
-    const histMultiplierText = histMultiplier != null ? histMultiplier.toLocaleString(undefined) : null
-    const histHintText =
-      histMultiplierText != null
-        ? translate('kpi.replayedHint', { multiplier: histMultiplierText })
-        : translate('kpi.replayedTimeHint')
-    const histInfoText =
-      histMultiplierText != null
-        ? translate('kpi.replayedInfoMultiplier', { multiplier: histMultiplierText })
-        : translate('kpi.replayedInfo')
-    const pnlText = pnlTotals.hasData ? formatDashboardPerfMoney(pnlTotals.netPnl) : '—'
-    const pnlHintText = pnlTotals.hasData
-      ? translate('kpi.pnlHint', {
-          sessions: tCount('unit.sessions', pnlTotals.sessionsActive),
-          trades: tCount('unit.trades', pnlTotals.tradesTaken),
-        })
-      : translate('kpi.netPnlHint')
-    const pnlInfoText = translate('kpi.pnlInfo')
-    const winrateText = formatDashboardWinRate(pulse.winRate)
-    const winrateHintText =
-      pulse.tradesTaken > 0
-        ? translate('kpi.winRateHintValue', {
-            wins: pulse.wins,
-            losses: pulse.losses,
-            total: pulse.tradesTaken,
-          })
-        : translate('kpi.winRateHint')
-    const winrateInfoText = translate('kpi.winRateInfo')
-
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="practice"]').forEach((el) => {
-      el.textContent = practiceText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="historical"]').forEach((el) => {
-      el.textContent = histText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="practice-hint"]').forEach((el) => {
-      el.textContent = practiceHintText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="practice-info"]').forEach((el) => {
-      el.setAttribute('data-tip', practiceInfoText)
-      el.setAttribute('aria-label', practiceInfoText)
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="historical-hint"]').forEach((el) => {
-      el.textContent = histHintText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="historical-info"]').forEach((el) => {
-      el.setAttribute('data-tip', histInfoText)
-      el.setAttribute('aria-label', histInfoText)
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="pnl"]').forEach((el) => {
-      el.textContent = pnlText
-      el.classList.toggle('sx-dash-pulse__kpi-value--ok', pnlTotals.hasData && pnlTotals.netPnl > 0)
-      el.classList.toggle('sx-dash-pulse__kpi-value--warn', pnlTotals.hasData && pnlTotals.netPnl < 0)
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="pnl-hint"]').forEach((el) => {
-      el.textContent = pnlHintText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="pnl-info"]').forEach((el) => {
-      el.setAttribute('data-tip', pnlInfoText)
-      el.setAttribute('aria-label', pnlInfoText)
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="winrate"]').forEach((el) => {
-      el.textContent = winrateText
-      el.classList.toggle('sx-dash-pulse__kpi-value--ok', pulse.winRate != null && pulse.winRate >= 50)
-      el.classList.toggle(
-        'sx-dash-pulse__kpi-value--warn',
-        pulse.winRate != null && pulse.winRate < 50 && pulse.tradesTaken > 0,
-      )
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="winrate-hint"]').forEach((el) => {
-      el.textContent = winrateHintText
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="winrate-info"]').forEach((el) => {
-      el.setAttribute('data-tip', winrateInfoText)
-      el.setAttribute('aria-label', winrateInfoText)
-    })
-
-    // Several of these hosts appear on both the Dashboard and Analytics pages.
-    const pulseHosts = (key: string) => root.querySelectorAll<HTMLElement>(`[data-sx-pulse="${key}"]`)
-
-    pulseHosts('active-session').forEach((el) => {
-      if (pulse.activeSessionName) {
-        el.textContent = `Active · ${pulse.activeSessionName} · ${formatPulseDuration(pulse.activePracticeMs)}`
-        el.title = `${pulse.activeSessionName} — ${formatPulseDuration(pulse.activePracticeMs)} practice`
-      } else {
-        el.textContent = 'No active session'
-        el.removeAttribute('title')
-      }
-    })
-    const practiceSplitHtml = buildPulsePracticeSplitHtml(pulse.sessionPractice)
-    pulseHosts('practice-split').forEach((el) => {
-      el.innerHTML = practiceSplitHtml
-    })
-    const practiceRowsHtml = buildPulsePracticeRowsHtml(pulse.sessionPractice)
-    pulseHosts('practice-sessions').forEach((el) => {
-      el.innerHTML = practiceRowsHtml
-    })
-    const tradesText =
-      pulse.tradesTaken > 0
-        ? `${pulse.tradesTaken} trade${pulse.tradesTaken === 1 ? '' : 's'} · ${pulse.wins}W / ${pulse.losses}L`
-        : 'No closed trades yet'
-    pulseHosts('trades').forEach((el) => {
-      el.textContent = tradesText
-    })
-    const splitLabelText =
-      directed > 0 ? `${longPct}% buys · ${shortPct}% sells` : 'Buys / sells appear after journal closes'
-    pulseHosts('split-label').forEach((el) => {
-      el.textContent = splitLabelText
-    })
-    pulseHosts('long-bar').forEach((el) => {
-      el.style.width = `${longPct}%`
-    })
-    pulseHosts('short-bar').forEach((el) => {
-      el.style.width = `${shortPct}%`
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="trades-count"]').forEach((el) => {
-      el.textContent = `${pulse.tradesTaken}`
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="trades-wl"]').forEach((el) => {
-      el.textContent = `${pulse.wins}W / ${pulse.losses}L`
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="trades-long-pct"]').forEach((el) => {
-      el.textContent = `${longPctPrecise.toFixed(2)}%`
-    })
-    root.querySelectorAll<HTMLElement>('[data-sx-pulse="trades-short-pct"]').forEach((el) => {
-      el.textContent = `${shortPctPrecise.toFixed(2)}%`
-    })
-    const ringHtml = buildPulseWinRingSvg(pulse.winRate)
-    pulseHosts('ring').forEach((el) => {
-      el.innerHTML = ringHtml
-    })
-    const activityHtml = buildPulseActivityChartSvg(pulse.practiceDays)
-    pulseHosts('activity').forEach((el) => {
-      el.innerHTML = activityHtml
-    })
-    const activityPointsByRange: Record<
-      'daily' | 'weekly' | 'monthly' | 'yearly',
-      { label: string; fullLabel?: string; practiceMs: number }[]
-    > = {
-      daily: pulse.practiceDays,
-      weekly: pulse.practiceWeeks,
-      monthly: pulse.practiceMonths.map((m) => ({ label: monthShortLabel(m.year, m.month), practiceMs: m.practiceMs })),
-      yearly: pulse.practiceYears,
-    }
-    const activityFloorByRange: Record<'daily' | 'weekly' | 'monthly' | 'yearly', number> = {
-      daily: 4,
-      weekly: 4,
-      monthly: 10,
-      yearly: 80,
-    }
-    const activityPoints = activityPointsByRange[activityChartRange]
-    const activityTotalMs = activityPoints.reduce((sum, p) => sum + p.practiceMs, 0)
-    root.querySelectorAll<HTMLElement>('[data-sx-activity-total]').forEach((el) => {
-      el.textContent = formatActivityDuration(activityTotalMs)
-    })
-    root.querySelectorAll<HTMLCanvasElement>('[data-sx-activity-chart-canvas]').forEach((canvas) => {
-      syncActivityBarChart(canvas, activityPoints, activityFloorByRange[activityChartRange])
-    })
-    const symbolsHtml = buildPulseSymbolRowsHtml(pulse.symbols)
-    pulseHosts('symbols').forEach((el) => {
-      el.innerHTML = symbolsHtml
-    })
-    root.querySelectorAll<HTMLCanvasElement>('[data-sx-symbols-chart-canvas]').forEach((canvas) => {
-      syncSymbolsBarChart(canvas, pulse.symbols)
-    })
-    root.querySelectorAll<HTMLCanvasElement>('[data-sx-winrate-chart-canvas]').forEach((canvas) => {
-      syncWinRateBarChart(canvas, pulse.winRateMonths)
-    })
-    const insightsHtml = pulse.insights
-      .map((line) => `<li class="sx-dash-pulse__insight"><i class="fa-solid fa-lightbulb" aria-hidden="true"></i><span>${line}</span></li>`)
-      .join('')
-    pulseHosts('insights').forEach((el) => {
-      el.innerHTML = insightsHtml
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-pulse-range]').forEach((btn) => {
-      const on = btn.getAttribute('data-pulse-range') === range
-      btn.classList.toggle('sx-dash-pulse__range-btn--active', on)
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false')
-    })
-  }
-
-  function syncDashboardPerf() {
-    const range = readPulseRange()
-    const sessions = sessionsForDeskPreview()
-    const period = describeDashboardPerfChartPeriod(sessions, 'backtest', range, 'daily')
-
-    root.querySelectorAll<HTMLElement>('[data-sx-time-chart-pan]').forEach((pan) => {
-      pan.innerHTML = buildDashboardPerfChartSvg(sessions, 'backtest', range, 'daily')
-    })
-
-    root.querySelectorAll<HTMLElement>('[data-sx-pnl-chart-period]').forEach((el) => {
-      el.textContent = period
-    })
-
-    root.querySelectorAll<HTMLElement>('[data-sx-time-chart]').forEach((roleImg) => {
-      roleImg.setAttribute('aria-label', `Net P&L path for ${period}`)
-    })
-
-    const equity = computeEquityCurveSeries(sessions, 'backtest')
-    root.querySelectorAll<HTMLCanvasElement>('[data-sx-equity-chart-canvas]').forEach((canvas) => {
-      syncEquityCurveChart(canvas, equity)
-    })
-  }
-
   const sessionFilterPanel = root.querySelector<HTMLElement>('[data-sx-session-dd="filter"] .sx-dash-perf-panel')
   const sessionSortPanel = root.querySelector<HTMLElement>('[data-sx-session-dd="sort"] .sx-dash-perf-panel')
   if (sessionFilterPanel) sessionFilterPanel.innerHTML = buildSessionFilterPanelHtml()
@@ -5319,26 +4139,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       return
     }
     if (!t.closest('[data-sx-help]')) closeAllHelpMenus()
-
-    const activityRangeBtn = t.closest<HTMLButtonElement>('[data-sx-activity-range]')
-    if (activityRangeBtn && root.contains(activityRangeBtn)) {
-      const range = activityRangeBtn.getAttribute('data-sx-activity-range') as
-        | 'daily'
-        | 'weekly'
-        | 'monthly'
-        | 'yearly'
-        | null
-      if (range && range !== activityChartRange) {
-        activityChartRange = range
-        root.querySelectorAll<HTMLButtonElement>('[data-sx-activity-range]').forEach((btn) => {
-          const on = btn.getAttribute('data-sx-activity-range') === range
-          btn.classList.toggle('sx-dash-graph__tab--active', on)
-          btn.setAttribute('aria-selected', on ? 'true' : 'false')
-        })
-        syncSessionPulse()
-      }
-      return
-    }
 
     const sessionDdBtn = t.closest<HTMLButtonElement>('[data-sxt-session-dd-btn]')
     if (sessionDdBtn && root.contains(sessionDdBtn)) {
@@ -5654,16 +4454,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         row?.classList.toggle('sx-dash-session-row--expanded', expanded)
         details?.classList.toggle('hidden', !expanded)
         sessionAction.setAttribute('aria-expanded', expanded ? 'true' : 'false')
-      }
-      return
-    }
-    const pulseRangeBtn = t.closest<HTMLButtonElement>('[data-pulse-range]')
-    if (pulseRangeBtn && root.contains(pulseRangeBtn)) {
-      const v = pulseRangeBtn.getAttribute('data-pulse-range')
-      if (v && PERF_RANGE_VALUES.includes(v as DashboardPerfRange)) {
-        writePulseRange(v as DashboardPerfRange)
-        syncSessionPulse()
-        syncDashboardPerf()
       }
       return
     }
@@ -6049,8 +4839,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     // Chart.js labels and KPI tooltips are built from JS strings, not
     // data-i18n markup, so the deep-dive analytics tab needs a manual re-render.
     sxAnalyticsPage?.renderAll()
-    // Home dashboard pulse (KPIs + month/day chart labels) is also JS-built.
-    syncSessionPulse()
     // Sidebar plan tag / note and the guest display name.
     applyAccountTierUi()
     syncSidebarProfile()

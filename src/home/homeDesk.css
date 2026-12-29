@@ -3,7 +3,7 @@
    The theme toggle still swaps the two palettes below. */
 
 #sx-app-root.sx-desk {
-  --desk-bg: #f3f3f1;
+  --desk-bg: #ebecee;
   --desk-panel: #ffffff;
   --desk-line: rgba(17, 18, 20, 0.08);
   --desk-line-strong: rgba(17, 18, 20, 0.16);
@@ -30,14 +30,14 @@
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] {
-  --desk-bg: #121416;
-  background: #121416 !important;
-  --desk-panel: #1c1f24;
+  --desk-bg: #000000;
+  background: #000000 !important;
+  --desk-panel: #121213;
   --desk-line: rgba(255, 255, 255, 0.08);
   --desk-line-strong: rgba(255, 255, 255, 0.16);
-  --desk-text: #f6f2fb;
-  --desk-muted: #c4b5d4;
-  --desk-faint: #8d7a9e;
+  --desk-text: #f1f3f6;
+  --desk-muted: #a8a9ad;
+  --desk-faint: #8e9096;
   --desk-up: #1f9d72;
   --desk-down: #d2544a;
   --desk-btn: #34383f;
@@ -58,7 +58,7 @@
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash {
-  background: #121416 !important;
+  background: #000000 !important;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash__orb {
@@ -2407,7 +2407,7 @@
   background:
     radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
     #1a1028;
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-billing-pay__mode:hover {
@@ -2422,7 +2422,7 @@
   background:
     radial-gradient(180px 90px at 0% 0%, rgba(168, 85, 247, 0.28), transparent 70%),
     #1a1028;
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-billing-pay__mode-icon {
@@ -2454,7 +2454,7 @@
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-billing-pick__btn {
   border-color: rgba(196, 140, 255, 0.18);
   background: #1a1028;
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-billing-pick__btn:hover,
@@ -2504,27 +2504,27 @@
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__ico {
-  color: #c4b5d4;
+  color: #a8a9ad;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link--active .sx-dash-side__ico,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:hover .sx-dash-side__ico {
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__section {
-  color: #8d7a9e;
+  color: #8e9096;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:hover {
   background: rgba(255, 255, 255, 0.06);
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link--active,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link--active:hover {
   background: #34383f;
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link > span {
@@ -2555,14 +2555,14 @@
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path {
   border-color: rgba(255, 255, 255, 0.08);
-  background: #1c1f24;
-  color: #f6f2fb;
+  background: #121213;
+  color: #f1f3f6;
   box-shadow: none;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path--lead {
   border-color: rgba(255, 255, 255, 0.16);
-  background: #1c1f24;
+  background: #121213;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path:hover {
@@ -2592,17 +2592,17 @@
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__desc {
-  color: #c4b5d4;
+  color: #a8a9ad;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-path__arrow {
   background: rgba(255, 255, 255, 0.06);
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-pulse__kpi,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-performance .sx-dash-graph {
-  background: #1c1f24;
+  background: #121213;
   border-color: rgba(255, 255, 255, 0.08);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.24);
 }
@@ -2618,7 +2618,7 @@
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-browse__chip,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-perf-empty,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-recent-sessions {
-  background: #1c1f24;
+  background: #121213;
   border-color: rgba(255, 255, 255, 0.08);
   border-radius: 18px;
 }
@@ -2650,7 +2650,7 @@
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-creator__row.is-on {
   background: #34383f;
   border-color: rgba(255, 255, 255, 0.16);
-  color: #f6f2fb;
+  color: #f1f3f6;
 }
 
 /* Sidebar and header — flat, with one clear selected state. */
@@ -2809,7 +2809,7 @@
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__username {
   background-image: none;
-  color: #f6f2fb;
+  color: #f1f3f6;
   -webkit-text-fill-color: currentColor;
 }
 
@@ -2823,7 +2823,7 @@
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__ico {
   background: transparent;
-  color: #8d7a9e;
+  color: #8e9096;
 }
 
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:hover {
@@ -2834,7 +2834,7 @@
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:hover .sx-dash-side__ico,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:focus-visible > span,
 #sx-app-root.sx-desk[data-dashboard-theme='dark'] .sx-dash-side__link:focus-visible .sx-dash-side__ico {
-  color: #f6f2fb;
+  color: #f1f3f6;
   background: transparent;
   background-image: none;
   -webkit-text-fill-color: currentColor;

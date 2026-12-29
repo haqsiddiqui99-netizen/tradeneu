@@ -166,6 +166,7 @@ import {
   replaySpeedX,
 } from '../playback/replayController'
 import {
+  bidAskAround,
   createReplayAccount,
   defaultTpSl,
   isValidPendingOrderPrice,
@@ -380,12 +381,6 @@ function formatMoney(n: number) {
  */
 function maskMoney(text: string) {
   return text.replace(/^[+-]/, '').replace(/\d/g, '\u2022')
-}
-
-/** Bid/ask around a mid price (synthetic spread for replay fills). */
-function bidAskAround(px: number): { bid: number; ask: number; spread: number } {
-  const spread = Math.max(0.02, px * 0.00004)
-  return { bid: px - spread / 2, ask: px + spread / 2, spread }
 }
 
 /**

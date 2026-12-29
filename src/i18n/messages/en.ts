@@ -1,3 +1,5 @@
+import { homeEn } from './homeEn'
+
 /**
  * English source strings — the key list every other locale is checked against.
  * Keys are grouped by the surface they render on so a missing translation is
@@ -51,8 +53,8 @@ export const en = {
     '{sessions} on the desk. Resume that session, start a new market, or bring a strategy.',
   'dash.hero.pathResumeBadge': 'Last tape',
   'dash.hero.pathResumeLink': 'Continue this replay',
-  'dash.hero.pathNewTitle': 'Open a new window',
-  'dash.hero.pathNewLink': 'New replay',
+  'dash.hero.pathNewTitle': 'Start a new replay',
+  'dash.hero.pathNewLink': 'Fresh session',
   'dash.hero.pathNewDesc':
     'Pick the market, the balance, and the dates. The bars ahead stay hidden until you step forward.',
   'dash.hero.pathFirstTitle': 'Open your first replay',
@@ -1870,6 +1872,7 @@ export const en = {
   'acct.tab.costs': 'Spreads & Commissions',
   'acct.tab.usage': 'Usage',
   'acct.tab.deleted': 'Deleted Sessions',
+  ...homeEn,
 } as const
 
 /** Every translatable string in the app is keyed by one of these. */

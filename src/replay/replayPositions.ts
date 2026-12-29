@@ -294,6 +294,12 @@ export function positionUnrealized(pos: OpenPosition, markPrice: number): number
   return (pos.entryPrice - markPrice) * pos.qty * multiplier
 }
 
+/** Bid/ask around a mid price (synthetic spread for replay fills). */
+export function bidAskAround(px: number): { bid: number; ask: number; spread: number } {
+  const spread = Math.max(0.02, px * 0.00004)
+  return { bid: px - spread / 2, ask: px + spread / 2, spread }
+}
+
 /**
  * Mark-to-market price (FXReplay-style):
  * long → bid, short → ask. Using the same mid/close for fill AND mark always
