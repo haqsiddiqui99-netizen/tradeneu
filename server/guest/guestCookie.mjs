@@ -1,16 +1,11 @@
 import crypto from 'crypto'
+import { sessionSecret } from '../auth/sessionSecret.mjs'
 
 const GUEST_COOKIE = 'suplexity_guest'
 const MAX_AGE_SEC = 60 * 60 * 24 * 7 // 7 days
 
-function guestSecret() {
-  const s = process.env.AUTH_SESSION_SECRET?.trim()
-  if (s && s.length >= 16) return s
-  return 'suplexity-dev-session-secret-change-me'
-}
-
 function sign(value) {
-  return crypto.createHmac('sha256', guestSecret()).update(value).digest('base64url')
+  return crypto.createHmac('sha256', sessionSecret()).update(value).digest('base64url')
 }
 
 function serializeCookie(name, value, opts = {}) {

@@ -1,17 +1,9 @@
 import crypto from 'crypto'
+import { sessionSecret } from './sessionSecret.mjs'
 
 const COOKIE_NAME = 'suplexity_session'
 const STATE_COOKIE = 'suplexity_oauth_state'
 const MAX_AGE_SEC = 60 * 60 * 24 * 30 // 30 days
-
-function sessionSecret() {
-  const s = process.env.AUTH_SESSION_SECRET?.trim()
-  if (s && s.length >= 16) return s
-  if (process.env.NODE_ENV === 'production') {
-    console.warn('[auth] AUTH_SESSION_SECRET is missing or too short — using ephemeral dev fallback')
-  }
-  return 'suplexity-dev-session-secret-change-me'
-}
 
 function sign(value) {
   return crypto.createHmac('sha256', sessionSecret()).update(value).digest('base64url')
@@ -83,6 +75,8 @@ export function verifySessionToken(token) {
 }
 
 export function readSessionFromRequest(req) {
+  // Set by rejectRevokedDevices: the token is genuine but its device was signed out.
+  if (req.sessionRevoked) return null
   const cookies = parseCookies(req.headers.cookie)
   return verifySessionToken(cookies[COOKIE_NAME])
 }

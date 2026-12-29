@@ -16,7 +16,30 @@
  * schema description below in sync with that file if it changes.
  */
 
+import { createAttemptLimiter, limiterIp } from '../auth/attemptLimiter.mjs'
 import { readSessionFromRequest } from '../auth/sessionCookie.mjs'
+
+const AI_WINDOW_MS = 60 * 60 * 1000
+const aiPerAccount = createAttemptLimiter({ windowMs: AI_WINDOW_MS, max: 20 })
+/** Sign-up is open, so new accounts from one address share a wider cap. */
+const aiPerIp = createAttemptLimiter({ windowMs: AI_WINDOW_MS, max: 60 })
+
+/** Counts one paid model call; sends a 429 and returns true when the caller is over the limit. */
+function aiLimitReached(req, res, identity) {
+  if (!process.env.OPENAI_API_KEY?.trim()) return false // answered with ai_not_configured
+  const account = String(identity).toLowerCase()
+  const ip = limiterIp(req)
+  const wait = Math.max(aiPerAccount.retryAfterSec(account), aiPerIp.retryAfterSec(ip))
+  if (wait) {
+    res.setHeader('Retry-After', String(wait))
+    res.status(429).json({ ok: false, error: 'rate_limited' })
+    return true
+  }
+  aiPerAccount.record(account)
+  aiPerIp.record(ip)
+  return false
+}
+
 const OPENAI_CHAT_URL = 'https://api.openai.com/v1/chat/completions'
 
 // Keep in sync with `IndicatorKey` in src/backtest/BacktestTypes.ts.
@@ -160,6 +183,7 @@ export function mountStrategyAiRoutes(app) {
       res.status(400).json({ ok: false, error: 'description_too_long' })
       return
     }
+    if (aiLimitReached(req, res, identity)) return
 
     try {
       const userPrompt = [
@@ -220,6 +244,7 @@ export function mountStrategyAiRoutes(app) {
       res.status(400).json({ ok: false, error: 'input_required' })
       return
     }
+    if (aiLimitReached(req, res, identity)) return
 
     try {
       const userPrompt = [

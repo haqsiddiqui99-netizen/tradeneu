@@ -16,6 +16,7 @@ import {
   getAccountProfile,
   publicUser,
   registerUser,
+  resolveLoginEmail,
   updateAccountProfile,
 } from './userStore.mjs'
 import { googleConfigured } from './googleOAuth.mjs'
@@ -27,9 +28,9 @@ import {
   newDeviceId,
   recordDeviceLogin,
   revokeDevice,
-  sessionDeviceActive,
   touchDevice,
 } from './deviceRegistry.mjs'
+import { passwordAttemptsBlocked, recordPasswordResult } from './passwordAttempts.mjs'
 
 function isSecureRequest(req) {
   const proto = req.get('x-forwarded-proto') || req.protocol || 'http'
@@ -78,16 +79,16 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
 
   app.get('/api/auth/me', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
+    // Every route ignores a signed-out device's cookie (rejectRevokedDevices).
+    // It is deleted here, on the first call every client makes on boot.
+    if (req.sessionRevoked) {
+      clearSessionCookie(res, { secure: isSecureRequest(req) })
+      res.status(401).json({ ok: false, error: 'device_revoked' })
+      return
+    }
     const session = readSessionFromRequest(req)
     if (!session) {
       res.status(401).json({ ok: false, error: 'not_authenticated' })
-      return
-    }
-    // A device revoked from another browser only takes effect here, which is
-    // the first call every client makes on boot.
-    if (!(await sessionDeviceActive(dataDir, session))) {
-      clearSessionCookie(res, { secure: isSecureRequest(req) })
-      res.status(401).json({ ok: false, error: 'device_revoked' })
       return
     }
     void touchDevice(dataDir, session.email, session.did)
@@ -132,7 +133,11 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     try {
       const email = req.body?.email
       const password = req.body?.password
+      // Email and username share one count, so switching between them gains nothing.
+      const account = (await resolveLoginEmail(dataDir, email)) || email
+      if (passwordAttemptsBlocked(req, res, account)) return
       const result = await authenticateUser(dataDir, email, password)
+      recordPasswordResult(req, account, result)
       if (!result.ok) {
         res.status(result.status ?? 401).json({ ok: false, error: result.error })
         return
@@ -222,7 +227,9 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
       }
       const currentPassword = req.body?.currentPassword
       const newPassword = req.body?.newPassword
+      if (passwordAttemptsBlocked(req, res, session.email)) return
       const result = await changeUserPassword(dataDir, session.email, currentPassword, newPassword)
+      recordPasswordResult(req, session.email, result)
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
         return
@@ -298,12 +305,14 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     const session = requireAccountSession(req, res, 'change your email')
     if (!session) return
     try {
+      if (passwordAttemptsBlocked(req, res, session.email)) return
       const result = await changeUserEmail(
         dataDir,
         session.email,
         req.body?.password,
         req.body?.newEmail,
       )
+      recordPasswordResult(req, session.email, result)
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
         return

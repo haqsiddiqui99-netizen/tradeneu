@@ -8,6 +8,7 @@
  */
 
 import crypto from 'crypto'
+import { readSessionFromRequest } from './sessionCookie.mjs'
 import { withUserByEmail } from './userPersistence.mjs'
 
 /** Oldest entries fall off once an account has this many devices. */
@@ -152,19 +153,38 @@ export async function revokeDevice(dataDir, email, deviceId) {
  * Tokens minted before device tracking existed carry no device id; those stay
  * valid so an upgrade does not sign everybody out. Storage errors also return
  * true, because a read failure must not lock people out of their own account.
+ *
+ * Google-only accounts have no user record to list devices on, so they stay
+ * valid too. A local account with no record was renamed or removed: signed out.
  */
 export async function sessionDeviceActive(dataDir, session) {
   const deviceId = session?.did
   if (!deviceId) return true
   try {
     const outcome = await withUserByEmail(dataDir, session.email, async (user) => {
-      if (!user) return { ok: true, result: true }
-      const devices = devicesOf(user)
-      if (!devices.length) return { ok: true, result: true }
-      return { ok: true, result: devices.some((d) => d && d.id === deviceId) }
+      if (!user) return { ok: true, result: (session.provider || 'local') !== 'local' }
+      // No list at all predates device tracking; an empty one means every device was signed out.
+      if (!Array.isArray(user.devices)) return { ok: true, result: true }
+      return { ok: true, result: user.devices.some((d) => d && d.id === deviceId) }
     })
     return outcome.ok ? outcome.result : true
   } catch {
     return true
+  }
+}
+
+/**
+ * Makes a signed-out device's cookie count as no session on every API route.
+ * Market data is skipped: it needs no session and is the busiest path.
+ */
+export function rejectRevokedDevices(dataDir) {
+  return async (req, _res, next) => {
+    // Express matches routes in any letter case, so this has to as well.
+    const path = req.path.toLowerCase()
+    if (path.startsWith('/api/') && !path.startsWith('/api/market/')) {
+      const session = readSessionFromRequest(req)
+      if (session && !(await sessionDeviceActive(dataDir, session))) req.sessionRevoked = true
+    }
+    next()
   }
 }

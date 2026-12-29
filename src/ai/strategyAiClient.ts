@@ -73,6 +73,8 @@ export function describeStrategyAiError(error: string): string {
       return 'Tell us a little about the strategy you want first.'
     case 'network_error':
       return 'Could not reach the server. Check your connection and try again.'
+    case 'rate_limited':
+      return 'You\u2019ve reached the hourly limit for the AI strategy builder. Please try again later.'
     case 'ai_request_failed':
       return 'The AI could not generate a strategy just now. Please try again in a moment.'
     default:

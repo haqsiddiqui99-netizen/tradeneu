@@ -5,6 +5,7 @@
  *   POST /api/historic/gold/upload — multipart field "file" (CSV body)
  *   GET  /api/historic/gold/bars  — uploaded JSON (404 if none)
  *   DELETE /api/historic/gold/upload
+ *   Upload and delete need an admin session (ADMIN_EMAILS).
  *
  * Third-party chain (extend providers in server/providers/):
  *   GET /api/market/bars?symbol=EURUSD&chain=dukascopy,twelvedata (default; add upload if needed)
@@ -46,7 +47,8 @@ import { mountAdminRoutes } from './admin/adminRoutes.mjs'
 import { mountBillingRoutes } from './billing/billingRoutes.mjs'
 import { mountFeedbackRoutes } from './feedback/feedbackRoutes.mjs'
 import { mountDemoRoutes } from './demo/demoRoutes.mjs'
-import { parseAdminEmails } from './auth/adminAccess.mjs'
+import { parseAdminEmails, requireAdminSession } from './auth/adminAccess.mjs'
+import { rejectRevokedDevices } from './auth/deviceRegistry.mjs'
 import { mountTelemetryRoutes } from './telemetry/telemetryRoutes.mjs'
 import { mountGuestRoutes } from './guest/guestRoutes.mjs'
 import { mountStrategyAiRoutes } from './ai/strategyAiRoutes.mjs'
@@ -226,6 +228,7 @@ app.use((req, res, next) => {
   next()
 })
 
+app.use(rejectRevokedDevices(DATA_DIR))
 mountLocalAuthRoutes(app, { dataDir: DATA_DIR })
 mountGoogleAuthRoutes(app, { dataDir: DATA_DIR })
 mountTelemetryRoutes(app, { dataDir: DATA_DIR })
@@ -256,7 +259,17 @@ app.get('/api/historic/gold/bars', (req, res) => {
   }
 })
 
-app.post('/api/historic/gold/upload', upload.single('file'), (req, res) => {
+/** Runs before multer, so a rejected upload is never read into memory. */
+function adminOnly(req, res, next) {
+  const auth = requireAdminSession(req)
+  if (!auth.ok) {
+    res.status(auth.status).json({ ok: false, error: auth.error })
+    return
+  }
+  next()
+}
+
+app.post('/api/historic/gold/upload', adminOnly, upload.single('file'), (req, res) => {
   if (!req.file?.buffer) {
     res.status(400).json({ ok: false, error: 'Expected multipart field "file" (CSV).' })
     return
@@ -286,7 +299,7 @@ app.post('/api/historic/gold/upload', upload.single('file'), (req, res) => {
   })
 })
 
-app.delete('/api/historic/gold/upload', (req, res) => {
+app.delete('/api/historic/gold/upload', adminOnly, (req, res) => {
   try {
     if (fs.existsSync(GOLD_FILE)) fs.unlinkSync(GOLD_FILE)
     invalidateMarketBarsCache('XAUUSD')
