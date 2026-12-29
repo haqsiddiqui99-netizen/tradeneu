@@ -240,12 +240,26 @@ function spaShellRoutesFallback(): Plugin {
   }
 }
 
+/**
+ * Big folders the app's own code never comes from. On Windows even reading a watched file
+ * counts as a change, so a build or a price-history load here used to freeze the dev server.
+ */
+const UNWATCHED = [
+  '**/server-data/**',
+  '**/.dukascopy-cache/**',
+  '**/ml-service/**',
+  '**/dist/**',
+  '**/vendor/**',
+  '**/public/charting_library/**',
+]
+
 export default defineConfig({
   plugins: [historicApiSidecar(), mlApiSidecar(), spaShellRoutesFallback()],
   base: '/',
   server: {
     port: 5199,
     strictPort: false,
+    watch: { ignored: UNWATCHED },
     proxy: {
       '/api/ml': mlProxy,
       '/api': historicApiProxy,
