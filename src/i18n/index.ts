@@ -49,7 +49,7 @@ export function t(key: MessageKey, vars?: TranslateVars): string {
 }
 
 /** Key groups that carry one entry per `Intl.PluralRules` category. */
-export type PluralBaseKey = 'unit.sessions' | 'unit.trades' | 'unit.stars' | 'unit.wins' | 'unit.losses'
+export type PluralBaseKey = 'unit.sessions' | 'unit.trades' | 'unit.stars'
 
 /**
  * Counted noun for the active locale, e.g. `1 session` / `4 sessions` /

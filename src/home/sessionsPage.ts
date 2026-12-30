@@ -6,8 +6,9 @@ import { normalizePropRules } from '../prop/propRuleEngine'
 import { primarySessionSymbol } from '../sessionTypes'
 import { strategyName } from '../strategy/strategyCatalog'
 import { activeLocaleTag, t, tCount, te, type MessageKey } from '../i18n'
-import { esc, num } from './homeFormat'
+import { esc, linePath, num, pct, usd } from './homeFormat'
 import { sessionProgress } from './homeStats'
+import { mountUndoToast } from './undoToast'
 
 /**
  * The Sessions page: every practice run in one list, with how far it got and
@@ -20,7 +21,6 @@ import { sessionProgress } from './homeStats'
 const LS_FILTER = 'suplexity-dash-session-filter'
 const LS_SORT = 'suplexity-dash-session-sort'
 const MIN_TRADES_TO_JUDGE = 30
-const TOAST_MS = 12_000
 const CHART = { w: 640, h: 210, pad: 10 }
 const SPARK = { w: 84, h: 34, pad: 3 }
 
@@ -104,21 +104,6 @@ function saveChoice(key: string, value: string) {
   }
 }
 
-function usd(v: number, sign = false): string {
-  const text = new Intl.NumberFormat(activeLocaleTag(), {
-    style: 'currency',
-    currency: 'USD',
-    currencyDisplay: 'narrowSymbol',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(v))
-  return `${v < 0 ? '−\u2060' : sign && v > 0 ? '+' : ''}${text}`
-}
-
-function pct(v: number, digits = 0): string {
-  return new Intl.NumberFormat(activeLocaleTag(), { style: 'percent', maximumFractionDigits: digits }).format(v / 100)
-}
-
 const DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
 
 function day(ms: number): string {
@@ -197,15 +182,6 @@ function sorted(runs: Run[], by: Sort): Run[] {
   return [...runs].sort((a, b) => Number(!a.count) - Number(!b.count) || dir * (a.net - b.net))
 }
 
-function geometry(values: number[], box: typeof CHART) {
-  const lo = values.reduce((m, v) => Math.min(m, v), Infinity)
-  const hi = values.reduce((m, v) => Math.max(m, v), -Infinity)
-  const k = (box.h - box.pad * 2) / (hi - lo || 1)
-  const y = (i: number) => box.h - box.pad - (values[i] - lo) * k
-  const x = (i: number) => box.pad + (i / Math.max(1, values.length - 1)) * (box.w - box.pad * 2)
-  return { x, y, path: values.map((_, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(i).toFixed(1)}`).join('') }
-}
-
 const CHEVRON =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'
 const DOTS =
@@ -223,11 +199,14 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
   let openId: string | null | undefined
   let menuId: string | null = null
   let runs: Run[] = []
-  let toastTimer = 0
 
   host.innerHTML = `<div class="hb ss" data-ss-body></div><div class="hb ss-toast-host" role="status" data-ss-toast></div>`
   const body = host.querySelector<HTMLElement>('[data-ss-body]')!
-  const toast = host.querySelector<HTMLElement>('[data-ss-toast]')!
+  let undoneId: string | null = null
+  const toast = mountUndoToast(host.querySelector<HTMLElement>('[data-ss-toast]')!, (undone) => {
+    const key = undone ? `name:${undoneId}` : 'new'
+    body.querySelector<HTMLElement>(`[data-ss-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+  })
 
   /* ── Parts ────────────────────────────────────────────────────────────── */
 
@@ -313,7 +292,7 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
     const trades = tCount('unit.trades', r.count)
     let spark = ''
     if (r.pnl.length) {
-      const g = geometry(r.balance, SPARK)
+      const g = linePath(r.balance, SPARK)
       spark = `<svg class="ss-spark" width="${SPARK.w}" height="${SPARK.h}" viewBox="0 0 ${SPARK.w} ${SPARK.h}" aria-hidden="true"><path d="M0 ${g.y(0).toFixed(1)}H${SPARK.w}" class="ss-spark__base"/><path d="${g.path}" class="ss-spark__line"/></svg>`
     }
     return `<div class="ss-result"><div><span class="ss-label">${te('sessions.col.result')}</span>
@@ -353,7 +332,7 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
   function chartHtml(r: Run): string {
     const n = r.pnl.length
     if (!n) return `<p class="ss-none">${te(r.auto ? 'sessions.autoOnly' : 'sessions.noTrades')}</p>`
-    const g = geometry(r.balance, CHART)
+    const g = linePath(r.balance, CHART)
     const base = g.y(0).toFixed(1)
     const right = CHART.w - CHART.pad
     const closed = r.open
@@ -504,22 +483,6 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
     if (focusButton) body.querySelector<HTMLElement>(`[data-ss-key="${CSS.escape(key)}"]`)?.focus()
   }
 
-  function hideToast() {
-    window.clearTimeout(toastTimer)
-    toast.innerHTML = ''
-  }
-
-  function showDeleted(run: Run) {
-    window.clearTimeout(toastTimer)
-    toast.innerHTML = `<div class="ss-toast"><span>${te('sessions.deleted', { name: run.s.name, days: num(deps.restoreDays) })}</span><button type="button" data-ss-undo="${esc(run.s.id)}">${te('sessions.undo')}</button><button type="button" data-ss-hide aria-label="${te('common.close')}">×</button></div>`
-    const wait = () => {
-      // Never take the button away while someone is on it.
-      if (toast.matches(':hover') || toast.contains(document.activeElement)) toastTimer = window.setTimeout(wait, 2_000)
-      else hideToast()
-    }
-    toastTimer = window.setTimeout(wait, TOAST_MS)
-  }
-
   /* ── Events ───────────────────────────────────────────────────────────── */
 
   body.addEventListener('click', (e) => {
@@ -550,20 +513,12 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
       menuId = null
       if (openId === id) openId = undefined
       deps.remove(id)
-      if (run) showDeleted(run)
-      toast.querySelector<HTMLElement>('[data-ss-undo]')?.focus()
+      if (run) {
+        undoneId = id
+        toast.show(t('sessions.deleted', { name: run.s.name, days: num(deps.restoreDays) }), () => deps.restore(id))
+      }
     } else if (what === 'trades') deps.openTrades(id)
     else if (what === 'analytics') deps.openAnalytics(id)
-  })
-
-  toast.addEventListener('click', (e) => {
-    const undo = (e.target as Element).closest<HTMLElement>('[data-ss-undo]')?.dataset.ssUndo
-    if (undo) deps.restore(undo)
-    if (undo || (e.target as Element).closest('[data-ss-hide]')) {
-      hideToast()
-      const key = undo ? `name:${undo}` : 'new'
-      body.querySelector<HTMLElement>(`[data-ss-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
-    }
   })
 
   body.addEventListener('input', (e) => {
@@ -598,7 +553,7 @@ export function mountSessionsPage(host: HTMLElement, deps: SessionsPageDeps): Se
     const run = runs.find((r) => r.s.id === id)
     if (!run) return
     const n = run.pnl.length
-    const g = geometry(run.balance, CHART)
+    const g = linePath(run.balance, CHART)
     let i = n
     if (clientX != null) {
       const box = svg.getBoundingClientRect()

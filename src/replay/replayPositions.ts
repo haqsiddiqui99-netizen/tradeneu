@@ -587,7 +587,8 @@ export function createReplayAccount(
     pos.qty = Math.max(0, pos.qty - qty)
     if (pos.qty <= 1e-9) positions.splice(idx, 1)
     const trade: ClosedReplayTrade = {
-      tradeNum: closedTrades.length + 1,
+      // Counting would reuse a number after an earlier trade was deleted.
+      tradeNum: closedTrades.reduce((m, x) => Math.max(m, x.tradeNum), 0) + 1,
       positionId: pos.id,
       direction: pos.direction,
       qty,
