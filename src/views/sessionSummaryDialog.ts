@@ -1,7 +1,7 @@
 import { formatSessionModalDate } from '../data/sessionDateRange'
 import type { StoredSession } from '../data/sessionStore'
 import { propStatusLabel } from '../prop/propChallengeUi'
-import { resolveStrategy } from '../strategy/strategyCatalog'
+import { strategyName } from '../strategy/strategyCatalog'
 import './sessionSummaryDialog.css'
 
 function escapeHtml(s: string): string {
@@ -39,7 +39,7 @@ function buildSummaryBody(session: StoredSession): string {
       : 'No date range'
 
   const bt = session.lastBacktest
-  const stratName = bt ? (resolveStrategy(bt.strategyId)?.name ?? bt.strategyId) : null
+  const stratName = bt ? strategyName(bt.strategyId) : null
   const replay = session.replayState
   const closed = replay?.account.closedTrades ?? []
   const journalWins = closed.filter((t) => t.pnl > 0).length
@@ -82,7 +82,7 @@ function buildSummaryBody(session: StoredSession): string {
   }
 
   const strategyLine = session.lastStrategyId
-    ? resolveStrategy(session.lastStrategyId)?.name ?? session.lastStrategyId
+    ? strategyName(session.lastStrategyId)
     : '—'
 
   return `

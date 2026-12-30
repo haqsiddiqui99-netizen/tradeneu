@@ -23,67 +23,26 @@ import {
   mountStrategyGenerateView,
   type StrategyGenerateViewApi,
 } from '../strategy/strategyGenerateView'
+import { mountStrategyHome } from '../strategy/strategyHome'
 import { mountManualStrategyBuilder, type ManualStrategyBuilderApi } from '../strategy/manualStrategyBuilder'
 import { onLocaleChange, te } from '../i18n'
 
 export type MountStrategyPageOptions = {
-  onBack?: () => void
   onOpenInChart?: (strategyId: string, opts?: { runBacktest?: boolean }) => void
-  /** Render inside home Strategy tab (no overlay / no back button). */
+  /** Starts a new replay for this strategy: a saved one by id, or a new one to save on start. */
+  onTest: (strategy: string | StrategyDefinition) => void
+  onOpenSession: (sessionId: string) => void
+  /** Render inside home Strategy tab. */
   embedded?: boolean
 }
 
-export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOptions): () => void {
+export function mountStrategyPage(root: HTMLElement, opts: MountStrategyPageOptions): () => void {
   root.replaceChildren()
 
   const shell = document.createElement('div')
-  shell.className = opts?.embedded ? 'sx-strat-page sx-strat-page--embedded' : 'sx-strat-page'
+  shell.className = opts.embedded ? 'sx-strat-page sx-strat-page--embedded' : 'sx-strat-page'
   shell.innerHTML = `
-    <div class="sx-strat-page__intake" data-sx-strat-view="intake">
-      ${opts?.onBack ? `<header class="sx-strat-page__intake-head"><button type="button" class="sx-strat-page__back" data-sx-strat-back aria-label="${te('strategy.backToDashboard')}" data-i18n-aria-label="strategy.backToDashboard"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span data-i18n="nav.dashboard">${te('nav.dashboard')}</span></button></header>` : ''}
-      <div class="sx-strat-page__intake-hero">
-        <div class="sx-strat-stage">
-          <div class="sx-strat-stage__copy">
-            <p class="sx-strat-stage__kicker" data-i18n="strategy.intake.kicker">${te('strategy.intake.kicker')}</p>
-            <h2 class="sx-strat-page__intake-hero-title">
-              <span class="sx-strat-page__intake-hero-lead" data-i18n="strategy.intake.heroLead">${te('strategy.intake.heroLead')}</span>
-              <span class="sx-strat-page__intake-hero-accent" data-i18n="strategy.intake.heroAccent">${te('strategy.intake.heroAccent')}</span>
-            </h2>
-            <p class="sx-strat-page__intake-hero-subtitle" data-i18n="strategy.intake.heroSubtitle">${te('strategy.intake.heroSubtitle')}</p>
-          </div>
-          <div class="sx-strat-page__intake-cards">
-            <button type="button" class="sx-strat-page__intake-card sx-strat-path sx-strat-path--lead" data-sx-strat-intake-pick="need">
-              <span class="sx-strat-path__mark" aria-hidden="true">01</span>
-              <span class="sx-strat-path__main">
-                <span class="sx-strat-path__badge" data-i18n="strategy.intake.need.badge">${te('strategy.intake.need.badge')}</span>
-                <span class="sx-strat-page__intake-card-title" data-i18n="strategy.intake.need.title">${te('strategy.intake.need.title')}</span>
-                <span class="sx-strat-page__intake-card-link" data-i18n="strategy.intake.need.link">${te('strategy.intake.need.link')}</span>
-                <span class="sx-strat-page__intake-card-desc" data-i18n="strategy.intake.need.desc">${te('strategy.intake.need.desc')}</span>
-              </span>
-              <span class="sx-strat-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-            </button>
-            <button type="button" class="sx-strat-page__intake-card sx-strat-path" data-sx-strat-intake-pick="have">
-              <span class="sx-strat-path__mark" aria-hidden="true">02</span>
-              <span class="sx-strat-path__main">
-                <span class="sx-strat-page__intake-card-title" data-i18n="strategy.intake.have.title">${te('strategy.intake.have.title')}</span>
-                <span class="sx-strat-page__intake-card-link" data-i18n="strategy.intake.have.link">${te('strategy.intake.have.link')}</span>
-                <span class="sx-strat-page__intake-card-desc" data-i18n="strategy.intake.have.desc">${te('strategy.intake.have.desc')}</span>
-              </span>
-              <span class="sx-strat-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-            </button>
-            <button type="button" class="sx-strat-page__intake-card sx-strat-path" data-sx-strat-intake-pick="builtin">
-              <span class="sx-strat-path__mark" aria-hidden="true">03</span>
-              <span class="sx-strat-path__main">
-                <span class="sx-strat-page__intake-card-title" data-i18n="strategy.intake.builtin.title">${te('strategy.intake.builtin.title')}</span>
-                <span class="sx-strat-page__intake-card-link" data-i18n="strategy.intake.builtin.link">${te('strategy.intake.builtin.link')}</span>
-                <span class="sx-strat-page__intake-card-desc" data-i18n="strategy.intake.builtin.desc">${te('strategy.intake.builtin.desc')}</span>
-              </span>
-              <span class="sx-strat-path__arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <div class="sx-strat-page__home" data-sx-strat-view="intake"></div>
 
     <div class="sx-strat-page__manual-view" data-sx-strat-view="manual" hidden>
       <div data-sx-strat-manual-host></div>
@@ -166,19 +125,38 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
     showBuilder()
   }
 
+  const home = mountStrategyHome(intakeView, {
+    add: (way) => {
+      if (way === 'builtin') showManual()
+      else if (way === 'have') showObjectify()
+      else showGenerate()
+    },
+    edit: (strategy) => {
+      if (strategy.manual) showManual(strategy.id)
+      else {
+        selectCard(strategy.id)
+        showBuilder()
+      }
+    },
+    test: opts.onTest,
+    openSession: opts.onOpenSession,
+  })
+
   function showIntake() {
+    home.sync()
     setView('intake')
   }
 
-  function showManual() {
+  function showManual(strategyId?: string) {
     setView('manual')
     if (!manualBuilder) {
       manualBuilder = mountManualStrategyBuilder({
         host: manualHost,
         onBack: showIntake,
-        onOpenInChart: opts?.onOpenInChart,
+        onOpenInChart: opts.onOpenInChart,
       })
     }
+    manualBuilder.open(strategyId)
   }
 
   function showBuilder() {
@@ -203,24 +181,10 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
         host: generateHost,
         onBack: showIntake,
         onStrategyReady: acceptStrategy,
+        onTest: opts.onTest,
       })
     }
   }
-
-  intakeView.querySelectorAll<HTMLButtonElement>('[data-sx-strat-intake-pick]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pick = btn.dataset.sxStratIntakePick
-      if (pick === 'builtin') {
-        showManual()
-        return
-      }
-      if (pick === 'have') {
-        showObjectify()
-        return
-      }
-      if (pick === 'need') showGenerate()
-    })
-  })
 
   shell.querySelector('[data-sx-strat-to-intake]')?.addEventListener('click', () => showIntake())
 
@@ -260,7 +224,7 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
       selectedId = saved.id
       paintList()
       builder.loadStrategy(saved)
-      opts?.onOpenInChart?.(saved.id, { runBacktest: true })
+      opts.onOpenInChart?.(saved.id, { runBacktest: true })
     },
   })
 
@@ -327,7 +291,7 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
 
   btnOpenChart.addEventListener('click', () => {
     const s = builder.getStrategy()
-    if (s.id) opts?.onOpenInChart?.(s.id)
+    if (s.id) opts.onOpenInChart?.(s.id)
   })
 
   btnRunBacktest.addEventListener('click', () => {
@@ -337,10 +301,8 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
     selectedId = saved.id
     paintList()
     builder.loadStrategy(saved)
-    opts?.onOpenInChart?.(saved.id, { runBacktest: true })
+    opts.onOpenInChart?.(saved.id, { runBacktest: true })
   })
-
-  shell.querySelector('[data-sx-strat-back]')?.addEventListener('click', () => opts?.onBack?.())
 
   paintList()
   paintSummary(builder.getStrategy())
@@ -354,6 +316,7 @@ export function mountStrategyPage(root: HTMLElement, opts?: MountStrategyPageOpt
 
   return () => {
     offLocale()
+    home.dispose()
     builtinEl.removeEventListener('click', onListClick)
     customEl.removeEventListener('click', onListClick)
     builder.dispose()

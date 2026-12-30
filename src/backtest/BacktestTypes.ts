@@ -7,6 +7,7 @@
  */
 
 import type { Bar } from '../types'
+import type { ManualStrategyLike } from './manualStrategyEngine'
 
 // ─── RE-EXPORT so callers only need one import ────────────────────────────────
 export type { Bar }
@@ -88,6 +89,12 @@ export interface StrategyDefinition {
 
   /** Cooldown bars after a loss before next entry is allowed */
   cooldownBarsAfterLoss?: number
+
+  /** Exact rules from the template editor; the fields above are the closest match the chart can run. */
+  manual?: ManualStrategyLike
+
+  /** Market picked in the template editor, offered first when testing. */
+  market?: string
 }
 
 export type PositionSizeConfig =

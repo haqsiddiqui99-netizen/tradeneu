@@ -1,0 +1,605 @@
+/* First screen of the Strategy page (strategyHome.ts) and its test dialog.
+   Uses the --hb-* colours and .hb-* parts from homeBoard.css. */
+
+.sx-desk .st p {
+  margin: 0;
+}
+
+.sx-desk .st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.sx-desk .st-head > div {
+  flex: 1 1 320px;
+}
+
+.sx-desk .st-head p {
+  max-width: 68ch;
+  margin-top: 6px;
+  font-size: 16px;
+}
+
+.sx-desk .st .st-title {
+  margin: 0;
+  color: var(--hb-ink);
+  font-family: var(--desk-font);
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.sx-desk .st-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 28px;
+  padding: 20px 22px;
+  border-radius: 12px;
+  background: var(--hb-ink);
+  color: var(--hb-ink-inverse);
+}
+
+.sx-desk .st-next > div {
+  min-width: 0;
+  flex: 1 1 300px;
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .st-next h2 {
+  margin: 0;
+  color: inherit;
+  font-family: var(--desk-font);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.sx-desk .st-next p {
+  margin-top: 4px;
+  color: var(--hb-lead-sub);
+}
+
+.sx-desk .st-next .st-next__go,
+.sx-desk .st-next .st-next__go:hover {
+  border-color: transparent;
+  background: var(--hb-ink-inverse);
+  color: var(--hb-ink);
+}
+
+.sx-desk .st-next .st-next__go:hover {
+  opacity: 0.88;
+}
+
+.sx-desk .hb .st-next .st-next__go:focus-visible {
+  outline-color: var(--hb-ink-inverse);
+}
+
+/* ── Steps and ways to add ──────────────────────────────────────────────── */
+
+.sx-desk .st-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+  padding: 0;
+  font-weight: 600;
+  list-style: none;
+}
+
+.sx-desk .st-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sx-desk .st-steps span {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--hb-ink);
+  color: var(--hb-ink-inverse);
+  font-size: 14px;
+}
+
+.sx-desk .st-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 14px;
+}
+
+.sx-desk .st-way {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--hb-line);
+  border-radius: 12px;
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-desk .st-way:hover {
+  border-color: var(--hb-ink);
+}
+
+.sx-desk .st-way > i {
+  padding-top: 4px;
+  font-size: 17px;
+}
+
+.sx-desk .st-way > i:last-child {
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.sx-desk .st-way strong {
+  margin-right: 8px;
+  font-size: 17px;
+}
+
+.sx-desk .st-way .hb-mute {
+  display: block;
+  margin-top: 3px;
+}
+
+.sx-desk .st-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 20px;
+  background: var(--hb-up-soft);
+  color: var(--hb-up);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* ── List ───────────────────────────────────────────────────────────────── */
+
+.sx-desk .st-list {
+  gap: 0;
+  padding-bottom: 0;
+}
+
+.sx-desk .st-list__title {
+  flex: 1 1 320px;
+}
+
+.sx-desk .st-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sx-desk .st-sort select,
+.sx-desk .st-field select,
+.sx-desk .st-field input {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--hb-line);
+  border-radius: 8px;
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+  font: inherit;
+  font-weight: 500;
+}
+
+.sx-desk .st-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(190px, 1.5fr) 124px 96px 140px 164px;
+  align-items: center;
+  gap: 0 20px;
+  padding: 14px 0;
+}
+
+.sx-desk .st-row--head {
+  align-items: end;
+  margin-top: 10px;
+  padding: 8px 0;
+}
+
+.sx-desk .st-axis {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+}
+
+.sx-desk .st-axis > :nth-child(2) {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.sx-desk .st-item {
+  border-top: 1px solid var(--hb-line);
+}
+
+.sx-desk .st-label {
+  display: none;
+}
+
+.sx-desk .st-c-name,
+.sx-desk .st-c-range,
+.sx-desk .st-c-num {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .st-c-act {
+  justify-self: end;
+}
+
+.sx-desk .st-name {
+  display: block;
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.sx-desk .st-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--hb-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-desk .st-toggle > i {
+  width: 12px;
+  flex: none;
+  font-size: 13px;
+}
+
+.sx-desk .st-toggle[aria-expanded='true'] > i {
+  transform: rotate(90deg);
+}
+
+.sx-desk .st-avg {
+  font-size: 20px;
+}
+
+.sx-desk .st-win {
+  font-size: 17px;
+}
+
+.sx-desk .st-bar {
+  margin-top: 5px;
+  background: var(--hb-hidden);
+}
+
+.sx-desk .st-bar span {
+  background: var(--hb-ink);
+}
+
+/* The likely range (b), the average (u) and the $0 line (i). */
+.sx-desk .st-plot {
+  --st-tone: var(--hb-mute);
+  position: relative;
+  height: 28px;
+  background: linear-gradient(var(--hb-line), var(--hb-line)) center / 100% 1px no-repeat;
+}
+
+.sx-desk .st-plot--up {
+  --st-tone: var(--hb-up);
+}
+
+.sx-desk .st-plot--down {
+  --st-tone: var(--hb-down);
+}
+
+.sx-desk .st-plot > * {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.sx-desk .st-plot > i {
+  width: 2px;
+  height: 26px;
+  margin-left: -1px;
+  background: var(--hb-mute);
+}
+
+.sx-desk .st-plot > b {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--st-tone);
+  opacity: 0.35;
+}
+
+.sx-desk .st-plot > u {
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border: 2px solid var(--desk-panel);
+  border-radius: 50%;
+  background: var(--st-tone);
+}
+
+.sx-desk .st .st-foot {
+  padding: 14px 0;
+  border-top: 1px solid var(--hb-line);
+  color: var(--hb-mute);
+  font-size: 14px;
+}
+
+/* ── Open row ───────────────────────────────────────────────────────────── */
+
+.sx-desk .st-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 36px;
+  padding: 10px 0 24px;
+}
+
+.sx-desk .st-detail__wide {
+  grid-column: 1 / -1;
+}
+
+.sx-desk .st-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.sx-desk .st-curve {
+  position: relative;
+  height: 190px;
+  margin: 10px 76px 0 0;
+  touch-action: pan-y;
+}
+
+.sx-desk .st-curve svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sx-desk .st-curve > :not(svg) {
+  position: absolute;
+  left: calc(100% + 8px);
+  font-size: 13px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.sx-desk .st-curve__zero {
+  stroke: var(--hb-mute);
+  stroke-dasharray: 4 4;
+}
+
+.sx-desk .st-curve__line {
+  fill: none;
+  stroke: var(--hb-blue);
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.sx-desk .st-curve__hair {
+  stroke: var(--hb-ink);
+}
+
+.sx-desk .st-rules,
+.sx-desk .st-sessions {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sx-desk .st-rules li,
+.sx-desk .st-sessions li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hb-line);
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .st-sessions li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.sx-desk .st-sessions li > span:first-child > span {
+  display: block;
+}
+
+/* ── Test dialog ────────────────────────────────────────────────────────── */
+
+.sx-desk :is(.st, .st-dlg) {
+  color-scheme: light;
+}
+
+.sx-desk[data-dashboard-theme='dark'] :is(.st, .st-dlg) {
+  color-scheme: dark;
+}
+
+.sx-desk .st-dlg {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--hb-line);
+  border-radius: 16px;
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+  font-family: var(--desk-font);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.sx-desk .st-dlg::backdrop {
+  background: rgba(10, 12, 16, 0.55);
+}
+
+.sx-desk .st-dlg__form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+}
+
+.sx-desk .st-dlg p {
+  margin: 4px 0 0;
+}
+
+.sx-desk .st-dlg strong {
+  font-weight: 600;
+}
+
+.sx-desk .st-dlg :focus-visible {
+  outline: 2px solid var(--hb-blue);
+  outline-offset: 2px;
+}
+
+.sx-desk .st-field {
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.sx-desk .st-field select,
+.sx-desk .st-field input {
+  width: 100%;
+  font-size: 16px;
+}
+
+.sx-desk .st-dates {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sx-desk .st-dates legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 500;
+}
+
+.sx-desk .st-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 2px solid var(--hb-line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.sx-desk .st-choice:has(:checked) {
+  border-color: var(--hb-ink);
+}
+
+.sx-desk .st-choice input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--hb-ink);
+}
+
+.sx-desk .st-choice .hb-mute {
+  display: block;
+}
+
+.sx-desk .st-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sx-desk .st-range[hidden] {
+  display: none;
+}
+
+.sx-desk .st-dlg__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ── Narrow ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 1160px) {
+  .sx-desk .st-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 16px;
+  }
+
+  .sx-desk .st-row--head {
+    display: none;
+  }
+
+  .sx-desk .st-list > :first-child {
+    margin-bottom: 16px;
+  }
+
+  .sx-desk .st-label {
+    display: block;
+  }
+
+  .sx-desk .st-c-name {
+    grid-column: 1 / 3;
+  }
+
+  .sx-desk .st-c-act {
+    order: 1;
+  }
+
+  .sx-desk .st-c-range {
+    order: 2;
+    grid-column: 1 / -1;
+  }
+
+  .sx-desk .st-c-num {
+    order: 3;
+    align-self: start;
+  }
+
+  .sx-desk .st-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .sx-desk .st-c-name,
+  .sx-desk .st-c-act {
+    grid-column: 1 / -1;
+  }
+
+  .sx-desk .st-c-act {
+    order: 4;
+    justify-self: stretch;
+  }
+
+  .sx-desk .st-c-act:empty {
+    display: none;
+  }
+
+  .sx-desk .st-c-act .hb-btn,
+  .sx-desk .st-next .st-next__go {
+    width: 100%;
+  }
+}

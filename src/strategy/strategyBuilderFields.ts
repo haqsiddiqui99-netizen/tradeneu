@@ -77,8 +77,9 @@ export function createBlankStrategy(): StrategyDefinition {
 }
 
 export function duplicateStrategy(source: StrategyDefinition, name?: string): StrategyDefinition {
+  const { manual: _manual, ...rules } = structuredClone(source)
   return {
-    ...structuredClone(source),
+    ...rules,
     id: newCustomStrategyId(),
     name: name ?? t('strategy.ui.copyOfName', { name: source.name }),
   }

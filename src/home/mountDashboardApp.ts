@@ -109,8 +109,12 @@ import { mountChartWorkspace } from '../views/chartWorkspace'
 import { preloadTradingViewScript } from '../chart/tradingViewChart'
 import { useTradingViewChart } from '../chart/tradingViewFeature'
 import { prefetchSessionBars } from '../data/resolveSessionBars'
-import { resolveStrategy } from '../strategy/strategyCatalog'
+import { resolveStrategy, strategyName } from '../strategy/strategyCatalog'
 import { mountStrategyPage } from '../views/mountStrategyPage'
+import { saveCustomStrategy } from '../strategy/strategyStore'
+import type { StrategyDefinition } from '../backtest/BacktestTypes'
+import { openStrategyTestDialog } from '../strategy/strategyTestDialog'
+import { sessionProgress } from './homeStats'
 import { mountAccountPage } from '../views/mountAccountPage'
 import { mountSubscriptionPage } from '../views/mountSubscriptionPage'
 import { mountBillingPage } from '../views/mountBillingPage'
@@ -417,8 +421,7 @@ function filterAndSortSessions(
 function lastBacktestStripHtml(session: StoredSession): string {
   const bt = session.lastBacktest
   if (!bt) return ''
-  const strat = resolveStrategy(bt.strategyId)
-  const stratName = strat?.name ?? bt.strategyId
+  const stratName = strategyName(bt.strategyId)
   const pnlTone = bt.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
   const winPct = Number.isFinite(bt.winRate) ? bt.winRate.toFixed(0) : '0'
   const ranAt = formatSessionTimestamp(bt.ranAt)
@@ -475,8 +478,7 @@ function buildSessionSummaryPanelHtml(session: StoredSession): string {
   }
   const winLabel = winRate != null ? `${winRate.toFixed(1)}%` : '—'
   const pnlTone = pnl > 0 ? 'is-profit' : pnl < 0 ? 'is-loss' : 'is-flat'
-  const strat = bt ? resolveStrategy(bt.strategyId) : null
-  const stratName = strat?.name ?? bt?.strategyId ?? '—'
+  const stratName = bt ? strategyName(bt.strategyId) : '—'
   const typeLabel = session.sessionType === 'prop' ? te('sessions.typeProp') : te('sessions.typeBacktest')
   const ranAt = bt ? formatSessionTimestamp(bt.ranAt) : '—'
   const initialBal = parseSessionBalanceNumber(session.balance)
@@ -1620,16 +1622,25 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     openChartWithStoredSession(createSession(payload))
   }
 
+  /** Opens the strategy's own unfinished session, or makes one. Other sessions are never changed. */
   function openChartWithStrategy(strategyId: string, opts?: { runBacktest?: boolean }) {
-    const session =
-      (activeSessionId ? getSession(activeSessionId) : null) ?? listSessions()[0] ?? null
-    if (!session) {
-      window.alert('Create a session first, then open the chart with your strategy.')
+    const own = listSessions().find((s) => s.strategyId === strategyId && !sessionProgress(s).finished)
+    if (!own) {
+      void testStrategy(strategyId, opts)
       return
     }
-    updateSession(session.id, { lastStrategyId: strategyId })
-    const refreshed = getSession(session.id)
-    if (refreshed) openChartWithStoredSession(refreshed, { autoRunBacktest: opts?.runBacktest })
+    const session = updateSession(own.id, { lastStrategyId: strategyId })
+    if (session) openChartWithStoredSession(session, { autoRunBacktest: opts?.runBacktest })
+  }
+
+  /** Takes a saved strategy's id, or a new strategy that is saved once the test starts. */
+  async function testStrategy(target: string | StrategyDefinition, opts?: { runBacktest?: boolean }) {
+    const strategy = typeof target === 'string' ? resolveStrategy(target) : target
+    if (!strategy || !appRoot || !(await ensureSessionSlot())) return
+    openStrategyTestDialog(appRoot, strategy, listSessions(), (payload) => {
+      const strategyId = typeof target === 'string' ? target : saveCustomStrategy(target).id
+      openChartWithStoredSession(createSession({ ...payload, strategyId }), { autoRunBacktest: opts?.runBacktest })
+    })
   }
 
   function showSettingsPage(initialTab?: AccountTabKey) {
@@ -1815,6 +1826,11 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     disposeStrategy = mountStrategyPage(viewStrategyPanel, {
       embedded: true,
       onOpenInChart: (strategyId, openOpts) => openChartWithStrategy(strategyId, openOpts),
+      onTest: (strategy) => void testStrategy(strategy),
+      onOpenSession: (sessionId) => {
+        const session = getSession(sessionId)
+        if (session) openChartWithStoredSession(session)
+      },
     })
   }
 

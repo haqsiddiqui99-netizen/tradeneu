@@ -27,6 +27,8 @@ export type StrategyGenerateViewOptions = {
   host: HTMLElement
   onBack: () => void
   onStrategyReady: (strategy: StrategyDefinition) => void
+  /** Tests a strategy that is not saved yet; it is saved when the test starts. */
+  onTest: (strategy: StrategyDefinition) => void
 }
 
 export type StrategyGenerateViewApi = {
@@ -102,6 +104,7 @@ function html(): string {
           <p class="sx-sgen__results-sub" data-i18n="strategy.gen.results.sub">
             ${te('strategy.gen.results.sub')}
           </p>
+          <p class="sx-sgen__results-sub" data-sgen-easy data-i18n="strategy.gen.results.easyFirst" hidden>${te('strategy.gen.results.easyFirst')}</p>
           <button type="button" class="sx-sgen__redo" data-sgen-redo>
             <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> <span data-i18n="strategy.gen.results.redo">${te('strategy.gen.results.redo')}</span>
           </button>
@@ -357,6 +360,7 @@ export function mountStrategyGenerateView(
         ? t('strategy.gen.results.eyebrowOne', { count: matches.length })
         : t('strategy.gen.results.eyebrowMany', { count: matches.length })
     countEl.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> ${countLabel}`
+    q('[data-sgen-easy]').hidden = profile.experience !== 'new'
     matchesEl.replaceChildren()
 
     matches.forEach((match, i) => {
@@ -380,11 +384,16 @@ export function mountStrategyGenerateView(
       )}`
       titleWrap.append(title, meta)
 
-      const score = document.createElement('div')
-      score.className = 'sx-sgen__score'
-      score.style.setProperty('--sx-sgen-score', String(match.score))
-      score.innerHTML = `<span class="sx-sgen__score-num">${match.score}<em>%</em></span><span class="sx-sgen__score-cap">${te('strategy.gen.results.fit')}</span>`
-      head.append(rank, titleWrap, score)
+      head.append(rank, titleWrap)
+      const count = match.fits.length
+      const total = count + match.caveats.length
+      if (total) {
+        const score = document.createElement('div')
+        score.className = 'sx-sgen__score'
+        score.style.setProperty('--sx-sgen-score', String((count / total) * 100))
+        score.innerHTML = `<span class="sx-sgen__score-num">${count}/${total}</span><span class="sx-sgen__score-cap">${te('strategy.gen.results.fit')}</span>`
+        head.appendChild(score)
+      }
       card.appendChild(head)
 
       const blurb = document.createElement('p')
@@ -425,9 +434,14 @@ export function mountStrategyGenerateView(
 
       const actions = document.createElement('div')
       actions.className = 'sx-sgen__actions'
+      const test = document.createElement('button')
+      test.type = 'button'
+      test.className = 'sx-sgen__add'
+      test.innerHTML = `<i class="fa-solid fa-play" aria-hidden="true"></i> ${te('strategy.gen.results.test')}`
+      test.addEventListener('click', () => opts.onTest(strategyFromMatch(match, profile)))
       const add = document.createElement('button')
       add.type = 'button'
-      add.className = 'sx-sgen__add'
+      add.className = 'sx-sgen__peek'
       add.innerHTML = `<i class="fa-solid fa-plus" aria-hidden="true"></i> ${te('strategy.gen.results.addToWorkspace')}`
       add.addEventListener('click', () => {
         const strategy = saveCustomStrategy(strategyFromMatch(match, profile))
@@ -447,7 +461,7 @@ export function mountStrategyGenerateView(
         rules.hidden = !rules.hidden
         paintPeek()
       })
-      actions.append(add, peek)
+      actions.append(test, add, peek)
       card.append(actions, rules)
 
       matchesEl.appendChild(card)

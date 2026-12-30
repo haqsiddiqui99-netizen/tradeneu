@@ -492,45 +492,44 @@
   color: var(--sx-sgen-muted);
 }
 
-/* Fit score as a conic ring, driven by --sx-sgen-score (0-100). */
+/* How many answers match, as a ring driven by --sx-sgen-score (0-100). */
 .sx-sgen__score {
   flex: 0 0 auto;
   display: grid;
-  place-items: center;
-  align-content: center;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  background: conic-gradient(
-      var(--sx-sgen-accent) calc(var(--sx-sgen-score, 0) * 1%),
-      var(--sx-sgen-border) 0
-    )
-    border-box;
-  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)),
-    linear-gradient(#000, #000);
-  mask-composite: exclude;
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)),
-    linear-gradient(#000, #000);
-  -webkit-mask-composite: xor;
+  justify-items: center;
+  gap: 0.3rem;
+  max-width: 6.5rem;
+  text-align: center;
 }
 
 .sx-sgen__score-num {
-  font-size: 0.92rem;
-  font-weight: 800;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  font-size: 1rem;
+  font-weight: 700;
   line-height: 1;
 }
 
-.sx-sgen__score-num em {
-  font-size: 0.6rem;
-  font-style: normal;
-  font-weight: 700;
+/* The ring is its own layer, so its cut-out never hides the number. */
+.sx-sgen__score-num::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--sx-sgen-accent) calc(var(--sx-sgen-score, 0) * 1%),
+    var(--sx-sgen-border) 0
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
 }
 
 .sx-sgen__score-cap {
-  font-size: 0.55rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  line-height: 1.25;
   color: var(--sx-sgen-muted);
 }
 
@@ -680,6 +679,10 @@
   border-radius: 10px;
 }
 
+.sx-sgen__rules[hidden] {
+  display: none;
+}
+
 .sx-sgen__rule {
   display: grid;
   grid-template-columns: 5.5rem 1fr;
@@ -757,12 +760,6 @@
 #sx-app-root[data-dashboard-theme='dark'] .sx-sgen__eyebrow,
 #sx-app-root[data-dashboard-theme='dark'] .sx-sgen__rank {
   background: rgba(224, 169, 74, 0.14);
-}
-
-#sx-app-root[data-dashboard-theme='dark'] .sx-sgen__continue,
-#sx-app-root[data-dashboard-theme='dark'] .sx-sgen__add,
-#sx-app-root[data-dashboard-theme='dark'] .sx-sgen__other-send {
-  color: #121212;
 }
 
 #sx-app-root[data-dashboard-theme='dark'] .sx-sgen__pulse {

@@ -19,8 +19,9 @@ type MatchReason = { key: MessageKey; vars?: Record<string, string | number> }
 
 export type StrategyMatch = {
   entry: PlaybookEntry
-  /** 0\u2013100, rounded. */
+  /** 0\u2013100, rounded. Orders matches; not shown, as it reads like a chance of winning. */
   score: number
+  /** One line per answered question that this strategy suits, and one per question it does not. */
   fits: string[]
   caveats: string[]
 }
@@ -175,7 +176,11 @@ function scoreEntry(entry: PlaybookEntry, profile: StrategyProfile): StrategyMat
   const sessions = profile.sessions
   if (!sessions.length || sessions.includes('any') || entry.sessions.includes('any')) {
     score += WEIGHTS.session * 0.7
-    if (entry.sessions.includes('any')) fitReasons.push({ key: 'strategy.match.fit.flexSession' })
+    if (sessions.length) {
+      fitReasons.push({
+        key: entry.sessions.includes('any') ? 'strategy.match.fit.flexSession' : 'strategy.match.fit.anyHour',
+      })
+    }
   } else if (sessions.some((s) => entry.sessions.includes(s))) {
     score += WEIGHTS.session
     const shared = sessions.filter((s) => entry.sessions.includes(s)).map((s) => sessionLabel(s))
@@ -209,7 +214,9 @@ function scoreEntry(entry: PlaybookEntry, profile: StrategyProfile): StrategyMat
   const entryLevel = LEVEL_ORDER[entry.level]
   if (entryLevel <= traderLevel) {
     score += WEIGHTS.level
-    if (entryLevel < traderLevel) fitReasons.push({ key: 'strategy.match.fit.experienceOver' })
+    if (!profile.experience) {
+      /* not answered: nothing to say */
+    } else if (entryLevel < traderLevel) fitReasons.push({ key: 'strategy.match.fit.experienceOver' })
     else
       fitReasons.push({
         key: 'strategy.match.fit.experienceMatch',
@@ -217,10 +224,12 @@ function scoreEntry(entry: PlaybookEntry, profile: StrategyProfile): StrategyMat
       })
   } else {
     score += WEIGHTS.level * 0.3
-    caveatReasons.push({
-      key: 'strategy.match.caveat.level',
-      vars: { level: t(LEVEL_KEYS[entry.level]) },
-    })
+    if (profile.experience) {
+      caveatReasons.push({
+        key: 'strategy.match.caveat.level',
+        vars: { level: t(LEVEL_KEYS[entry.level]) },
+      })
+    }
   }
 
   // Daily commitment
@@ -228,12 +237,13 @@ function scoreEntry(entry: PlaybookEntry, profile: StrategyProfile): StrategyMat
   const needs = COMMITMENT_ORDER[entry.commitment] ?? 1
   if (needs <= have) {
     score += WEIGHTS.commitment
-  } else {
+    if (profile.commitment) fitReasons.push({ key: 'strategy.match.fit.commitment' })
+  } else if (profile.commitment) {
     caveatReasons.push({
       key: 'strategy.match.caveat.commitment',
       vars: {
         needs: t(COMMITMENT_KEYS[entry.commitment]!),
-        have: t(COMMITMENT_KEYS[profile.commitment ?? '1to3']!),
+        have: t(COMMITMENT_KEYS[profile.commitment]!),
       },
     })
   }
@@ -241,10 +251,24 @@ function scoreEntry(entry: PlaybookEntry, profile: StrategyProfile): StrategyMat
   return defineMatch(entry, Math.round(score), fitReasons, caveatReasons)
 }
 
-/** Best matches first. Returns the top `limit` entries. */
+/**
+ * Best matches first. Returns the top `limit` entries.
+ * A strategy for a market the trader picked always comes before one that is not.
+ * New traders then get the easiest strategies first, even when a harder one fits more answers.
+ */
 export function rankStrategies(profile: StrategyProfile, limit = 3): StrategyMatch[] {
+  const offMarket = (m: StrategyMatch) =>
+    profile.markets.length && !profile.markets.some((x) => m.entry.markets.includes(x)) ? 1 : 0
+  const level = (m: StrategyMatch) => (profile.experience === 'new' ? LEVEL_ORDER[m.entry.level] : 0)
   return STRATEGY_PLAYBOOK.map((entry) => scoreEntry(entry, profile))
-    .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+    .sort(
+      (a, b) =>
+        offMarket(a) - offMarket(b) ||
+        level(a) - level(b) ||
+        b.fits.length - a.fits.length ||
+        b.score - a.score ||
+        a.entry.name.localeCompare(b.entry.name),
+    )
     .slice(0, limit)
 }
 

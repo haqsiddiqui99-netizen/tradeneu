@@ -17,6 +17,11 @@ export function listAllStrategies(): StrategyDefinition[] {
   return [...BUILT_IN_STRATEGIES, ...listCustomStrategies()]
 }
 
+/** Name for display; a deleted strategy has none left to show. */
+export function strategyName(id: string): string {
+  return resolveStrategy(id)?.name ?? (id.startsWith('custom_') ? '—' : id)
+}
+
 export function resolveStrategy(id: string): StrategyDefinition | null {
   const builtIn = BUILT_IN_STRATEGIES.find((s) => s.id === id)
   if (builtIn) return builtIn

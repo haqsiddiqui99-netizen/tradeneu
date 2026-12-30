@@ -125,7 +125,7 @@ export function tradesInRange(trades: HomeTrade[], range: HomeRange, now = Date.
   return trades.filter((t) => t.takenAt >= from)
 }
 
-export function summarizeTrades(trades: HomeTrade[]): HomeSummary {
+export function summarizeTrades(trades: Pick<HomeTrade, 'pnl' | 'risk'>[]): HomeSummary {
   const count = trades.length
   let net = 0
   let peak = 0

@@ -14,9 +14,10 @@ import './manualStrategyBuilder.css'
 import type { Bar } from '../types'
 import { loadSessionBars } from '../data/loadSessionBars'
 import { aggregateOHLCV } from '../chart/aggregateBars'
-import { runManualStrategy, type ManualBacktestResult } from '../backtest/manualStrategyEngine'
+import { runManualStrategy, type ManualBacktestResult, type ManualStrategyLike } from '../backtest/manualStrategyEngine'
 import { manualStrategyToDefinition } from './manualStrategyToDefinition'
-import { saveCustomStrategy } from './strategyStore'
+import { deleteCustomStrategy, listCustomStrategies, storeCustomStrategy } from './strategyStore'
+import type { StrategyDefinition } from '../backtest/BacktestTypes'
 import { ASSET_CATALOG, RECENT_SYMBOLS } from '../assetCatalog'
 import { fetchLocalBarCounts, type LocalBarCounts } from '../data/symbolBarCoverage'
 import { activeLocaleTag, onLocaleChange, te, t, type MessageKey } from '../i18n'
@@ -53,6 +54,8 @@ export type ManualStrategyBuilderOptions = {
 }
 
 export type ManualStrategyBuilderApi = {
+  /** Loads a saved strategy, or starts from the templates when there is none. */
+  open: (strategyId?: string) => void
   dispose: () => void
 }
 
@@ -453,6 +456,100 @@ const TEMPLATES: Template[] = [
     risk: { size: ['riskpct', 0.5], stop: ['swing', 1], tp: ['rr', 2], trail: ['be', 1] },
   },
 ]
+
+const fmt = (o: Operand): string => {
+  if (o.kind === 'num') return '<span class="v">' + o.value + '</span>'
+  const ps = IND[o.ind].params ?? []
+  const args = ps.map((p) => o.p[p[0]]).join(', ')
+  return '<span class="v">' + indLabel(o.ind) + (args ? '(' + args + ')' : '') + '</span>'
+}
+const dirWordHtml = (d: Strategy['dir']) =>
+  d === 'long'
+    ? '<span class="long">' + te('strategy.mb.prose.dirLong') + '</span>'
+    : d === 'short'
+      ? '<span class="short">' + te('strategy.mb.prose.dirShort') + '</span>'
+      : '<span class="long">' +
+        te('strategy.mb.prose.dirLong') +
+        '</span> ' +
+        te('strategy.mb.join.or') +
+        ' <span class="short">' +
+        te('strategy.mb.prose.dirShort') +
+        '</span>'
+
+function sentence(list: Rule[], join: 'all' | 'any'): string | null {
+  if (!list.length) return null
+  const parts = list.map((r) => fmt(r.left as unknown as Operand) + ' ' + opLabel(r.op) + ' ' + fmt(r.rhs))
+  if (parts.length === 1) return parts[0]!
+  const sep = join === 'all' ? ' ' + t('strategy.mb.join.and') + ' ' : ' ' + t('strategy.mb.join.or') + ' '
+  return parts.slice(0, -1).join(', ') + sep + parts[parts.length - 1]
+}
+
+function riskSentence(S: Pick<Strategy, 'dir' | 'risk'>): string {
+  const [st, sv] = S.risk.stop
+  const [tt, tv] = S.risk.tp
+  const [zt, zv] = S.risk.size
+  const [rt, rv] = S.risk.trail
+  const size =
+    zt === 'riskpct'
+      ? t('strategy.mb.prose.sizeRiskPct', { pct: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
+      : zt === 'fixedlot'
+        ? t('strategy.mb.prose.sizeFixedLot', { lots: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
+        : zt === 'fixedcash'
+          ? t('strategy.mb.prose.sizeFixedCash', { amount: '$' + zv }).replace(
+              '$' + zv,
+              '<span class="v">$' + zv + '</span>',
+            )
+          : t('strategy.mb.prose.sizeKelly', { frac: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
+  const stop =
+    st === 'atr'
+      ? t('strategy.mb.prose.stopAtr', { mult: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
+      : st === 'pct'
+        ? t('strategy.mb.prose.stopPct', { pct: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
+        : st === 'pips'
+          ? t('strategy.mb.prose.stopPips', { pips: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
+          : st === 'swing'
+            ? t('strategy.mb.prose.stopSwing')
+            : t('strategy.mb.prose.stopNone')
+  const tp =
+    tt === 'rr'
+      ? t('strategy.mb.prose.tpRr', { rr: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
+      : tt === 'atr'
+        ? t('strategy.mb.prose.tpAtr', { mult: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
+        : tt === 'pct'
+          ? t('strategy.mb.prose.tpPct', { pct: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
+          : t('strategy.mb.prose.tpNone')
+  const trail =
+    rt === 'none'
+      ? ''
+      : rt === 'be'
+        ? t('strategy.mb.prose.trailBe', { rr: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
+        : rt === 'atr'
+          ? t('strategy.mb.prose.trailAtr', { mult: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
+          : t('strategy.mb.prose.trailChandelier', { mult: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
+  return t('strategy.mb.prose.risk', { direction: dirWordHtml(S.dir), size, stop, tp, trail })
+}
+
+/** The rules in plain sentences, without markup. */
+export function manualRuleLines(s: ManualStrategyLike): string[] {
+  const rules = s as Strategy
+  const entry = sentence(rules.entry, rules.entryJoin)
+  const exit = sentence(rules.exit, rules.exitJoin)
+  const html = [
+    entry
+      ? t('strategy.mb.prose.entryOpen', {
+          conditions: entry,
+          match: t(rules.entryJoin === 'all' ? 'strategy.mb.prose.entryMatchAll' : 'strategy.mb.prose.entryMatchAny'),
+        })
+      : te('strategy.mb.prose.noEntry'),
+    riskSentence(rules),
+    exit ? t('strategy.mb.prose.exitEarly', { conditions: exit }) : t('strategy.mb.prose.exitHold'),
+  ]
+  const box = document.createElement('template')
+  return html.map((h) => {
+    box.innerHTML = h
+    return box.content.textContent ?? ''
+  })
+}
 
 export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): ManualStrategyBuilderApi {
   const { host } = opts
@@ -964,7 +1061,45 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
   // lets Save update that entry in place instead of piling up duplicates,
   // and lets the library highlight the right chip even after a rename.
   let activeMineId: string | null = null
-  const mine: Strategy[] = []
+  let mine: StrategyDefinition[] = []
+
+  function loadMine() {
+    mine = listCustomStrategies().filter((s) => s.manual)
+  }
+  loadMine()
+
+  function openMine(m: StrategyDefinition) {
+    S = { ...(JSON.parse(JSON.stringify(m.manual)) as Strategy), name: m.name }
+    activeTpl = -1
+    activeMineId = m.id
+    dirty = false
+    clearBacktestResult()
+    $<HTMLElement>('forkTag').hidden = true
+    const symbol = $<HTMLSelectElement>('symbol')
+    if (m.market && symbol.value !== m.market && Array.from(symbol.options).some((o) => o.value === m.market)) {
+      symbol.value = m.market
+      symbol.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    syncControls()
+    renderAll()
+  }
+
+  /** Keeps the strategy in the browser. The rules are stored as written, next to the version the chart can run. */
+  function saveMine(): { strategy: StrategyDefinition; stored: boolean } {
+    const { definition } = manualStrategyToDefinition(S, activeMineId ?? undefined)
+    const manual = JSON.parse(JSON.stringify(S)) as Strategy
+    const market = $<HTMLSelectElement>('symbol').value || undefined
+    const { strategy, stored } = storeCustomStrategy({ ...definition, manual, market })
+    if (stored) {
+      activeMineId = strategy.id
+      activeTpl = -1
+      dirty = false
+      $<HTMLElement>('forkTag').hidden = true
+      loadMine()
+      renderLibrary()
+    }
+    return { strategy, stored }
+  }
 
   function loadTemplate(t: Template) {
     S = {
@@ -1187,78 +1322,6 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
     })
   }
 
-  const fmt = (o: Operand): string => {
-    if (o.kind === 'num') return '<span class="v">' + o.value + '</span>'
-    const ps = IND[o.ind].params ?? []
-    const args = ps.map((p) => o.p[p[0]]).join(', ')
-    return '<span class="v">' + indLabel(o.ind) + (args ? '(' + args + ')' : '') + '</span>'
-  }
-  const dirWordHtml = (d: Strategy['dir']) =>
-    d === 'long'
-      ? '<span class="long">' + te('strategy.mb.prose.dirLong') + '</span>'
-      : d === 'short'
-        ? '<span class="short">' + te('strategy.mb.prose.dirShort') + '</span>'
-        : '<span class="long">' +
-          te('strategy.mb.prose.dirLong') +
-          '</span> ' +
-          te('strategy.mb.join.or') +
-          ' <span class="short">' +
-          te('strategy.mb.prose.dirShort') +
-          '</span>'
-
-  function sentence(list: Rule[], join: 'all' | 'any'): string | null {
-    if (!list.length) return null
-    const parts = list.map((r) => fmt(r.left as unknown as Operand) + ' ' + opLabel(r.op) + ' ' + fmt(r.rhs))
-    if (parts.length === 1) return parts[0]!
-    const sep = join === 'all' ? ' ' + t('strategy.mb.join.and') + ' ' : ' ' + t('strategy.mb.join.or') + ' '
-    return parts.slice(0, -1).join(', ') + sep + parts[parts.length - 1]
-  }
-
-  function riskSentence(): string {
-    const [st, sv] = S.risk.stop
-    const [tt, tv] = S.risk.tp
-    const [zt, zv] = S.risk.size
-    const [rt, rv] = S.risk.trail
-    const size =
-      zt === 'riskpct'
-        ? t('strategy.mb.prose.sizeRiskPct', { pct: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
-        : zt === 'fixedlot'
-          ? t('strategy.mb.prose.sizeFixedLot', { lots: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
-          : zt === 'fixedcash'
-            ? t('strategy.mb.prose.sizeFixedCash', { amount: '$' + zv }).replace(
-                '$' + zv,
-                '<span class="v">$' + zv + '</span>',
-              )
-            : t('strategy.mb.prose.sizeKelly', { frac: zv }).replace(String(zv), '<span class="v">' + zv + '</span>')
-    const stop =
-      st === 'atr'
-        ? t('strategy.mb.prose.stopAtr', { mult: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
-        : st === 'pct'
-          ? t('strategy.mb.prose.stopPct', { pct: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
-          : st === 'pips'
-            ? t('strategy.mb.prose.stopPips', { pips: sv }).replace(String(sv), '<span class="v">' + sv + '</span>')
-            : st === 'swing'
-              ? t('strategy.mb.prose.stopSwing')
-              : t('strategy.mb.prose.stopNone')
-    const tp =
-      tt === 'rr'
-        ? t('strategy.mb.prose.tpRr', { rr: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
-        : tt === 'atr'
-          ? t('strategy.mb.prose.tpAtr', { mult: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
-          : tt === 'pct'
-            ? t('strategy.mb.prose.tpPct', { pct: tv }).replace(String(tv), '<span class="v">' + tv + '</span>')
-            : t('strategy.mb.prose.tpNone')
-    const trail =
-      rt === 'none'
-        ? ''
-        : rt === 'be'
-          ? t('strategy.mb.prose.trailBe', { rr: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
-          : rt === 'atr'
-            ? t('strategy.mb.prose.trailAtr', { mult: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
-            : t('strategy.mb.prose.trailChandelier', { mult: rv }).replace(String(rv), '<span class="v">' + rv + '</span>')
-    return t('strategy.mb.prose.risk', { direction: dirWordHtml(S.dir), size, stop, tp, trail })
-  }
-
   function sessionLabel(sessionId: string): string {
     const key = SELECT_OPTION_KEYS.session[sessionId]
     return key ? t(key) : sessionId
@@ -1298,7 +1361,7 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
           : "<em style='color:var(--short);font-style:normal'>" + te('strategy.mb.prose.noEntry') + '</em>') +
         '</p>',
     )
-    html.push('<p>' + riskSentence() + '</p>')
+    html.push('<p>' + riskSentence(S) + '</p>')
     html.push(
       '<p>' +
         (x ? t('strategy.mb.prose.exitEarly', { conditions: x }) : t('strategy.mb.prose.exitHold')) +
@@ -2028,7 +2091,6 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
       return
     }
     mine.forEach((m) => {
-      if (!m.id) m.id = uid()
       // A plain <div role="button"> rather than a real <button> here —
       // it needs to host the rename/delete icon buttons inside it, and
       // browsers auto-close a <button> as soon as a nested <button> is
@@ -2057,16 +2119,7 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
         te('strategy.mb.library.saved') +
         '</em>'
 
-      const load = () => {
-        S = JSON.parse(JSON.stringify(m))
-        activeTpl = -1
-        activeMineId = m.id ?? null
-        dirty = false
-        clearBacktestResult()
-        $<HTMLElement>('forkTag').hidden = true
-        syncControls()
-        renderAll()
-      }
+      const load = () => openMine(m)
       b.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('[data-act], [data-mine-editing]')) return
         load()
@@ -2100,9 +2153,11 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
           done = true
           const next = input.value.trim()
           if (save && next && next !== m.name) {
-            m.name = next
+            // The rules stay as last saved, even when the open copy has unsaved edits.
+            storeCustomStrategy({ ...m, name: next })
+            loadMine()
             if (activeMineId === m.id) {
-              S.name = m.name
+              S.name = next
               $<HTMLInputElement>('stratName').value = S.name
               sizeNameField()
               renderJson()
@@ -2145,8 +2200,8 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
         }
         actions.querySelector<HTMLButtonElement>('[data-act="confirm-delete"]')!.onclick = (ev) => {
           ev.stopPropagation()
-          const idx = mine.findIndex((x) => x.id === m.id)
-          if (idx >= 0) mine.splice(idx, 1)
+          deleteCustomStrategy(m.id)
+          loadMine()
           if (activeMineId === m.id) {
             activeMineId = null
             blank()
@@ -2295,22 +2350,19 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
     $('jsonCaret').textContent = open ? t('strategy.mb.json.hide') : t('strategy.mb.json.show')
     renderJson()
   }
+  let saveNoteTimer = 0
   $<HTMLButtonElement>('btnSave').onclick = () => {
-    // If a saved strategy is already loaded, Save updates it in place
-    // instead of piling up a new "Untitled strategy" copy every time.
-    const existingIdx = activeMineId ? mine.findIndex((m) => m.id === activeMineId) : -1
-    const copy: Strategy = JSON.parse(JSON.stringify(S))
-    copy.id = activeMineId ?? uid()
-    if (existingIdx >= 0) {
-      mine[existingIdx] = copy
-    } else {
-      mine.push(copy)
+    const { stored } = saveMine()
+    if (!stored) {
+      window.alert(t('strategy.my.saveFailed'))
+      return
     }
-    activeMineId = copy.id
-    activeTpl = -1
-    dirty = false
-    $<HTMLElement>('forkTag').hidden = true
-    renderLibrary()
+    const label = $<HTMLButtonElement>('btnSave').querySelector<HTMLElement>('span')!
+    label.textContent = t('strategy.my.saved')
+    window.clearTimeout(saveNoteTimer)
+    saveNoteTimer = window.setTimeout(() => {
+      label.textContent = t('strategy.mb.save')
+    }, 2000)
   }
   $<HTMLButtonElement>('btnRun').onclick = () => {
     void runRealBacktest()
@@ -2329,15 +2381,19 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
     // arbitrary-period rules — convert on a best-effort basis and surface
     // anything that had to be approximated or dropped before switching
     // views. See manualStrategyToDefinition.ts for the full mapping.
-    const { definition, warnings } = manualStrategyToDefinition(S)
+    const { warnings } = manualStrategyToDefinition(S)
     if (warnings.length) {
       const proceed = window.confirm(
         t('strategy.mb.confirm.approximate', { warnings: '\u2022 ' + warnings.join('\n\u2022 ') }),
       )
       if (!proceed) return
     }
-    const saved = saveCustomStrategy(definition)
-    opts.onOpenInChart(saved.id, { runBacktest: true })
+    const { strategy, stored } = saveMine()
+    if (!stored) {
+      window.alert(t('strategy.my.saveFailed'))
+      return
+    }
+    opts.onOpenInChart(strategy.id, { runBacktest: true })
   }
   host.querySelector('[data-sx-back]')?.addEventListener('click', () => opts.onBack?.())
 
@@ -2353,7 +2409,19 @@ export function mountManualStrategyBuilder(opts: ManualStrategyBuilderOptions): 
   })
 
   return {
+    open: (strategyId) => {
+      loadMine()
+      const saved = strategyId ? mine.find((m) => m.id === strategyId) : undefined
+      activeTab = saved ? 'mine' : 'templates'
+      if (saved) openMine(saved)
+      else if (activeMineId) {
+        activeTpl = 0
+        loadTemplate(TEMPLATES[0]!)
+      }
+      renderLibrary()
+    },
     dispose: () => {
+      window.clearTimeout(saveNoteTimer)
       offLocale()
       document.removeEventListener('click', onDocDdClick)
       document.removeEventListener('keydown', onDocDdKey)

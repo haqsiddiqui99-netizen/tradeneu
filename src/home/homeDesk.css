@@ -1589,7 +1589,7 @@
   color: var(--desk-down);
 }
 
-/* ── Strategy: intake and the three paths ───────────────────────────────── */
+/* ── Strategy: the page shell ───────────────────────────────── */
 
 #sx-app-root.sx-desk .sx-strat-page--embedded {
   border: 0;
@@ -1600,15 +1600,12 @@
   font-family: var(--desk-font);
 }
 
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-head,
 #sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__head {
   border-bottom-color: var(--desk-line);
   background: transparent;
   border-radius: 0;
 }
 
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-title,
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-hero-title,
 #sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__title {
   color: var(--desk-text);
   font-family: var(--desk-font);
@@ -1616,13 +1613,7 @@
   letter-spacing: -0.03em;
 }
 
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-hero {
-  background: transparent;
-}
-
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-hero-subtitle,
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__subtitle,
-#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__intake-card-desc {
+#sx-app-root.sx-desk .sx-strat-page--embedded .sx-strat-page__subtitle {
   color: var(--desk-muted);
   font-family: var(--desk-font);
 }
