@@ -4,7 +4,6 @@ import { resolveAppPath } from '../appPaths'
 import {
   changeBillingCycle,
   fetchMyBilling,
-  recordCheckoutComplete,
   saveBillingAddress,
   type BillingAddress,
   type MyBilling,
@@ -22,7 +21,7 @@ import {
   type BillingCycle,
   type FeatureRow,
 } from './planCatalog'
-import { createCheckoutOverlay, type CheckoutPlan } from './subscriptionCheckout'
+import type { CheckoutPlan } from './subscriptionCheckout'
 import {
   changeAuthEmail,
   changePassword,
@@ -99,9 +98,9 @@ export type MountAccountPageOptions = {
   writeLocale: (code: string) => void
   localeOptions: ReadonlyArray<{ code: string; name: string }>
   readTier?: () => AccountTier
-  /** Persist the plan after a (demo) checkout completes in the Subscription tab. */
-  writeTier?: (tier: AccountTier) => void
-  /** Fired once the checkout overlay closes so the host can refresh tier-gated UI. */
+  /** Opens the payment page for a plan. */
+  onPay?: (plan: CheckoutPlan, cycle: BillingCycle) => void
+  /** Fired when the server reports another plan, so the host can refresh tier-gated UI. */
   onTierChange?: (tier: AccountTier) => void
   getSessionStats?: () => ProfileSessionStats
   getAuthUser?: () => AuthUser | null
@@ -1070,21 +1069,10 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
   }
   document.addEventListener('click', onDocumentClickManage)
 
-  const checkout = createCheckoutOverlay({
-    // The plan is only granted once the server accepts the checkout.
-    beforeComplete: (order, method) => recordCheckoutComplete(order, method),
-    onComplete: (order) => {
-      opts.writeTier?.(order.plan)
-    },
-    // The tab renders tier-dependent markup top to bottom, so the host remounts
-    // it rather than us patching a dozen nodes in place.
-    onDismissAfterComplete: () => opts.onTierChange?.(opts.readTier?.() ?? tier),
-  })
-
   shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-upgrade]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const plan = btn.getAttribute('data-sx-acct-upgrade')
-      if (plan === 'intermediate' || plan === 'pro') checkout.open(plan as CheckoutPlan, cycle)
+      if (plan === 'intermediate' || plan === 'pro') opts.onPay?.(plan, cycle)
     })
   })
 
@@ -1232,7 +1220,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
         if (!isBillingCycle(next)) return
         if (cycleRank(next) > cycleRank(sub.cycle)) {
           closeManagePanel()
-          checkout.open(sub.plan, next)
+          opts.onPay?.(sub.plan, next)
           return
         }
         btn.disabled = true
@@ -2002,7 +1990,6 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     dispose() {
       savedTimers.forEach((t) => clearTimeout(t))
       savedTimers.clear()
-      checkout.dispose()
       for (const menu of [...floatedMenus.keys()]) dockFloatMenu(menu)
       document.removeEventListener('click', onDocumentClick)
       document.removeEventListener('keydown', onAcctPickKey)

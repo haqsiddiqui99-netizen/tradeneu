@@ -117,7 +117,7 @@ import { openStrategyTestDialog } from '../strategy/strategyTestDialog'
 import { sessionProgress } from './homeStats'
 import { mountAccountPage } from '../views/mountAccountPage'
 import { mountSubscriptionPage } from '../views/mountSubscriptionPage'
-import { mountBillingPage } from '../views/mountBillingPage'
+import { mountBillingPage, type BillingPageHandle, type MountBillingPageOptions } from '../views/mountBillingPage'
 import { buildAnalyticsPageHtml, initAnalyticsPage, type SxaTrade } from './dashboardAnalyticsPage'
 import type { AccountPageHandle, AccountTabKey, ProfileSessionStats } from '../views/mountAccountPage'
 import { postTelemetryEvent } from '../telemetry/telemetryApi'
@@ -1366,7 +1366,9 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   let disposeStrategy: (() => void) | null = null
   let accountPage: AccountPageHandle | null = null
   let activeTestingTab: TestingTab | null = null
-  let disposeBilling: (() => void) | null = null
+  let billingPage: BillingPageHandle | null = null
+  /** A plan chosen elsewhere, paid for on the Billing page that opens next. */
+  let payNext: MountBillingPageOptions['pay']
   let activeSessionId: string | null = null
   let lastSessionPayload: SessionCreatedPayload | null = null
   let sessionModal: ReturnType<typeof createSessionModal>
@@ -1455,8 +1457,8 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   }
 
   function clearBillingPanel() {
-    disposeBilling?.()
-    disposeBilling = null
+    billingPage?.dispose()
+    billingPage = null
     viewBillingPanel?.replaceChildren()
     if (viewBillingPanel) {
       viewBillingPanel.hidden = true
@@ -1524,8 +1526,8 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     disposeStrategy = null
     accountPage?.dispose()
     accountPage = null
-    disposeBilling?.()
-    disposeBilling = null
+    billingPage?.dispose()
+    billingPage = null
     viewStrategyPanel?.replaceChildren()
     viewSettingsPanel?.replaceChildren()
     viewBillingPanel?.replaceChildren()
@@ -1681,7 +1683,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       },
       localeOptions: DASH_LOCALES,
       readTier: readAccountTier,
-      writeTier: writeAccountTier,
+      onPay: openPayPage,
       onTierChange: () => {
         applyAccountTierUi()
         syncSidebarProfile()
@@ -1735,18 +1737,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const disposePage = mountSubscriptionPage(body, {
       embedded: true,
       readTier: readAccountTier,
-      writeTier: writeAccountTier,
-      onCheckoutComplete: () => {
-        applyAccountTierUi()
-        syncSidebarProfile()
-      },
-      onCheckoutDismissed: () => {
-        applyAccountTierUi()
-        syncSidebarProfile()
-        if (document.body.contains(overlay)) {
-          openUpgradePlansModal()
-        }
-      },
+      onPay: openPayPage,
     })
 
     const close = () => {
@@ -1790,15 +1781,36 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     setMainNavActive('billing')
     closeDrawer()
     if (appRoot) setAiChatOpen(appRoot, false)
-    disposeBilling?.()
-    disposeBilling = mountBillingPage(viewBillingPanel, {
+    billingPage?.dispose()
+    billingPage = mountBillingPage(viewBillingPanel, {
       readTier: readAccountTier,
       getAuthUser: () => getAuthUser(),
-      // "Manage plan" should land on the same Subscription tab the top-bar
-      // Upgrade button opens, not a separate plans modal.
-      onOpenSubscription: () => navigate({ view: 'settings', tab: 'subscription' }),
-      onTierChange: (tier) => writeAccountTier(tier),
+      getSessions: listSessions,
+      sessionLimit: sessionLimitForTier,
+      onNewSession: () => {
+        void ensureSessionSlot().then((ok) => {
+          if (ok) sessionModal.open({ sessionType: 'backtest' })
+        })
+      },
+      onTierChange: (tier) => {
+        writeAccountTier(tier)
+        applyAccountTierUi()
+        syncSidebarProfile()
+      },
+      pay: payNext,
     })
+    payNext = undefined
+  }
+
+  /** Every Pay button of the app leads to the payment page inside Billing. */
+  function openPayPage(plan: 'intermediate' | 'pro', cycle: 'monthly' | 'quarterly' | 'yearly') {
+    closeUpgradePlansModal()
+    if (billingPage) {
+      billingPage.pay(plan, cycle)
+      return
+    }
+    payNext = { plan, cycle }
+    navigate({ view: 'billing' })
   }
 
   function showStrategyPage() {

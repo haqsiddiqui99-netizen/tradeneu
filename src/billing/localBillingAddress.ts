@@ -21,16 +21,6 @@ export type LocalBillingAddress = {
   country: string
 }
 
-export type CheckoutAddressInput = {
-  name: string
-  line1: string
-  line2: string
-  city: string
-  region: string
-  postalCode: string
-  country: string
-}
-
 const ADDRESS_KEY = 'suplexity-billing-address-v1'
 /** Accounts whose copy here is newer than the server's, because sending it failed. */
 const UNSENT_KEY = 'suplexity-billing-address-unsent-v1'
@@ -145,41 +135,4 @@ function writeLocalBillingAddresses(email: string, addresses: LocalBillingAddres
   } catch {
     /* Storage is optional. */
   }
-}
-
-/** Add a checkout address and use it on invoices. Earlier addresses stay on file. */
-export function addCheckoutBillingAddress(email: string, input: CheckoutAddressInput): LocalBillingAddress | null {
-  if (!email || !input.name.trim() || !input.line1.trim()) return null
-  const list = readLocalBillingAddresses(email)
-  const next: LocalBillingAddress = {
-    id: newAddressId(),
-    name: input.name.trim(),
-    company: '',
-    email,
-    mobile: '',
-    address: '',
-    taxId: '',
-    line1: input.line1.trim(),
-    line2: input.line2.trim(),
-    city: input.city.trim(),
-    region: input.region.trim(),
-    postalCode: input.postalCode.trim(),
-    country: input.country.trim(),
-  }
-  next.address = formatBillingAddress(next)
-  void storeBillingAddresses(email, [next, ...list].slice(0, MAX_BILLING_ADDRESSES))
-  window.dispatchEvent(new CustomEvent('sx-billing-address-saved'))
-  return next
-}
-
-/** Make a saved address the one printed on invoices. */
-export function useBillingAddress(email: string, id: string): void {
-  if (!email || !id) return
-  const list = readLocalBillingAddresses(email)
-  const index = list.findIndex((row) => row.id === id)
-  if (index <= 0) return
-  const [chosen] = list.splice(index, 1)
-  if (!chosen) return
-  void storeBillingAddresses(email, [chosen, ...list])
-  window.dispatchEvent(new CustomEvent('sx-billing-address-saved'))
 }

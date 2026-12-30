@@ -104,13 +104,16 @@ try {
   const bad = addPayment(o.orderId, 'failed', { error_description: 'Bank declined.' })
   let row = (await check(mail, o.orderId))[0]
   assert.deepEqual([row.status, row.reason, row.paymentId], ['failed', 'Bank declined.', bad.id])
+  assert.deepEqual([row.method, row.methodDetail, row.amountPaise], ['upi', 'a@upi', orders.get(o.orderId).amount])
   assert.equal(planOf(mail), 'free')
   o = await order(mail)
   assert.equal(o.ok, true)
   // A later payment that works hides the failed one.
   later(4000)
   addPayment(o.orderId, 'captured')
-  assert.equal((await check(mail, o.orderId))[0].status, 'paid')
+  const done = (await check(mail, o.orderId))[0]
+  assert.equal(done.status, 'paid')
+  assert.ok(done.transaction.orderedAt > 0 && done.transaction.orderedAt <= done.transaction.ts)
   later(4000)
   assert.deepEqual(await check(mail), [])
 

@@ -7,9 +7,7 @@ import {
   fetchGatewayInfo,
   fetchMyBilling,
   formatInr,
-  recordCheckoutComplete,
   usdToInr,
-  type BillingTransaction,
   type GatewayInfo,
   type MyBilling,
   type OpenPayment,
@@ -23,49 +21,41 @@ import {
   syncBillingAddresses,
   type LocalBillingAddress,
 } from '../billing/localBillingAddress'
-import { invoiceNumberFor, renderInvoicePdf } from '../../server/billing/invoicePdf.mjs'
-import { activeLocaleTag, onLocaleChange, t, te } from '../i18n'
+import type { StoredSession } from '../data/sessionStore'
+import { collectHomeTrades } from '../home/homeStats'
+import { activeLocaleTag, onLocaleChange, t, tCount, te } from '../i18n'
 import { TRADENEU_REFUND_WINDOW_DAYS } from '../legal/tradeneuRefundContent'
-import { confirmDialog } from './confirmDialog'
-import type { AccountTier } from './mountSubscriptionPage'
-import { BILLING_CYCLES, isBillingCycle, PLAN_NAMES, type BillingCycle } from './planCatalog'
+import { createBillingPay } from './billingPay'
 import {
-  baseCheckoutAmount,
-  COUNTRIES,
-  createCheckoutOverlay,
-  formatMoney,
-  INDIA_STATES,
-  priceOrder,
-  type CheckoutPlan,
-} from './subscriptionCheckout'
+  amountOf, CYCLE_DAYS, CYCLE_KEYS, CYCLE_MONTHS, cycleName, cycleSaving, day, DAY_MS, dayRange, downloadPayments, esc, featureRows,
+  linesHtml, methodName, moneyLines, orderSpan, planName, runningPlan, totalHtml,
+} from './billingShared'
+import { confirmDialog } from './confirmDialog'
+import { BILLING_CYCLES, isBillingCycle, type AccountTier, type BillingCycle } from './planCatalog'
+import { baseCheckoutAmount, COUNTRIES, formatMoney, INDIA_STATES, priceOrder, type CheckoutPlan } from './subscriptionCheckout'
 
 export type MountBillingPageOptions = {
   readTier: () => AccountTier
   getAuthUser: () => AuthUser | null
-  /** Opens the page that compares every feature of the plans. */
-  onOpenSubscription: () => void
+  getSessions: () => StoredSession[]
+  /** How many sessions a plan allows; Infinity when there is no limit. */
+  sessionLimit: (tier: AccountTier) => number
+  onNewSession: () => void
   /** Called when the server reports another plan than the one this browser remembers. */
   onTierChange?: (tier: AccountTier) => void
+  /** Start on the payment page for this plan. */
+  pay?: { plan: CheckoutPlan; cycle: BillingCycle }
 }
 
-const DAY_MS = 86_400_000
+export type BillingPageHandle = {
+  /** Opens the payment page for a plan. */
+  pay: (plan: CheckoutPlan, cycle: BillingCycle) => void
+  dispose: () => void
+}
+
 const INVOICES_SHOWN = 5
 /** How often a waiting payment is checked while the page is open. */
 const RECHECK_MS = 30_000
-const CYCLE_MONTHS: Record<BillingCycle, number> = { monthly: 1, quarterly: 3, yearly: 12 }
-const CYCLE_DAYS: Record<BillingCycle, number> = { monthly: 30, quarterly: 90, yearly: 365 }
-
-const PLAN_FEATURES = {
-  intermediate: ['billing.f.ultra1', 'billing.f.ultra2', 'billing.f.ultra3'],
-  pro: ['billing.f.premium1', 'billing.f.premium2', 'billing.f.premium3'],
-} as const
-
-const CYCLE_KEYS = {
-  monthly: 'billing.cycle.monthly',
-  quarterly: 'billing.cycle.quarterly',
-  yearly: 'billing.cycle.yearly',
-} as const
-
 const ADD_KEYS = {
   monthly: 'billing.add.monthly',
   quarterly: 'billing.add.quarterly',
@@ -86,71 +76,10 @@ const ADDRESS_FIELDS = [
   ['taxId', 'billing.a.taxId', 40],
 ] as const
 
-function esc(value: unknown): string {
-  return String(value ?? '').replace(
-    /[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!,
-  )
-}
+const FAQ = ['stop', 'auto', 'early', 'refund', 'upgrade', 'rupees'] as const
+const DAYS_SHOWN = 30
 
-function day(ts: number): string {
-  return new Intl.DateTimeFormat(activeLocaleTag(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ts))
-}
-
-function planName(plan: AccountTier): string {
-  return t(plan === 'pro' ? 'billing.plan.premium' : plan === 'intermediate' ? 'billing.plan.ultra' : 'billing.plan.basic')
-}
-
-function cycleName(cycle: string): string {
-  return isBillingCycle(cycle) ? t(CYCLE_KEYS[cycle]) : cycle
-}
-
-function methodName(method: string | undefined): string {
-  if (method === 'paypal') return 'PayPal'
-  if (method === 'upi') return 'UPI'
-  if (method === 'netbanking') return t('billing.method.netbanking')
-  if (method === 'debit') return t('billing.method.debit')
-  return t('billing.method.card')
-}
-
-/** The plan running now and the end of its paid time, or null on Basic. */
-function runningPlan(billing: MyBilling): { plan: CheckoutPlan; cycle: BillingCycle; until: number } | null {
-  const sub = billing.subscription
-  const plan = entitledPlanFromSubscription(sub)
-  if (!sub || plan === 'free') return null
-  const until = sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd
-  return { plan, cycle: isBillingCycle(sub.cycle) ? sub.cycle : 'monthly', until }
-}
-
-function savePdf(bytes: Uint8Array, filename: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
-}
-
-/** The PDF itself is always in English, so its labels do not follow the page language. */
-function downloadInvoice(tx: BillingTransaction, billed: LocalBillingAddress | null): void {
-  const methods: Record<string, string> = { debit: 'Debit card', upi: 'UPI', netbanking: 'Net banking', paypal: 'PayPal' }
-  const bytes = renderInvoicePdf({
-    ...tx,
-    planLabel: PLAN_NAMES[tx.plan],
-    methodLabel: methods[tx.method] ?? 'Card',
-    billedName: billed?.name || '',
-    billedCompany: billed?.company || '',
-    billedAddress: billed ? formatBillingAddress(billed) : '',
-    billedMobile: billed?.mobile || '',
-    billedEmail: billed?.email || tx.email,
-    billedTaxId: billed?.taxId || '',
-  })
-  savePdf(bytes, `${invoiceNumberFor(tx)}.pdf`)
-}
-
-export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOptions): () => void {
+export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOptions): BillingPageHandle {
   let active = true
   let billing: MyBilling = { subscription: null, transactions: [], address: null, addresses: null, upgradeCredit: 0 }
   let state: 'loading' | 'ready' | 'failed' = 'loading'
@@ -158,7 +87,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   let gatewayKnown = false
   let plan: CheckoutPlan = 'intermediate'
   let cycle: BillingCycle = 'monthly'
-  let choosing = false
+  let compareOpen = window.innerWidth > 760
   let allInvoices = false
   let notice = ''
   let addressNote = ''
@@ -172,35 +101,77 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
 
   const addresses = () => readLocalBillingAddresses(email)
 
-  function summaryHtml(): string {
-    const running = runningPlan(billing)
+  /** Trades the trader took, by day, for the paid time or the last 30 days of a longer one. */
+  function activityHtml(from: number, until: number): string {
+    const trades = collectHomeTrades(opts.getSessions())
+    const short = until - from <= 31 * DAY_MS
+    const today = new Date()
+    const first = short ? new Date(from) : new Date(today.getFullYear(), today.getMonth(), today.getDate() - DAYS_SHOWN + 1)
+    const dayAt = (i: number) => new Date(first.getFullYear(), first.getMonth(), first.getDate() + i).getTime()
+    let gone = 1
+    while (dayAt(gone) <= today.getTime()) gone += 1
+    const counts = Array.from({ length: Math.max(DAYS_SHOWN, gone) }, (_, i) =>
+      trades.filter((trade) => trade.takenAt >= dayAt(i) && trade.takenAt < dayAt(i + 1)).length,
+    )
+    const most = Math.max(1, ...counts)
+    const active = counts.filter(Boolean).length
+    // On the first day there are no "last days" to count yet.
+    const head = gone > 1 ? te('billing.act.title', { n: active, m: gone }) : te('billing.got.trades')
+    const boxes = counts
+      .map((n, i) => {
+        const tip = i < gone ? `${day(dayAt(i))}: ${tCount('unit.trades', n)}` : day(dayAt(i))
+        const strength = n ? ` style="opacity:${(0.35 + (n / most) * 0.65).toFixed(2)}"` : ''
+        return `<span class="${i >= gone ? 'is-next' : n ? 'is-busy' : ''}${i === gone - 1 ? ' is-today' : ''}" title="${esc(tip)}"><i${strength}></i></span>`
+      })
+      .join('')
+    const paid = billing.transactions.find((tx) => (tx.periodStart ?? 0) <= from && (tx.periodEnd ?? 0) >= until)
+    const since = trades.filter((trade) => trade.takenAt >= from)
+    const sub = runningPlan(billing)!
+    const longer: BillingCycle | null = sub.cycle === 'monthly' ? 'quarterly' : sub.cycle === 'quarterly' ? 'yearly' : null
+    const saving = longer
+      ? (baseCheckoutAmount(sub.plan, sub.cycle) * CYCLE_MONTHS[longer]) / CYCLE_MONTHS[sub.cycle] - baseCheckoutAmount(sub.plan, longer)
+      : 0
     const box = (label: string, value: string, note: string) =>
-      `<div><span class="hb-mute hb-small">${label}</span><strong>${value}</strong><span class="hb-mute hb-small">${note}</span></div>`
-    if (!running) {
-      return `<section class="hb-card bl-stats">
-        ${box(te('billing.yourPlan'), esc(planName('free')), te('billing.free'))}
-        ${box(te('billing.have'), te('billing.haveSessions'), te('billing.haveRest'))}
-      </section>`
-    }
-    const last = billing.transactions[0]
-    const left = Math.max(0, Math.ceil((running.until - Date.now()) / DAY_MS))
-    return `<section class="hb-card bl-stats">
-      ${box(te('billing.yourPlan'), esc(planName(running.plan)), esc(cycleName(running.cycle)))}
-      ${box(te('billing.until'), esc(day(running.until)), te('billing.daysLeft', { n: left }))}
-      ${last ? box(te('billing.last'), formatMoney(last.total), `${esc(day(last.ts))} · ${esc(methodName(last.method))}`) : ''}
-    </section>`
+      `<div><dt>${label}</dt><dd><strong>${value}</strong><span class="hb-mute hb-small">${note}</span></dd></div>`
+    return `<div class="bl-act"><div class="bl-card__head"><h3 class="hb-h3">${head}</h3></div>
+        <div class="bl-days" role="img" aria-label="${head}">${boxes}</div>
+        <div class="bl-act__foot hb-mute hb-small"><span>${esc(day(dayAt(0)))}</span><span>${te('billing.act.more')}</span><span>${esc(day(dayAt(counts.length - 1)))}</span></div></div>
+      <dl class="bl-stats">
+        ${box(te('billing.got.trades'), String(since.length), te('billing.got.since', { date: day(from) }))}
+        ${box(te('billing.got.sessions'), String(new Set(since.map((trade) => trade.sessionId)).size), te('billing.got.since', { date: day(from) }))}
+        ${paid && since.length ? box(te('billing.got.cost'), formatMoney(paid.total / since.length), te('billing.got.costNote')) : ''}
+        ${longer && saving > 0 ? box(te('billing.got.save'), formatMoney(saving), te(longer === 'quarterly' ? 'billing.got.save3' : 'billing.got.save12')) : ''}
+      </dl>`
   }
 
-  function runningHtml(): string {
+  function sessionsHtml(tier: AccountTier): string {
+    const used = opts.getSessions().length
+    const max = opts.sessionLimit(tier)
+    const open = Number.isFinite(max)
+    const full = open && used >= max
+    return `<div class="bl-use"><div class="bl-use__top"><span>${te('billing.use.sessions')}</span><span><b>${open ? te('billing.use.of', { n: used, max }) : used}</b></span></div>
+      ${open ? `<div class="bl-bar${full ? ' is-full' : ''}" aria-hidden="true"><i style="width:${Math.min(100, (used / max) * 100)}%"></i></div>` : ''}
+      <span class="hb-mute hb-small">${full ? te('billing.use.full') : open ? te('billing.use.room', { n: max - used }) : te('billing.v.noLimit')}</span></div>`
+  }
+
+  function planNowHtml(): string {
     const running = runningPlan(billing)
-    if (!running) return ''
-    return `<section class="hb-card bl-now">
-      <p class="hb-mute">${te('billing.noAuto', { date: day(running.until) })}</p>
-      <div class="bl-actions">
-        <button type="button" class="hb-btn hb-btn--fill" data-bl="extend">${te(ADD_KEYS[running.cycle])}</button>
-        <button type="button" class="hb-btn" data-bl="change" aria-expanded="${choosing}">${te('billing.change')}</button>
-      </div>
-    </section>`
+    if (!running) {
+      const full = opts.getSessions().length >= opts.sessionLimit('free')
+      return `<section class="hb-card" aria-labelledby="bl-now-title">
+        <h2 class="hb-h2" id="bl-now-title">${te(full ? 'billing.free.full' : 'billing.free.room')}</h2>${sessionsHtml('free')}</section>`
+    }
+    const left = Math.max(0, Math.ceil((running.until - Date.now()) / DAY_MS))
+    const now = Date.now()
+    const covering = billing.transactions.find((tx) => (tx.periodStart ?? Infinity) <= now && (tx.periodEnd ?? 0) > now)
+    const from = covering?.periodStart ?? Math.min(now, running.until - CYCLE_DAYS[running.cycle] * DAY_MS)
+    const price = priceOrder(running.plan, running.cycle).total
+    return `<section class="hb-card" aria-labelledby="bl-now-title">
+      <div class="bl-now"><div><h2 class="hb-h2" id="bl-now-title">${te('billing.left', { plan: planName(running.plan), days: amountOf(left, 'day') })}</h2>
+        <p class="hb-mute">${te('billing.noAuto', { date: day(running.until) })}</p></div>
+        <div class="bl-actions"><button type="button" class="hb-btn hb-btn--fill" data-bl="extend">${te(ADD_KEYS[running.cycle])}, ${formatMoney(price)}</button>
+          ${running.plan === 'pro' ? '' : `<button type="button" class="hb-btn" data-bl="change">${te('billing.change')}</button>`}</div></div>
+      ${activityHtml(from, covering?.periodEnd ?? running.until)}${sessionsHtml(running.plan)}</section>`
   }
 
   function planCardHtml(id: CheckoutPlan): string {
@@ -208,59 +179,70 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     const locked = id === 'intermediate' && running?.plan === 'pro'
     const monthly = baseCheckoutAmount(id, cycle) / CYCLE_MONTHS[cycle]
     const price = `$${Number.isInteger(monthly) ? monthly : monthly.toFixed(2)}`
+    const tag = running?.plan === id ? 'billing.now' : plan === id ? 'billing.picked' : 'billing.choose'
     return `<button type="button" class="bl-plan" data-bl="plan:${id}" aria-pressed="${plan === id}"${locked ? ' disabled' : ''}>
-      <span class="bl-plan__top"><b>${esc(planName(id))}</b>${running?.plan === id ? `<em>${te('billing.now')}</em>` : ''}<i class="fa-${plan === id ? 'solid fa-circle-check' : 'regular fa-circle'}" aria-hidden="true"></i></span>
+      <span class="bl-plan__top"><b>${esc(planName(id))}</b>${locked ? '' : `<em>${te(tag)}</em>`}</span>
       <span class="bl-plan__price">${te('billing.perMonth', { price })}</span>
-      ${PLAN_FEATURES[id].map((key) => `<span class="bl-plan__item">${te(key)}</span>`).join('')}
+      <span class="hb-mute hb-small">${te('billing.plusGst', { amount: formatMoney(baseCheckoutAmount(id, cycle)) })}</span>
+      <span class="bl-plan__who">${te(id === 'pro' ? 'billing.who.premium' : 'billing.who.ultra')}</span>
+      <span class="bl-plan__list">${featureRows()
+        .filter((row) => row.values[id] !== t('billing.v.no'))
+        .map((row) => `<span><span>${esc(row.label)}</span><b>${esc(row.values[id])}</b></span>`)
+        .join('')}</span>
       ${locked && running ? `<span class="hb-mute hb-small">${te('billing.locked', { date: day(running.until) })}</span>` : ''}
     </button>`
   }
 
+  function compareHtml(): string {
+    const plans = ['free', 'intermediate', 'pro'] as const
+    return `<details class="hb-card bl-more" data-bl-compare${compareOpen ? ' open' : ''}><summary>${te('billing.compare')}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+      <div class="bl-scroll"><table class="bl-table"><thead><tr><th scope="col">${te('billing.feature')}</th>${plans.map((id) => `<th scope="col">${esc(planName(id))}</th>`).join('')}</tr></thead>
+        <tbody>${featureRows().map((row) => `<tr><th scope="row">${esc(row.label)}</th>${plans.map((id) => `<td>${esc(row.values[id])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`
+  }
+
+  function orderHtml(): string {
+    const order = priceOrder(plan, cycle, billing.upgradeCredit)
+    const span = orderSpan(order, billing)
+    const inr = gateway?.fx ? te('billing.inrAbout', { inr: formatInr(usdToInr(order.total, gateway.fx.rate)) }) : te('billing.inr')
+    const notes = [span.added ? te('billing.after', { date: day(span.from) }) : te('billing.order.now')]
+    if (order.creditUsed > 0) notes.push(te('billing.credit', { amount: formatMoney(order.creditUsed) }))
+    if (span.extraDays > 0) notes.push(te('billing.extra', { n: span.extraDays }))
+    const closed = gatewayKnown && !gateway?.razorpay
+    return `<aside class="hb-card bl-side" aria-labelledby="bl-order-title"><h3 class="hb-h3" id="bl-order-title">${te('billing.order.title')}</h3>
+      ${linesHtml(moneyLines(order))}${totalHtml(order.total, `<p class="hb-mute hb-small">${inr}</p>`)}
+      <div class="bl-until"><b>${te('billing.order.until', { plan: planName(plan), date: day(span.to) })}</b>${notes.map((note) => `<span class="hb-mute hb-small">${note}</span>`).join('')}</div>
+      <button type="button" class="hb-btn hb-btn--fill" data-bl="pay">${te('billing.pay', { amount: formatMoney(order.total) })}</button>
+      ${closed ? `<p class="bl-warn" role="status">${te('billing.noPay')}</p>` : ''}
+      <ul class="bl-notes hb-mute hb-small"><li>${te('billing.how')}</li><li>${te('billing.order.once')}</li>
+        ${billing.transactions.length ? '' : `<li>${te('billing.refund', { days: TRADENEU_REFUND_WINDOW_DAYS })}</li>`}
+        ${gateway?.razorpay?.testMode ? `<li><b>${te('billing.test')}</b></li>` : ''}</ul></aside>`
+  }
+
   function chooserHtml(): string {
     const running = runningPlan(billing)
-    if (running && !choosing) return ''
     if (running?.plan === 'pro') plan = 'pro'
-    const order = priceOrder(plan, cycle, billing.upgradeCredit)
-    const saved = baseCheckoutAmount(plan, 'monthly') * CYCLE_MONTHS[cycle] - order.baseAmount
-    const notes: string[] = []
-    if (order.creditUsed > 0) {
-      notes.push(te('billing.credit', { amount: formatMoney(order.creditUsed) }))
-      const extra = Math.floor((order.creditLeft / order.baseAmount) * CYCLE_DAYS[cycle])
-      if (extra > 0) notes.push(te('billing.extra', { n: extra }))
-    } else if (running && running.plan === plan) {
-      notes.push(te('billing.after', { date: day(running.until) }))
-    }
-    const parts = [formatMoney(order.baseAmount)]
-    if (order.creditUsed > 0) parts.push(`− ${formatMoney(order.creditUsed)}`)
-    parts.push(`+ ${formatMoney(order.taxAmount)} GST`)
-    const inr = gateway?.fx ? te('billing.inrAbout', { inr: formatInr(usdToInr(order.total, gateway.fx.rate)) }) : te('billing.inr')
-    const closed = gatewayKnown && !gateway?.razorpay
-    return `<section class="bl-choose" aria-labelledby="bl-choose-title">
+    return `<section class="bl-choose" aria-labelledby="bl-choose-title" data-bl-plans>
       <div class="bl-choose__head">
-        <h2 class="hb-h2 hb-h2--sm" id="bl-choose-title">${te(running ? 'billing.change' : 'billing.more')}</h2>
-        <div class="hb-seg" role="group" aria-label="${te('billing.period')}">
-          ${BILLING_CYCLES.map((id) => `<button type="button" data-bl="cycle:${id}" aria-pressed="${cycle === id}">${te(CYCLE_KEYS[id])}</button>`).join('')}
+        <h2 class="hb-h2 hb-h2--sm" id="bl-choose-title" tabindex="-1">${te(running ? 'billing.addOrChange' : 'billing.choosePlan')}</h2>
+        <div class="hb-seg bl-seg" role="group" aria-label="${te('billing.period')}">
+          ${BILLING_CYCLES.map((id) => {
+            const saved = cycleSaving(plan, id)
+            return `<button type="button" data-bl="cycle:${id}" aria-pressed="${cycle === id}">${te(CYCLE_KEYS[id])}${saved > 0 ? `<small>${te('billing.saves', { amount: `$${saved}` })}</small>` : ''}</button>`
+          }).join('')}
         </div>
       </div>
-      <p class="hb-mute hb-small bl-save">${saved > 0 ? te('billing.save', { amount: `$${saved}` }) : te('billing.saveHint')}</p>
-      <div class="bl-plans">${planCardHtml('intermediate')}${planCardHtml('pro')}</div>
-      <div class="hb-card bl-pay">
-        <div class="bl-pay__row">
-          <div aria-live="polite" aria-atomic="true">
-            <strong class="bl-total">${te('billing.total', { amount: formatMoney(order.total) })}</strong>
-            <p class="hb-mute hb-small">${parts.join(' ')}. ${inr}</p>
-            ${notes.map((note) => `<p class="bl-note">${note}</p>`).join('')}
-          </div>
-          <button type="button" class="hb-btn hb-btn--fill" data-bl="pay">${te('billing.pay', { amount: formatMoney(order.total) })}</button>
-        </div>
-        ${closed ? `<p class="bl-warn" role="status">${te('billing.noPay')}</p>` : ''}
-        <p class="hb-mute hb-small bl-foot">${te('billing.how')} ${te('billing.refund', { days: TRADENEU_REFUND_WINDOW_DAYS })}
-          <a href="${resolveLegalPath('refund')}" target="_blank" rel="noopener">${te('billing.refundLink')}</a>
-          <a href="${resolveLegalPath('grievance')}" target="_blank" rel="noopener">${te('billing.complaint')}</a>
-          <button type="button" class="bl-link" data-bl="compare">${te('billing.compare')}</button>
-          ${gateway?.razorpay?.testMode ? `<b>${te('billing.test')}</b>` : ''}</p>
-      </div>
+      <div class="bl-split"><div class="bl-left"><div class="bl-plans">${planCardHtml('intermediate')}${planCardHtml('pro')}</div>${compareHtml()}</div>${orderHtml()}</div>
     </section>`
+  }
+
+  function faqHtml(): string {
+    return `<section class="hb-card" aria-labelledby="bl-faq-title"><h2 class="hb-h2 hb-h2--sm" id="bl-faq-title">${te('billing.q.title')}</h2>
+      <div class="bl-faq">${FAQ.map(
+        (id) => `<details class="bl-more" name="bl-faq"><summary>${te(`billing.q.${id}`)}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+          <p>${te(`billing.a.${id}`, { days: TRADENEU_REFUND_WINDOW_DAYS })}</p></details>`,
+      ).join('')}</div>
+      <p class="bl-foot"><a href="${resolveLegalPath('grievance')}" target="_blank" rel="noopener">${te('billing.complaint')}</a>
+        <a href="${resolveLegalPath('refund')}" target="_blank" rel="noopener">${te('billing.refundLink')}</a></p></section>`
   }
 
   /** Payments that failed, wait for a bank, or could not be checked. */
@@ -276,7 +258,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
           (row) => `<li>
             <p><b>${text(row)}</b></p>
             <p class="hb-mute hb-small">${esc(day(row.createdAt))} · ${esc(planName(row.plan))} · ${esc(cycleName(row.cycle))} · ${formatMoney(row.total)} · ID ${esc(row.paymentId || row.orderId)}</p>
-            ${row.status === 'failed' ? `<p class="hb-small">${esc(row.reason)} ${te('billing.open.help')} <a href="${resolveLegalPath('grievance')}" target="_blank" rel="noopener">${te('billing.complaint')}</a></p>` : ''}
+            <button type="button" class="bl-link" data-bl="open:${esc(row.orderId)}">${te('billing.open.details')}</button>
           </li>`,
         )
         .join('')}</ul>
@@ -287,20 +269,25 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   function invoicesHtml(): string {
     const rows = billing.transactions
     const shown = allInvoices ? rows : rows.slice(0, INVOICES_SHOWN)
-    const list = rows.length
-      ? `<ul class="bl-invoices">${shown
-          .map(
-            (tx) => `<li>
-              <span><b>${esc(day(tx.ts))}</b><small>${esc(planName(tx.plan))} · ${esc(cycleName(tx.cycle))}</small></span>
-              <b>${formatMoney(tx.total)}</b>
-              <button type="button" class="hb-btn" data-bl="pdf:${esc(tx.id)}" aria-label="${te('billing.download', { date: day(tx.ts) })}"><i class="fa-solid fa-download" aria-hidden="true"></i> PDF</button>
-            </li>`,
-          )
-          .join('')}</ul>
-        ${rows.length > shown.length ? `<button type="button" class="bl-link" data-bl="all">${te('billing.showAll', { n: rows.length })}</button>` : ''}`
-      : `<p class="hb-mute">${te('billing.noInvoices')}</p>`
-    return `<section class="hb-card bl-card" aria-labelledby="bl-invoices-title">
-      <h2 class="hb-h2 hb-h2--sm" id="bl-invoices-title">${te('billing.invoices')}</h2>${list}</section>`
+    const year = new Date().getFullYear()
+    const now = rows.filter((tx) => new Date(tx.ts).getFullYear() === year)
+    const sum = (pick: (tx: (typeof rows)[number]) => number) => formatMoney(now.reduce((total, tx) => total + pick(tx), 0))
+    const lead = !rows.length ? te('billing.noInvoices') : now.length ? te('billing.inv.lead', { total: sum((tx) => tx.total), year, gst: sum((tx) => tx.taxAmount) }) : ''
+    const table = `<div class="bl-scroll"><table class="bl-table bl-table--inv"><thead><tr><th scope="col">${te('billing.inv.on')}</th><th scope="col">${te('billing.inv.plan')}</th>
+        <th scope="col" class="bl-wide-only">${te('billing.inv.days')}</th><th scope="col" class="bl-wide-only">${te('billing.inv.with')}</th>
+        <th scope="col" class="bl-wide-only bl-num">${te('billing.inv.price')}</th><th scope="col" class="bl-wide-only bl-num">GST</th><th scope="col" class="bl-num">${te('billing.order.total')}</th><td></td></tr></thead>
+      <tbody>${shown
+        .map(
+          (tx) => `<tr><th scope="row">${esc(day(tx.ts))}</th><td>${esc(planName(tx.plan))}</td>
+            <td class="bl-wide-only">${tx.periodStart && tx.periodEnd ? esc(dayRange(tx.periodStart, tx.periodEnd)) : esc(cycleName(tx.cycle))}</td><td class="bl-wide-only">${esc(methodName(tx.method))}</td>
+            <td class="bl-wide-only bl-num">${formatMoney(tx.amount)}</td><td class="bl-wide-only bl-num">${formatMoney(tx.taxAmount)}</td><td class="bl-num"><b>${formatMoney(tx.total)}</b></td>
+            <td class="bl-num"><button type="button" class="hb-btn" data-bl="tx:${esc(tx.id)}" aria-label="${te('billing.inv.view', { date: day(tx.ts) })}">${te('billing.view')}</button></td></tr>`,
+        )
+        .join('')}</tbody></table></div>
+      ${rows.length > shown.length ? `<button type="button" class="bl-link" data-bl="all">${te('billing.showAll', { n: rows.length })}</button>` : ''}`
+    return `<section class="hb-card" aria-labelledby="bl-invoices-title">
+      <div class="bl-card__head"><div><h2 class="hb-h2 hb-h2--sm" id="bl-invoices-title">${te('billing.invoices')}</h2><p class="hb-mute hb-small">${lead}</p></div>
+        ${rows.length ? `<button type="button" class="hb-btn" data-bl="csv">${te('billing.inv.csv')}</button>` : ''}</div>${rows.length ? table : ''}</section>`
   }
 
   function infoHtml(): string {
@@ -344,8 +331,13 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     </section>`
   }
 
+  root.innerHTML = '<div data-bl-home></div><div data-bl-pay></div>'
+  const home = root.querySelector<HTMLElement>('[data-bl-home]')!
+
   function render(): void {
-    const focused = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.bl : undefined
+    home.hidden = pay.isOpen()
+    if (pay.isOpen()) return
+    const focused = home.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.bl : undefined
     const sub = billing.subscription
     const ended = sub?.status === 'canceled' ? sub.canceledAt || sub.currentPeriodEnd : 0
     let body: string
@@ -356,11 +348,30 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     } else {
       body = `${notice ? `<p class="bl-ok" role="status">${esc(notice)}</p>` : ''}
         ${!notice && sub && ended ? `<p class="bl-ended">${te('billing.ended', { plan: planName(sub.plan), date: day(ended) })}</p>` : ''}
-        ${openPaymentsHtml()}${summaryHtml()}${runningHtml()}${chooserHtml()}
-        <div class="bl-two">${invoicesHtml()}${infoHtml()}</div>`
+        ${openPaymentsHtml()}${planNowHtml()}${chooserHtml()}${invoicesHtml()}
+        <div class="bl-two">${infoHtml()}${faqHtml()}</div>`
     }
-    root.innerHTML = `<div class="hb bl"><h1 class="bl-title">${te('billing.title')}</h1>${body}</div>`
-    if (focused) root.querySelector<HTMLElement>(`[data-bl="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
+    const lead = state !== 'ready' ? '' : `<p class="hb-mute">${te(runningPlan(billing) ? 'billing.lead.paid' : 'billing.lead.free')}</p>`
+    home.innerHTML = `<div class="hb bl"><div><h1 class="bl-title">${te('billing.title')}</h1>${lead}</div>${body}</div>`
+    if (focused) home.querySelector<HTMLElement>(`[data-bl="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
+  }
+
+  function accept(data: MyBilling): void {
+    billing = data
+    syncBillingAddresses(email, data)
+    const tier = entitledPlanFromSubscription(data.subscription)
+    if (tier !== opts.readTier()) opts.onTierChange?.(tier)
+  }
+
+  /** Reads the account again after a payment or a refused price. */
+  async function refresh(): Promise<void> {
+    // In this order, so a payment that arrives during the check is in the account data.
+    const open = await checkOpenPayments()
+    const fresh = await fetchMyBilling()
+    if (!active) return
+    if (fresh) accept(fresh)
+    if (open) openPayments = open.filter((row) => row.status !== 'paid')
+    render()
   }
 
   async function load(): Promise<void> {
@@ -375,16 +386,21 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     }
     state = 'ready'
     if (data) {
-      billing = data
-      syncBillingAddresses(email, data)
-      const sub = data.subscription
-      if (sub && (sub.plan === 'pro' || sub.plan === 'intermediate')) {
-        plan = sub.plan
-        if (isBillingCycle(sub.cycle)) cycle = sub.cycle
-      }
-      const tier = entitledPlanFromSubscription(sub)
-      if (tier !== opts.readTier()) opts.onTierChange?.(tier)
+      accept(data)
+      const running = runningPlan(data)
+      if (running) ({ plan, cycle } = running)
     }
+    if (payFirst) startPay(payFirst.plan, payFirst.cycle)
+    payFirst = undefined
+    render()
+    void checkPayments()
+  }
+
+  function startPay(nextPlan: CheckoutPlan, nextCycle: BillingCycle): void {
+    // Premium is already paid for, so buying Ultra now is refused by the server.
+    if (nextPlan === 'intermediate' && runningPlan(billing)?.plan === 'pro') return
+    notice = ''
+    pay.start(nextPlan, nextCycle)
     render()
   }
 
@@ -418,21 +434,9 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   }
 
   function showPaid(fresh: MyBilling): void {
-    billing = fresh
+    accept(fresh)
     const running = runningPlan(fresh)
     if (running) notice = t('billing.paid', { plan: planName(running.plan), date: day(running.until) })
-    choosing = false
-    opts.onTierChange?.(entitledPlanFromSubscription(fresh.subscription))
-  }
-
-  /** A checkout ended without a finished payment, or found that an earlier one arrived. */
-  const onBillingChanged = () => {
-    void fetchMyBilling().then((fresh) => {
-      if (!active || !fresh) return
-      if (fresh.transactions.length > billing.transactions.length) showPaid(fresh)
-      if (state === 'ready') render()
-      void checkPayments()
-    })
   }
 
   async function saveAddresses(next: LocalBillingAddress[]): Promise<void> {
@@ -503,23 +507,21 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     dialog.showModal()
   }
 
-  const checkout = createCheckoutOverlay({
-    beforeComplete: (order, method) => recordCheckoutComplete(order, method),
-    onComplete: (order) => {
-      void fetchMyBilling().then((fresh) => {
-        if (!active) return
-        if (fresh) showPaid(fresh)
-        else opts.onTierChange?.(order.plan)
-        choosing = false
-        render()
-        void checkPayments()
-      })
+  let payFirst = opts.pay
+  const pay = createBillingPay(root.querySelector<HTMLElement>('[data-bl-pay]')!, {
+    billing: () => billing,
+    gateway: () => gateway,
+    addresses,
+    saveAddresses,
+    refresh,
+    onClose: (text = '') => {
+      notice = text
+      render()
+      root.scrollIntoView({ block: 'start' })
+      home.querySelector<HTMLElement>('[data-bl]')?.focus({ preventScroll: true })
     },
-    onDismissAfterComplete: () => root.scrollTo({ top: 0 }),
+    onNewSession: opts.onNewSession,
   })
-
-  const pay = (nextPlan: CheckoutPlan, nextCycle: BillingCycle) =>
-    checkout.open(nextPlan, nextCycle, { credit: billing.upgradeCredit, skipSavedAddress: true })
 
   const onClick = (event: Event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-bl]')
@@ -531,14 +533,14 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       render()
       void load()
     } else if (action === 'check') void checkPayments(true)
-    else if (action === 'extend' && running) pay(running.plan, running.cycle)
-    else if (action === 'pay') pay(plan, cycle)
-    else if (action === 'compare') opts.onOpenSubscription()
+    else if (action === 'extend' && running) startPay(running.plan, running.cycle)
+    else if (action === 'pay') startPay(plan, cycle)
     else if (action === 'change') {
-      choosing = !choosing
       // Someone on Ultra who wants a change most likely wants Premium.
-      if (choosing) plan = 'pro'
+      plan = 'pro'
       render()
+      home.querySelector('[data-bl-plans]')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      home.querySelector<HTMLElement>('[data-bl="plan:pro"]')?.focus({ preventScroll: true })
     } else if (action === 'plan' && (id === 'pro' || id === 'intermediate')) {
       plan = id
       render()
@@ -548,9 +550,18 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     } else if (action === 'all') {
       allInvoices = true
       render()
-    } else if (action === 'pdf') {
+    } else if (action === 'tx') {
       const tx = billing.transactions.find((row) => row.id === id)
-      if (tx) downloadInvoice(tx, addresses()[0] ?? null)
+      if (!tx) return
+      pay.showTransaction(tx)
+      render()
+    } else if (action === 'open') {
+      const payment = openPayments.find((row) => row.orderId === id)
+      if (!payment) return
+      pay.showProblem(payment)
+      render()
+    } else if (action === 'csv') {
+      downloadPayments(billing.transactions)
     } else if (action === 'address') editAddress(id)
     else if (action === 'use') {
       const list = addresses()
@@ -571,27 +582,37 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     }
   }
 
-  const onAddressSaved = () => {
-    if (state === 'ready') render()
+  const onToggle = (event: Event) => {
+    const box = event.target as HTMLDetailsElement
+    if (box.matches?.('[data-bl-compare]')) compareOpen = box.open
   }
   root.addEventListener('click', onClick)
-  window.addEventListener('sx-billing-address-saved', onAddressSaved)
-  const unsubLocale = onLocaleChange(render)
-  window.addEventListener('sx-billing-changed', onBillingChanged)
+  root.addEventListener('toggle', onToggle, true)
+  const unsubLocale = onLocaleChange(() => {
+    render()
+    pay.render()
+  })
   const recheck = window.setInterval(() => {
     if (!document.hidden && openPayments.some((row) => row.status === 'waiting')) void checkPayments()
   }, RECHECK_MS)
   render()
-  void load().then(() => checkPayments())
+  void load()
 
-  return () => {
+  const dispose = () => {
     active = false
     window.clearInterval(recheck)
-    window.removeEventListener('sx-billing-changed', onBillingChanged)
-    checkout.dispose()
+    pay.dispose()
     unsubLocale()
     root.removeEventListener('click', onClick)
-    window.removeEventListener('sx-billing-address-saved', onAddressSaved)
+    root.removeEventListener('toggle', onToggle, true)
     root.replaceChildren()
+  }
+
+  return {
+    dispose,
+    pay: (nextPlan, nextCycle) => {
+      if (state === 'ready') startPay(nextPlan, nextCycle)
+      else payFirst = { plan: nextPlan, cycle: nextCycle }
+    },
   }
 }

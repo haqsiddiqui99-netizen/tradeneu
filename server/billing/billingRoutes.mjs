@@ -111,6 +111,8 @@ async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedE
       currency: 'INR',
       amountMinor: Number(payment.amount),
       fxRate: Number(pending.fxRate) || 0,
+      orderedAt: Number(pending.createdAt) || 0,
+      startedAt: (Number(payment.created_at) || 0) * 1000,
     },
   })
   if (result.ok) markOrderPaid(dataDir, orderId, paymentId)

@@ -1,9 +1,8 @@
 import './subscriptionPage.css'
-import { createCheckoutOverlay, type CheckoutPlan, type CheckoutCycle } from './subscriptionCheckout'
+import type { CheckoutPlan, CheckoutCycle } from './subscriptionCheckout'
 import {
   changeBillingCycle,
   fetchMyBilling,
-  recordCheckoutComplete,
   saveBillingAddress,
   type BillingAddress,
   type BillingSubscription,
@@ -15,12 +14,8 @@ export type AccountTier = PlanTier
 export type MountSubscriptionPageOptions = {
   onBack?: () => void
   readTier?: () => AccountTier
-  /** Persist plan after a successful (demo) checkout. */
-  writeTier?: (tier: AccountTier) => void
-  /** Called after checkout payment succeeds (tier already written). */
-  onCheckoutComplete?: (tier: AccountTier) => void
-  /** Called when checkout closes after a successful payment — host should remount. */
-  onCheckoutDismissed?: () => void
+  /** Opens the payment page for a plan. */
+  onPay: (plan: CheckoutPlan, cycle: CheckoutCycle) => void
   /** Render inside home Subscription tab (no overlay / no back button chrome). */
   embedded?: boolean
 }
@@ -313,19 +308,6 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
     managePanel.hidden = true
   }
 
-  const checkout = createCheckoutOverlay({
-    // The plan is only granted once the server accepts the checkout.
-    beforeComplete: (order, method) => recordCheckoutComplete(order, method),
-    onComplete: (order) => {
-      const nextTier: AccountTier = order.plan
-      opts.writeTier?.(nextTier)
-      opts.onCheckoutComplete?.(nextTier)
-    },
-    onDismissAfterComplete: () => {
-      opts.onCheckoutDismissed?.()
-    },
-  })
-
   function cycleRank(c: BillingCycle): number {
     return c === 'yearly' ? 2 : c === 'quarterly' ? 1 : 0
   }
@@ -525,7 +507,7 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
       if (!isBillingCycle(next) || !current || (plan !== 'pro' && plan !== 'intermediate')) return
       if (cycleRank(next) > cycleRank(current)) {
         closeManagePanel()
-        checkout.open(plan, next)
+        opts.onPay(plan, next)
         return
       }
       switchCycle.disabled = true
@@ -533,7 +515,7 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
         if (!result.ok) {
           if (result.error === 'payment_required') {
             closeManagePanel()
-            checkout.open(plan, next)
+            opts.onPay(plan, next)
             return
           }
           switchCycle.disabled = false
@@ -564,7 +546,7 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
     if (upgrade && !upgrade.disabled) {
       const plan = upgrade.getAttribute('data-sx-upgrade')
       if (plan === 'intermediate' || plan === 'pro') {
-        checkout.open(plan as CheckoutPlan, cycle)
+        opts.onPay(plan, cycle)
       }
     }
   }
@@ -583,7 +565,6 @@ export function mountSubscriptionPage(root: HTMLElement, opts: MountSubscription
   })
 
   return () => {
-    checkout.dispose()
     shell.removeEventListener('click', onClick)
     root.replaceChildren()
   }

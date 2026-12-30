@@ -1,5 +1,3 @@
-import type { BillingTransaction } from './billingApi'
-
 /**
  * Razorpay Standard Checkout (hosted). Razorpay's own window collects the card, UPI or
  * bank details, so none of that ever touches Tradeneu. The server prices the order and
@@ -115,5 +113,3 @@ export async function openRazorpayCheckout(order: RazorpayOrderInfo): Promise<Ra
     rzp.open()
   })
 }
-
-export type PayWithRazorpayResult = { error: string | null; transaction: BillingTransaction | null }

@@ -210,9 +210,8 @@ export function readBillingForEmail(dataDir, email) {
   if (!key) return { subscription: null, transactions: [], address: null, addresses: null, upgradeCredit: 0 }
 
   const subscription = settleSubscription(dataDir, key, readSubscriptionsMap(dataDir)[key] ?? null)
-  const transactions = readTransactions(dataDir, { limit: 200 }).filter(
-    (row) => String(row?.email || '').trim().toLowerCase() === key,
-  )
+  // The whole file, so other customers' payments never push this account's invoices out.
+  const transactions = readPaymentsForEmail(dataDir, key).slice(0, 500)
   const { address, addresses } = readBillingAddresses(dataDir, key)
   return { subscription, transactions, address, addresses, upgradeCredit: upgradeCredit(dataDir, key) }
 }
@@ -475,11 +474,7 @@ export function readTransactionForEmail(dataDir, email, id) {
   const key = String(email || '').trim().toLowerCase()
   const wanted = String(id || '')
   if (!key || !wanted) return null
-  return (
-    readTransactions(dataDir, { limit: 500 }).find(
-      (row) => row?.id === wanted && String(row.email || '').trim().toLowerCase() === key,
-    ) ?? null
-  )
+  return readPaymentsForEmail(dataDir, key).find((row) => row.id === wanted) ?? null
 }
 
 /**
@@ -602,6 +597,9 @@ export function recordCheckout(dataDir, email, order) {
     tx.chargedCurrency = String(gateway.currency || '').slice(0, 3)
     tx.chargedAmountMinor = Number(gateway.amountMinor) || 0
     tx.fxRate = Number(gateway.fxRate) || 0
+    // When the order was made and when the customer started paying it, for the payment's timeline.
+    if (Number(gateway.orderedAt) > 0) tx.orderedAt = Number(gateway.orderedAt)
+    if (Number(gateway.startedAt) > 0) tx.startedAt = Number(gateway.startedAt)
   }
 
   try {
