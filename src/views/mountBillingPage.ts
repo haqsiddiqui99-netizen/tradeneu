@@ -2,6 +2,7 @@ import './billingPage.css'
 import type { AuthUser } from '../auth/authSession'
 import { resolveLegalPath } from '../appPaths'
 import {
+  checkOpenPayments,
   entitledPlanFromSubscription,
   fetchGatewayInfo,
   fetchMyBilling,
@@ -11,6 +12,7 @@ import {
   type BillingTransaction,
   type GatewayInfo,
   type MyBilling,
+  type OpenPayment,
 } from '../billing/billingApi'
 import {
   formatBillingAddress,
@@ -48,6 +50,8 @@ export type MountBillingPageOptions = {
 
 const DAY_MS = 86_400_000
 const INVOICES_SHOWN = 5
+/** How often a waiting payment is checked while the page is open. */
+const RECHECK_MS = 30_000
 const CYCLE_MONTHS: Record<BillingCycle, number> = { monthly: 1, quarterly: 3, yearly: 12 }
 const CYCLE_DAYS: Record<BillingCycle, number> = { monthly: 30, quarterly: 90, yearly: 365 }
 
@@ -158,6 +162,11 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   let allInvoices = false
   let notice = ''
   let addressNote = ''
+  let openPayments: OpenPayment[] = []
+  let checking = false
+  /** The customer pressed Check again and waits for an answer. */
+  let asked = false
+  let checkNote = ''
   const auth = opts.getAuthUser()
   const email = auth?.email?.trim() || 'guest@tradeneu.local'
 
@@ -254,6 +263,27 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     </section>`
   }
 
+  /** Payments that failed, wait for a bank, or could not be checked. */
+  function openPaymentsHtml(): string {
+    if (!openPayments.length) return ''
+    const text = (row: OpenPayment) =>
+      row.status === 'waiting' ? te('billing.open.waiting') : row.status === 'failed' ? te('billing.open.failed') : te('billing.open.unknown')
+    return `<section class="hb-card bl-card" aria-labelledby="bl-open-title">
+      <div class="bl-card__head"><h2 class="hb-h2 hb-h2--sm" id="bl-open-title">${te('billing.open.title')}</h2>
+        <button type="button" class="hb-btn" data-bl="check"${asked ? ' aria-disabled="true"' : ''}>${te(asked ? 'billing.open.checking' : 'billing.open.check')}</button></div>
+      <ul class="bl-open">${openPayments
+        .map(
+          (row) => `<li>
+            <p><b>${text(row)}</b></p>
+            <p class="hb-mute hb-small">${esc(day(row.createdAt))} · ${esc(planName(row.plan))} · ${esc(cycleName(row.cycle))} · ${formatMoney(row.total)} · ID ${esc(row.paymentId || row.orderId)}</p>
+            ${row.status === 'failed' ? `<p class="hb-small">${esc(row.reason)} ${te('billing.open.help')} <a href="${resolveLegalPath('grievance')}" target="_blank" rel="noopener">${te('billing.complaint')}</a></p>` : ''}
+          </li>`,
+        )
+        .join('')}</ul>
+      <p class="hb-mute hb-small" role="status">${esc(checkNote)}</p>
+    </section>`
+  }
+
   function invoicesHtml(): string {
     const rows = billing.transactions
     const shown = allInvoices ? rows : rows.slice(0, INVOICES_SHOWN)
@@ -326,7 +356,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     } else {
       body = `${notice ? `<p class="bl-ok" role="status">${esc(notice)}</p>` : ''}
         ${!notice && sub && ended ? `<p class="bl-ended">${te('billing.ended', { plan: planName(sub.plan), date: day(ended) })}</p>` : ''}
-        ${summaryHtml()}${runningHtml()}${chooserHtml()}
+        ${openPaymentsHtml()}${summaryHtml()}${runningHtml()}${chooserHtml()}
         <div class="bl-two">${invoicesHtml()}${infoHtml()}</div>`
     }
     root.innerHTML = `<div class="hb bl"><h1 class="bl-title">${te('billing.title')}</h1>${body}</div>`
@@ -356,6 +386,53 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       if (tier !== opts.readTier()) opts.onTierChange?.(tier)
     }
     render()
+  }
+
+  /** Asks Razorpay, through the server, what happened to payments that are not finished. */
+  async function checkPayments(byHand = false): Promise<void> {
+    if (!auth) return
+    if (byHand) {
+      asked = true
+      render()
+    }
+    // A check already running answers the button too.
+    if (checking) return
+    checking = true
+    const rows = await checkOpenPayments()
+    const arrived = rows?.some((row) => row.status === 'paid') === true
+    const fresh = arrived ? await fetchMyBilling() : null
+    checking = false
+    if (!active) return
+    const answer = asked
+    asked = false
+    const stateOf = () => openPayments.map((row) => row.orderId + row.status).join()
+    const before = stateOf()
+    if (rows) openPayments = rows.filter((row) => row.status !== 'paid')
+    if (answer || stateOf() !== before) checkNote = ''
+    if (fresh) showPaid(fresh)
+    else if (answer && !rows) checkNote = t('billing.open.unknown')
+    else if (answer && openPayments.some((row) => row.status !== 'unknown')) {
+      checkNote = t('billing.open.checked', { time: new Date().toLocaleTimeString(activeLocaleTag(), { hour: 'numeric', minute: '2-digit' }) })
+    }
+    if (state === 'ready') render()
+  }
+
+  function showPaid(fresh: MyBilling): void {
+    billing = fresh
+    const running = runningPlan(fresh)
+    if (running) notice = t('billing.paid', { plan: planName(running.plan), date: day(running.until) })
+    choosing = false
+    opts.onTierChange?.(entitledPlanFromSubscription(fresh.subscription))
+  }
+
+  /** A checkout ended without a finished payment, or found that an earlier one arrived. */
+  const onBillingChanged = () => {
+    void fetchMyBilling().then((fresh) => {
+      if (!active || !fresh) return
+      if (fresh.transactions.length > billing.transactions.length) showPaid(fresh)
+      if (state === 'ready') render()
+      void checkPayments()
+    })
   }
 
   async function saveAddresses(next: LocalBillingAddress[]): Promise<void> {
@@ -431,14 +508,11 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     onComplete: (order) => {
       void fetchMyBilling().then((fresh) => {
         if (!active) return
-        if (fresh) {
-          billing = fresh
-          const running = runningPlan(fresh)
-          if (running) notice = t('billing.paid', { plan: planName(running.plan), date: day(running.until) })
-        }
+        if (fresh) showPaid(fresh)
+        else opts.onTierChange?.(order.plan)
         choosing = false
-        opts.onTierChange?.(fresh ? entitledPlanFromSubscription(fresh.subscription) : order.plan)
         render()
+        void checkPayments()
       })
     },
     onDismissAfterComplete: () => root.scrollTo({ top: 0 }),
@@ -456,7 +530,8 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
       state = 'loading'
       render()
       void load()
-    } else if (action === 'extend' && running) pay(running.plan, running.cycle)
+    } else if (action === 'check') void checkPayments(true)
+    else if (action === 'extend' && running) pay(running.plan, running.cycle)
     else if (action === 'pay') pay(plan, cycle)
     else if (action === 'compare') opts.onOpenSubscription()
     else if (action === 'change') {
@@ -502,11 +577,17 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
   root.addEventListener('click', onClick)
   window.addEventListener('sx-billing-address-saved', onAddressSaved)
   const unsubLocale = onLocaleChange(render)
+  window.addEventListener('sx-billing-changed', onBillingChanged)
+  const recheck = window.setInterval(() => {
+    if (!document.hidden && openPayments.some((row) => row.status === 'waiting')) void checkPayments()
+  }, RECHECK_MS)
   render()
-  void load()
+  void load().then(() => checkPayments())
 
   return () => {
     active = false
+    window.clearInterval(recheck)
+    window.removeEventListener('sx-billing-changed', onBillingChanged)
     checkout.dispose()
     unsubLocale()
     root.removeEventListener('click', onClick)

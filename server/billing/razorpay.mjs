@@ -151,6 +151,12 @@ export function fetchRazorpayPayment(cfg, paymentId) {
   return rzpFetch(cfg, 'GET', `/payments/${encodeURIComponent(paymentId)}`)
 }
 
+/** Every try to pay one order, as Razorpay sees it now. */
+export async function fetchRazorpayOrderPayments(cfg, orderId) {
+  const list = await rzpFetch(cfg, 'GET', `/orders/${encodeURIComponent(orderId)}/payments`)
+  return Array.isArray(list?.items) ? list.items : []
+}
+
 export function captureRazorpayPayment(cfg, paymentId, amountPaise) {
   return rzpFetch(cfg, 'POST', `/payments/${encodeURIComponent(paymentId)}/capture`, {
     amount: amountPaise,
@@ -218,6 +224,23 @@ export function readPendingOrder(dataDir, orderId) {
 export function markOrderPaid(dataDir, orderId, paymentId) {
   const map = readOrders(dataDir)
   if (!map[orderId]) return
-  map[orderId] = { ...map[orderId], paymentId, paidAt: Date.now() }
+  map[orderId] = { ...map[orderId], status: 'paid', reason: '', paymentId, paidAt: Date.now() }
   writeOrders(dataDir, map)
+}
+
+/** Remembers what Razorpay last said about an unpaid order. A paid order never changes back. */
+export function noteOrderState(dataDir, orderId, state) {
+  const map = readOrders(dataDir)
+  if (!map[orderId] || map[orderId].paidAt) return
+  map[orderId] = { ...map[orderId], ...state, checkedAt: Date.now() }
+  writeOrders(dataDir, map)
+}
+
+/** One account's orders, newest first. */
+export function listOrdersForEmail(dataDir, email) {
+  const key = String(email || '').trim().toLowerCase()
+  return Object.entries(readOrders(dataDir))
+    .filter(([, row]) => row?.email === key)
+    .map(([orderId, row]) => ({ ...row, orderId }))
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
 }

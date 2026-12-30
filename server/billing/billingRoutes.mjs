@@ -14,6 +14,7 @@ import {
   upgradeCredit,
 } from './billingStore.mjs'
 import { invoiceNumberFor, renderInvoicePdf } from './invoicePdf.mjs'
+import { checkOneOrder, checkOpenOrders } from './orderCheck.mjs'
 import { planLabel, quotePlan } from './planCatalog.mjs'
 import { capturePayment } from './paymentProcessor.mjs'
 import {
@@ -23,6 +24,7 @@ import {
   fetchRazorpayPayment,
   getUsdInrRate,
   markOrderPaid,
+  noteOrderState,
   razorpayConfig,
   readPendingOrder,
   savePendingOrder,
@@ -112,6 +114,8 @@ async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedE
     },
   })
   if (result.ok) markOrderPaid(dataDir, orderId, paymentId)
+  // The money is in but could not be written down: worth another try.
+  if (result.error === 'persist_failed') return { ...result, retryable: true }
   return result
 }
 
@@ -128,6 +132,10 @@ export function mountBillingRoutes(app, { dataDir }) {
       return null
     }
     return session.email
+  }
+
+  function orderCheckContext(cfg) {
+    return { cfg, dataDir, settle: (orderId, paymentId) => settleRazorpayPayment(cfg, dataDir, orderId, paymentId, null) }
   }
 
   app.get('/api/billing/me', (req, res) => {
@@ -202,6 +210,18 @@ export function mountBillingRoutes(app, { dataDir }) {
     const body = req.body ?? {}
     const plan = String(body.plan || '')
     const cycle = String(body.cycle || '')
+    // Nobody should pay twice because the first payment is slow.
+    if (body.payAgain !== true) {
+      const earlier = await checkOpenOrders(orderCheckContext(cfg), email)
+      if (earlier.some((row) => row.status === 'paid')) {
+        res.status(409).json({ ok: false, error: 'earlier_payment_arrived' })
+        return
+      }
+      if (earlier.some((row) => row.status === 'waiting')) {
+        res.status(409).json({ ok: false, error: 'payment_waiting' })
+        return
+      }
+    }
     if (isDowngrade(email, plan)) {
       res.status(409).json({ ok: false, error: 'premium_still_active' })
       return
@@ -299,6 +319,30 @@ export function mountBillingRoutes(app, { dataDir }) {
     res.json({ ok: true, subscription: result.subscription, transaction: result.transaction })
   })
 
+  // What really happened to an unfinished payment. With an orderId: that order. Without:
+  // every recent order of this account that is not paid yet.
+  app.post('/api/billing/razorpay/check', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const cfg = razorpayConfig()
+    if (!cfg) {
+      res.json({ ok: true, payments: [] })
+      return
+    }
+    const orderId = String(req.body?.orderId || '')
+    if (!orderId) {
+      res.json({ ok: true, payments: await checkOpenOrders(orderCheckContext(cfg), email) })
+      return
+    }
+    const payment = ORDER_ID_RE.test(orderId) ? await checkOneOrder(orderCheckContext(cfg), email, orderId) : null
+    if (!payment) {
+      res.status(404).json({ ok: false, error: 'unknown_order' })
+      return
+    }
+    res.json({ ok: true, payments: [payment] })
+  })
+
   // Server-to-server confirmation. Covers the customer closing the tab after paying.
   // Needs the raw body (captured in historicGoldApi.mjs) to check the signature.
   app.post('/api/billing/razorpay/webhook', async (req, res) => {
@@ -325,6 +369,17 @@ export function mountBillingRoutes(app, { dataDir }) {
           return
         }
         if (!result.ok) console.warn('[razorpay] webhook not applied:', result.error, orderId)
+      }
+    }
+    if (event === 'payment.failed') {
+      const payment = req.body?.payload?.payment?.entity
+      const orderId = String(payment?.order_id || '')
+      if (ORDER_ID_RE.test(orderId)) {
+        noteOrderState(dataDir, orderId, {
+          status: 'failed',
+          paymentId: String(payment?.id || ''),
+          reason: String(payment?.error_description || '').trim().slice(0, 200),
+        })
       }
     }
     res.json({ ok: true })

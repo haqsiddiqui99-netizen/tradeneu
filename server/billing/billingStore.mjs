@@ -511,6 +511,12 @@ export function recordCheckout(dataDir, email, order) {
       }
     }
   }
+  // The payment list itself is the last word: one gateway payment never counts twice.
+  const paymentId = String(order.gateway?.paymentId || '')
+  const counted = paymentId ? readPaymentsForEmail(dataDir, key).find((row) => row.gatewayPaymentId === paymentId) : null
+  if (counted) {
+    return { ok: true, subscription: readSubscriptionsMap(dataDir)[key] ?? null, transaction: counted, replayed: true }
+  }
 
   const now = Date.now()
   const gateway = order.gateway && typeof order.gateway === 'object' ? order.gateway : null
@@ -542,14 +548,23 @@ export function recordCheckout(dataDir, email, order) {
   // Paying early adds to the time already paid for. Moving up to Premium starts now.
   const covered = paidCoverage(dataDir, key, now)
   const periodStart = covered && !(covered.plan === 'intermediate' && plan === 'pro') ? covered.until : now
-  const periodEnd = Math.round(periodStart + (cycleDays(cycle) * share + extraDays) * DAY_MS)
+  // An Ultra payment that arrives late, when Premium is already running, must not take
+  // Premium away. Its value buys more Premium days instead.
+  const keepsPremium = covered?.plan === 'pro' && plan === 'intermediate'
+  const days = keepsPremium
+    ? (quote.amount / quotePlan('pro', 'monthly').baseAmount) * cycleDays('monthly')
+    : cycleDays(cycle) * share + extraDays
+  const periodEnd = Math.round(periodStart + days * DAY_MS)
 
-  const mrr = planMrr(plan, cycle)
   const subs = readSubscriptionsMap(dataDir)
+  const before = subs[key]
+  const nextPlan = keepsPremium ? 'pro' : plan
+  const nextCycle = keepsPremium ? before.cycle : cycle
+  const mrr = planMrr(nextPlan, nextCycle)
   subs[key] = {
     email: key,
-    plan,
-    cycle,
+    plan: nextPlan,
+    cycle: nextCycle,
     status: 'active',
     mrr,
     startedAt: subs[key]?.startedAt ?? now,
@@ -592,14 +607,22 @@ export function recordCheckout(dataDir, email, order) {
   try {
     fs.mkdirSync(billingDir(dataDir), { recursive: true })
     fs.appendFileSync(transactionsPath(dataDir), `${JSON.stringify(tx)}\n`, 'utf8')
+  } catch (e) {
+    console.warn('[billing] transaction append failed:', e?.message || e)
+    // Without the payment on record a retry would add the time twice, so take it back.
+    if (before) subs[key] = before
+    else delete subs[key]
+    writeSubscriptionsMap(dataDir, subs)
+    return { ok: false, error: 'persist_failed' }
+  }
+  try {
     if (idempotencyKey) {
       const seen = readJsonFile(idempotencyPath(dataDir), {})
       seen[`${key}:${idempotencyKey}`] = id
       writeJsonFile(idempotencyPath(dataDir), seen)
     }
   } catch (e) {
-    console.warn('[billing] transaction append failed:', e?.message || e)
-    return { ok: false, error: 'persist_failed' }
+    console.warn('[billing] duplicate-payment list not updated:', e?.message || e)
   }
 
   return { ok: true, subscription: subs[key], transaction: tx }

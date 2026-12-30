@@ -1,5 +1,6 @@
 import type { LocalBillingAddress } from './localBillingAddress'
 import type { CheckoutOrder, CheckoutPaymentMethod } from '../views/subscriptionCheckout'
+import { confirmDialog } from '../views/confirmDialog'
 import { openRazorpayCheckout, type RazorpayOrderInfo } from './razorpayCheckout'
 
 export type PaymentInstrument = {
@@ -213,7 +214,64 @@ function gatewayErrorMessage(error: string): string {
   if (error === 'gateway_unavailable') return 'Online payments are not available right now. You have not been charged.'
   if (error === 'price_changed') return 'The price has changed. Close this window and open it again to see the new price. You have not been charged.'
   if (error === 'premium_still_active') return PREMIUM_ACTIVE
+  if (error === 'earlier_payment_arrived') return 'Your earlier payment has arrived and your plan is on. You do not need to pay again.'
+  if (error === 'payment_waiting') return 'Your earlier payment is still waiting for the bank. You can check it on the Billing page.'
   return 'Could not start the payment. You have not been charged.'
+}
+
+/** A payment that is not finished, as Razorpay reported it to the server. */
+export type OpenPayment = {
+  orderId: string
+  paymentId: string
+  status: 'paid' | 'waiting' | 'failed' | 'unpaid' | 'unknown'
+  reason: string
+  plan: 'intermediate' | 'pro'
+  cycle: BillingCycle
+  total: number
+  createdAt: number
+  transaction?: BillingTransaction
+}
+
+/** Asks the server to check unfinished payments with Razorpay. `null` when it cannot be reached. */
+export async function checkOpenPayments(orderId?: string): Promise<OpenPayment[] | null> {
+  const result = await postBillingAction<{ payments?: OpenPayment[] }>('/api/billing/razorpay/check', orderId ? { orderId } : {})
+  return result.ok && Array.isArray(result.payments) ? result.payments : null
+}
+
+/** Tells open pages that a plan or an unfinished payment changed outside a finished checkout. */
+function announceBillingChange(): void {
+  void syncAccountTierFromServer().then(() => window.dispatchEvent(new Event('sx-billing-changed')))
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+
+/** The customer closed the payment window. Only Razorpay knows if money moved, so ask first. */
+async function afterClosedWindow(
+  orderId: string,
+  lastError: string | null,
+): Promise<{ error: string | null; transaction: BillingTransaction | null }> {
+  const payment = (await checkOpenPayments(orderId))?.[0]
+  if (payment?.status === 'paid') return { error: null, transaction: payment.transaction ?? null }
+  if (payment?.status === 'unpaid' && !lastError) return { error: 'You closed the payment window. Nothing was charged for this try.', transaction: null }
+  announceBillingChange()
+  if (payment?.status === 'waiting') {
+    return {
+      error: 'Your bank has not confirmed this payment yet. Please do not pay again. If the money arrives, your plan starts by itself. You can check it on the Billing page.',
+      transaction: null,
+    }
+  }
+  if (payment?.status === 'failed' || payment?.status === 'unpaid') {
+    const reason = payment.reason || lastError || 'The payment did not go through.'
+    const id = payment.paymentId ? ` (ID ${payment.paymentId})` : ''
+    return {
+      error: `${reason} Your plan did not change. If your bank shows the money as taken, contact us with this payment${id} before you pay again.`,
+      transaction: null,
+    }
+  }
+  return {
+    error: 'We could not check this payment with Razorpay yet. Please look at the Billing page before you pay again.',
+    transaction: null,
+  }
 }
 
 /**
@@ -223,26 +281,25 @@ function gatewayErrorMessage(error: string): string {
 export async function payWithRazorpay(
   order: CheckoutOrder,
 ): Promise<{ error: string | null; transaction: BillingTransaction | null }> {
-  const created = await postBillingAction<RazorpayOrderInfo>('/api/billing/razorpay/order', {
-    plan: order.plan,
-    cycle: order.cycle,
-    couponCode: order.couponCode,
-    expectedTotal: order.total,
-  })
+  const request = { plan: order.plan, cycle: order.cycle, couponCode: order.couponCode, expectedTotal: order.total }
+  let created = await postBillingAction<RazorpayOrderInfo>('/api/billing/razorpay/order', request)
+  if (!created.ok && created.error === 'payment_waiting') {
+    const again = await confirmDialog({
+      title: 'You have a payment that is still waiting',
+      message: 'Your bank may still take that money. If you pay again now, you could pay twice.',
+      confirmLabel: 'Pay again anyway',
+      cancelLabel: 'Wait',
+    })
+    if (again) created = await postBillingAction<RazorpayOrderInfo>('/api/billing/razorpay/order', { ...request, payAgain: true })
+  }
+  if (!created.ok && created.error === 'earlier_payment_arrived') announceBillingChange()
   if (!created.ok) return { error: gatewayErrorMessage(created.error), transaction: null }
 
   const outcome = await openRazorpayCheckout(created)
   if (outcome.status === 'unavailable') {
     return { error: 'Could not load the payment window. Check your connection and try again. You have not been charged.', transaction: null }
   }
-  if (outcome.status === 'dismissed') {
-    return {
-      error: outcome.lastError
-        ? `${outcome.lastError} You have not been charged.`
-        : 'Payment was cancelled. You have not been charged.',
-      transaction: null,
-    }
-  }
+  if (outcome.status === 'dismissed') return afterClosedWindow(created.orderId, outcome.lastError)
 
   const verified = await postBillingAction<{ transaction?: BillingTransaction }>('/api/billing/razorpay/verify', {
     razorpay_order_id: outcome.response.razorpay_order_id,
@@ -250,10 +307,16 @@ export async function payWithRazorpay(
     razorpay_signature: outcome.response.razorpay_signature,
   })
   if (!verified.ok) {
-    // The money has moved, so never tell the customer they were not charged. The webhook
-    // finishes activation on its own if this confirmation call failed.
+    // The money has moved, so never tell the customer they were not charged. Try again
+    // through Razorpay's own record of the order before giving up.
+    for (const wait of [1500, 4000]) {
+      await pause(wait)
+      const payment = (await checkOpenPayments(created.orderId))?.[0]
+      if (payment?.status === 'paid') return { error: null, transaction: payment.transaction ?? null }
+    }
+    announceBillingChange()
     return {
-      error: `Your payment went through (ID ${outcome.response.razorpay_payment_id}) but we could not confirm it yet. Your plan will activate automatically in a few minutes. If it does not, email support@tradeneu.com with this ID.`,
+      error: `Your payment went through (ID ${outcome.response.razorpay_payment_id}) but we could not confirm it yet. Please do not pay again. Open the Billing page in a few minutes to check it. If your plan is still not on, email support@tradeneu.com with this ID.`,
       transaction: null,
     }
   }

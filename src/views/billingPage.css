@@ -215,6 +215,34 @@
   min-width: 0;
 }
 
+.sx-desk .bl-open {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sx-desk .bl-open li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hb-line);
+}
+
+.sx-desk .bl-open p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .bl-open a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sx-desk .bl-open b {
+  font-weight: 600;
+}
+
 .sx-desk .bl-invoices {
   margin: 0;
   padding: 0;
