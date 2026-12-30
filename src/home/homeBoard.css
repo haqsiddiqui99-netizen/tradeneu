@@ -225,16 +225,49 @@
 
 /* ── Ways in ────────────────────────────────────────────────────────────── */
 
+/* New trader: title and both buttons on one line, so the chart is on the first screen. */
+.sx-desk .hb-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 28px;
+}
+
+.sx-desk .hb-top__text {
+  min-width: 0;
+  flex: 1 1 340px;
+}
+
+.sx-desk .hb-top h1 {
+  margin: 0;
+  color: var(--hb-ink);
+  font-family: var(--desk-font);
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.sx-desk .hb-top p {
+  margin: 4px 0 0;
+}
+
+.sx-desk .hb-top__go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sx-desk .hb-top__go .hb-btn > i {
+  margin-right: 6px;
+  font-size: 12px;
+}
+
 .sx-desk .hb-paths {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   gap: 14px;
-}
-
-.sx-desk .hb-paths--new {
-  width: 100%;
-  max-width: 832px;
-  margin: 0 auto;
 }
 
 .sx-desk .hb-path {
@@ -1222,6 +1255,14 @@
 }
 
 @media (max-width: 660px) {
+  .sx-desk .hb-top__go {
+    width: 100%;
+  }
+
+  .sx-desk .hb-top__go .hb-btn {
+    flex: 1 1 auto;
+  }
+
   .sx-desk .hb-card:not(.hb-replay) {
     padding: 16px;
   }

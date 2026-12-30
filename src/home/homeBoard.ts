@@ -596,12 +596,11 @@ export function mountHomeBoard(host: HTMLElement, deps: HomeBoardDeps): HomeBoar
   }
 
   function newUserHtml(): string {
-    return `${titleHtml(t('dash.hero.emptyLead'), t('dash.hero.emptyAccent'))}
-      <div class="hb-paths hb-paths--new">
-        ${pathHtml({ no: '01', title: t('dash.hero.pathFirstTitle'), sub: t('dash.hero.pathFirstLink'), desc: t('dash.hero.pathFirstDesc'), attrs: 'data-action="backtest"' })}
-        ${pathHtml({ no: '02', title: t('dash.hero.pathStrategyTitle'), sub: t('dash.hero.pathStrategyLink'), desc: t('dash.hero.pathStrategyDesc'), attrs: 'data-action="open-strategy"' })}
-      </div>
-      <div class="hb-section"><h2 class="hb-h2">${te('home.sp.title')}</h2><div class="hb-mute">${te('home.sp.sub')}</div></div>
+    return `<header class="hb-top"><div class="hb-top__text"><h1>${te('home.sp.title')}</h1><p class="hb-mute">${te('home.sp.sub')}</p></div>
+        <div class="hb-top__go">
+          <button type="button" class="hb-btn hb-btn--fill" data-action="backtest"><i class="fa-solid fa-play" aria-hidden="true"></i> ${te('dash.hero.pathFirstTitle')}</button>
+          <button type="button" class="hb-btn" data-action="open-strategy">${te('dash.hero.pathStrategyTitle')}</button>
+        </div></header>
       <section class="hb-card hb-replay" data-hb-replay aria-label="${te('home.sp.title')}"></section>
       ${tellHtml()}`
   }

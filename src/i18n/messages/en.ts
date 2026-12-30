@@ -58,16 +58,8 @@ export const en = {
   'dash.hero.pathNewDesc':
     'Pick the market, the balance, and the dates. The bars ahead stay hidden until you step forward.',
   'dash.hero.pathFirstTitle': 'Open your first replay',
-  'dash.hero.pathFirstLink': 'Start from a blank tape',
-  'dash.hero.pathFirstDesc':
-    'Choose a market and a stretch of history. Nothing ahead of the bar is visible until you move.',
   'dash.hero.pathStrategyTitle': 'Bring a strategy',
-  'dash.hero.pathStrategyLink': 'Write the rules first',
-  'dash.hero.pathStrategyDesc':
-    'Sharpen rules you already trade, draft one from how you take risk, or open a template.',
   'dash.hero.emptyTitle': 'Replay the tape. See the trade before you take it.',
-  'dash.hero.emptyLead': 'Replay the tape.',
-  'dash.hero.emptyAccent': 'See the trade before you take it.',
   'dash.hero.emptySub':
     'History stays hidden until you step forward. Place the trade, then read what actually moved the result.',
   'dash.hero.startSession': 'New replay',
