@@ -1,0 +1,633 @@
+/* Sessions page (sessionsPage.ts). Uses the --hb-* palette and .hb-* parts of homeBoard.css. */
+
+.sx-desk .ss {
+  gap: 16px;
+}
+
+.sx-desk .ss :is(p, ul, dl, dd) {
+  margin: 0;
+  padding: 0;
+}
+
+.sx-desk .ss ul {
+  list-style: none;
+}
+
+.sx-desk .ss :is(input, select, button):focus-visible,
+.sx-desk .ss-toast button:focus-visible {
+  outline: 2px solid var(--hb-blue);
+  outline-offset: 2px;
+}
+
+.sx-desk .ss-title {
+  margin: 0;
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.sx-desk .ss-head,
+.sx-desk .ss-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 24px;
+}
+
+.sx-desk .ss-tools {
+  align-items: flex-start;
+}
+
+.sx-desk .ss-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.sx-desk .ss-head__side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.sx-desk .ss-used {
+  width: 180px;
+  font-size: 14px;
+}
+
+.sx-desk .ss-used > div:first-child,
+.sx-desk .ss-goal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sx-desk .ss-bar {
+  height: 8px;
+  margin: 6px 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--hb-hidden);
+}
+
+.sx-desk .ss-used .ss-bar {
+  margin-bottom: 0;
+  background: var(--hb-line);
+}
+
+.sx-desk .ss-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--hb-ink);
+}
+
+.sx-desk .ss-bar--down i {
+  background: var(--hb-down);
+}
+
+.sx-desk .ss-used strong {
+  white-space: nowrap;
+}
+
+/* ── Filter, search, sort ───────────────────────────────────────────────── */
+
+.sx-desk .ss-tabs-wrap {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sx-desk .ss-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sx-desk .ss-tabs button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--hb-line);
+  border-radius: 10px;
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sx-desk .ss-tabs button:hover {
+  background: var(--hb-soft);
+}
+
+.sx-desk .ss-tabs button span {
+  opacity: 0.75;
+}
+
+.sx-desk .ss-tabs button[aria-pressed='true'] {
+  border-color: var(--hb-ink);
+  background: var(--hb-ink);
+  color: var(--hb-ink-inverse);
+}
+
+.sx-desk .ss-tabs--sub button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.sx-desk .ss-tabs--sub button[aria-pressed='true'] {
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+}
+
+.sx-desk .ss-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sx-desk .ss-find :is(input, select) {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--hb-line);
+  border-radius: 10px;
+  background: var(--desk-panel);
+  color: var(--hb-ink);
+  font: inherit;
+}
+
+.sx-desk .ss-find input {
+  width: 240px;
+}
+
+.sx-desk .ss-find input::placeholder {
+  color: var(--hb-mute);
+  opacity: 1;
+}
+
+.sx-desk .ss-find label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sx-desk .ss-find select {
+  font-weight: 500;
+}
+
+/* ── List ───────────────────────────────────────────────────────────────── */
+
+.sx-desk .ss-list {
+  border: 1px solid var(--hb-line);
+  border-radius: 12px;
+  background: var(--desk-panel);
+}
+
+.sx-desk .ss-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(130px, 0.9fr) minmax(200px, 1fr) 96px 116px 168px;
+  align-items: center;
+  gap: 0 24px;
+  min-height: 88px;
+  padding: 8px 20px;
+}
+
+.sx-desk .ss-grid > * {
+  min-width: 0;
+}
+
+.sx-desk .ss-cols {
+  min-height: 44px;
+  padding-block: 0;
+  border-bottom: 1px solid var(--hb-line);
+  color: var(--hb-mute);
+  font-size: 14px;
+}
+
+.sx-desk .ss-col-session {
+  padding-left: 28px;
+}
+
+.sx-desk .ss-row + .ss-row {
+  border-top: 1px solid var(--hb-line);
+}
+
+.sx-desk .ss-name button {
+  display: flex;
+  width: 100%;
+  min-height: 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-desk .ss-name button > span {
+  min-width: 0;
+}
+
+.sx-desk .ss-name strong {
+  display: block;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .ss-name button:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sx-desk .ss-name svg {
+  flex: none;
+  transition: transform 0.15s;
+}
+
+.sx-desk .ss-name [aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.sx-desk .ss-note {
+  color: var(--hb-mute);
+  font-size: 14px;
+}
+
+.sx-desk .ss-progress strong {
+  display: block;
+  font-weight: 500;
+}
+
+.sx-desk .ss-label {
+  display: none;
+  color: var(--hb-mute);
+  font-size: 13px;
+}
+
+.sx-desk .ss-big {
+  display: block;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.sx-desk .ss-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.sx-desk .ss-spark {
+  flex: none;
+  fill: none;
+}
+
+.sx-desk .ss-spark__base {
+  stroke: var(--hb-line);
+}
+
+.sx-desk .ss-spark__line {
+  stroke: var(--hb-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.sx-desk .ss-act {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sx-desk .ss-dots {
+  display: flex;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--hb-ink);
+  cursor: pointer;
+}
+
+.sx-desk .ss-dots:hover,
+.sx-desk .ss-menu button:hover {
+  background: var(--hb-soft);
+}
+
+.sx-desk .ss-menu {
+  position: absolute;
+  z-index: 3;
+  top: 48px;
+  right: 0;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid var(--hb-line);
+  border-radius: 12px;
+  background: var(--desk-panel);
+  box-shadow: 0 12px 32px rgba(17, 18, 20, 0.16);
+}
+
+.sx-desk .ss-menu button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sx-desk .ss-list .ss-nomatch {
+  padding: 24px 20px;
+}
+
+/* ── Details ────────────────────────────────────────────────────────────── */
+
+.sx-desk .ss-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  gap: 20px 32px;
+  padding: 4px 20px 24px 48px;
+}
+
+.sx-desk .ss-more > div {
+  min-width: 0;
+}
+
+.sx-desk .ss-more__side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sx-desk .ss-chart__head,
+.sx-desk .ss-chart__foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+}
+
+.sx-desk .ss-chart__foot {
+  color: var(--hb-mute);
+  font-size: 14px;
+}
+
+.sx-desk .ss-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 6px 0;
+  fill: none;
+  touch-action: pan-y;
+}
+
+.sx-desk .ss-chart__base {
+  stroke: var(--hb-mute);
+  stroke-dasharray: 4 4;
+}
+
+.sx-desk .ss-chart__area {
+  fill: var(--hb-ink);
+  opacity: 0.07;
+}
+
+.sx-desk .ss-chart__line {
+  stroke: var(--hb-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.sx-desk .ss-chart__hair {
+  stroke: var(--hb-mute);
+}
+
+.sx-desk .ss-chart__dot {
+  fill: var(--hb-ink);
+  stroke: var(--desk-panel);
+  stroke-width: 2;
+}
+
+.sx-desk .ss-more .ss-none {
+  max-width: 46ch;
+  padding: 24px 0;
+}
+
+.sx-desk .ss-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+}
+
+.sx-desk .ss-facts dt {
+  color: var(--hb-mute);
+  font-size: 14px;
+}
+
+.sx-desk .ss-facts dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sx-desk .ss-block {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hb-line);
+}
+
+.sx-desk .ss-block .ss-bar {
+  margin-bottom: 0;
+}
+
+.sx-desk .ss-more .ss-tip {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--hb-soft);
+}
+
+.sx-desk .ss-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-left: -4px;
+}
+
+/* ── No sessions yet ────────────────────────────────────────────────────── */
+
+.sx-desk .ss .ss-new {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 28px 48px;
+  padding: clamp(18px, 3vw, 36px);
+}
+
+.sx-desk .ss-new > div:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sx-desk .ss-new p {
+  max-width: 46ch;
+  font-size: 16px;
+}
+
+.sx-desk .ss-new li {
+  padding: 12px 0;
+  border-top: 1px solid var(--hb-line);
+}
+
+.sx-desk .ss-new li > * {
+  display: block;
+}
+
+.sx-desk .ss-new h3 {
+  margin-bottom: 8px;
+}
+
+/* ── Deleted message ────────────────────────────────────────────────────── */
+
+.sx-desk .ss-toast-host {
+  position: fixed;
+  z-index: 60;
+  right: 16px;
+  bottom: 24px;
+  left: 16px;
+  display: flex;
+  width: auto;
+  max-width: none;
+  align-items: center;
+  padding: 0;
+  pointer-events: none;
+}
+
+.sx-desk .ss-toast {
+  display: flex;
+  max-width: 620px;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 18px;
+  border-radius: 12px;
+  background: var(--hb-ink);
+  color: var(--hb-ink-inverse);
+  box-shadow: 0 12px 32px rgba(17, 18, 20, 0.24);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.sx-desk .ss-toast button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sx-desk .ss-toast [data-ss-undo] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── Narrow screens ─────────────────────────────────────────────────────── */
+
+@media (max-width: 1180px) {
+  .sx-desk .ss-grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(110px, 0.8fr) 124px 80px 168px;
+    gap: 0 18px;
+  }
+
+  .sx-desk :is(.ss-last, .ss-col-last, .ss-spark) {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .sx-desk .ss-cols {
+    display: none;
+  }
+
+  .sx-desk .ss-row {
+    position: relative;
+  }
+
+  .sx-desk .ss-grid {
+    grid-template-columns: repeat(3, auto);
+    align-items: start;
+    gap: 12px 10px;
+    padding: 14px 16px 16px;
+  }
+
+  .sx-desk :is(.ss-name, .ss-progress, .ss-act) {
+    grid-column: 1 / -1;
+  }
+
+  .sx-desk .ss-name {
+    padding-right: 44px;
+  }
+
+  .sx-desk .ss-name button {
+    min-height: 44px;
+  }
+
+  .sx-desk :is(.ss-label, .ss-last) {
+    display: block;
+  }
+
+  .sx-desk .ss-act {
+    position: static;
+  }
+
+  .sx-desk .ss-act > .hb-btn {
+    flex: 1;
+  }
+
+  .sx-desk .ss-dots {
+    position: absolute;
+    top: 14px;
+    right: 8px;
+  }
+
+  .sx-desk .ss-menu {
+    top: 58px;
+    right: 12px;
+  }
+
+  .sx-desk .ss-more {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 4px 16px 20px;
+  }
+
+  .sx-desk .ss-find,
+  .sx-desk .ss-find :is(input, label) {
+    flex: 1 1 100%;
+  }
+
+  .sx-desk .ss-find select {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sx-desk .ss-name svg {
+    transition: none;
+  }
+}

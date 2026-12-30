@@ -4377,5 +4377,13 @@ export function initAnalyticsPage(
     })
   })
 
-  return { renderAll, invalidate: invalidateAll, renderStale, showTab: showMainTabDeferred }
+  /** Shows one backtesting session only; every other filter is cleared. */
+  function showSession(id: string) {
+    resetFilters()
+    filters.session = new Set([id])
+    syncFilterBarUi()
+    invalidateAll()
+  }
+
+  return { renderAll, showSession, invalidate: invalidateAll, renderStale, showTab: showMainTabDeferred }
 }

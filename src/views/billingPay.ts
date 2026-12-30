@@ -77,6 +77,8 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
   let couponNote = ''
   let message = ''
   let form: Record<FieldName, string> = { name: '', line1: '', city: '', region: '', postalCode: '', country: '', taxId: '' }
+  /** The address boxes are open. A complete saved address shows as text instead. */
+  let editing = false
   let tx: BillingTransaction | null = null
   /** Set when the details follow a payment made just now, with the plan before it. */
   let before: { running: RunningPlan | null } | null = null
@@ -129,9 +131,33 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
       ${linesHtml(moneyLines(o))}${totalHtml(o.total, inr)}${foot}</aside>`
   }
 
+  function infoHtml(): string {
+    const saved = deps.addresses()[0]
+    const head = (button: string) =>
+      `<div class="bl-card__head"><div><h2 class="hb-h2 hb-h2--sm" id="bp-info">${te('billing.info')}</h2><p class="hb-mute hb-small">${te('billing.pay.infoLead')}</p></div>${button}</div>`
+    if (!editing) {
+      const taxId = form.taxId.trim()
+      return `<section class="hb-card" aria-labelledby="bp-info">
+          ${head(`<button type="button" class="hb-btn" data-bp="edit" aria-label="${te('billing.editTitle')}">${te('billing.edit')}</button>`)}
+          <div class="bp-address"><b>${esc([form.name, saved?.company].filter(Boolean).join(', '))}</b>
+            <span>${esc(formatBillingAddress({ address: '', line2: saved?.line2 ?? '', ...form }))}</span>
+            ${taxId ? `<span class="hb-mute">${te('billing.a.taxId')}: ${esc(taxId)}</span>` : ''}</div>
+        </section>`
+    }
+    const lists: Partial<Record<FieldName, readonly string[]>> = { region: INDIA_STATES, country: COUNTRIES }
+    return `<section class="hb-card" aria-labelledby="bp-info">
+          ${head('')}
+          <div class="bl-fields">${FIELDS.map(
+            ([name, key, auto]) => `<label><span>${te(key)}</span><input name="${name}" value="${esc(form[name])}" autocomplete="${auto}" maxlength="${name === 'line1' ? 160 : 80}"${lists[name] ? ` list="bp-list-${name}"` : ''} /></label>`,
+          ).join('')}</div>
+          ${Object.entries(lists).map(([name, list]) => `<datalist id="bp-list-${name}">${list.map((item) => `<option value="${esc(item)}"></option>`).join('')}</datalist>`).join('')}
+          ${saved ? `<div class="bl-actions"><button type="button" class="hb-btn hb-btn--strong" data-bp="save">${te('billing.saveInfo')}</button>
+            <button type="button" class="hb-btn" data-bp="cancel">${te('billing.cancel')}</button></div>` : ''}
+        </section>`
+  }
+
   function checkHtml(): string {
     const span = orderSpan(order(), deps.billing())
-    const lists: Partial<Record<FieldName, readonly string[]>> = { region: INDIA_STATES, country: COUNTRIES }
     const closed = deps.gateway() !== null && !deps.gateway()?.razorpay
     return `${title(te('billing.pay.check'))}<p class="hb-mute">${te('billing.pay.checkLead')}</p>
       ${message ? `<p class="bl-ended" role="alert">${esc(message)}</p>` : ''}
@@ -139,13 +165,7 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
         <section class="hb-card bl-now"><div><h2 class="hb-h2 hb-h2--sm">${esc(planName(plan))}, ${esc(cycleName(cycle))}</h2>
           <p class="hb-mute">${esc(dayRange(span.from, span.to))}. ${span.added ? te('billing.after', { date: day(span.from) }) : te('billing.order.now')}</p></div>
           <button type="button" class="hb-btn" data-bp="back">${te('billing.pay.change')}</button></section>
-        <section class="hb-card" aria-labelledby="bp-info">
-          <div><h2 class="hb-h2 hb-h2--sm" id="bp-info">${te('billing.info')}</h2><p class="hb-mute hb-small">${te('billing.pay.infoLead')}</p></div>
-          <div class="bl-fields">${FIELDS.map(
-            ([name, key, auto]) => `<label><span>${te(key)}</span><input name="${name}" value="${esc(form[name])}" autocomplete="${auto}" maxlength="${name === 'line1' ? 160 : 80}"${lists[name] ? ` list="bp-list-${name}"` : ''} /></label>`,
-          ).join('')}</div>
-          ${Object.entries(lists).map(([name, list]) => `<datalist id="bp-list-${name}">${list.map((item) => `<option value="${esc(item)}"></option>`).join('')}</datalist>`).join('')}
-        </section>
+        ${infoHtml()}
         <section class="hb-card"><label class="hb-h3" for="bp-coupon">${te('billing.pay.coupon')}</label>
           <div class="bp-coupon bl-fields"><input id="bp-coupon" name="coupon" value="${esc(couponText)}" autocomplete="off" maxlength="30" />
             <button type="button" class="hb-btn" data-bp="coupon">${te('billing.pay.apply')}</button></div>
@@ -295,10 +315,38 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
     couponText = ''
     couponNote = ''
     message = ''
+    fillForm()
+    editing = missing().length > 0
+    go('check')
+  }
+
+  function fillForm(): void {
     const saved = deps.addresses()[0]
     for (const [name] of FIELDS) form[name] = saved?.[name] ?? ''
     if (!saved) form.country = 'India'
-    go('check')
+  }
+
+  /** False, with a message on top, when the invoice still needs something. */
+  function formReady(): boolean {
+    const empty = missing()
+    message = empty.length ? t('billing.pay.missing', { fields: empty.join(', ') }) : ''
+    editing = empty.length > 0
+    if (editing) go('check')
+    return !editing
+  }
+
+  function editInfo(action: 'edit' | 'save' | 'cancel'): void {
+    if (action === 'save') {
+      if (!formReady()) return
+      void saveForm()
+    } else {
+      fillForm()
+      message = ''
+      // A saved address with gaps keeps its boxes open.
+      editing = action === 'edit' || missing().length > 0
+    }
+    render()
+    host.querySelector<HTMLElement>(editing ? '.bl-fields input' : '[data-bp="edit"]')?.focus()
   }
 
   /** Names of the empty fields that an invoice needs. */
@@ -330,13 +378,7 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
 
   async function pay(payAgain = false): Promise<void> {
     if (step !== 'check') return
-    const empty = missing()
-    if (empty.length) {
-      message = t('billing.pay.missing', { fields: empty.join(', ') })
-      go('check')
-      return
-    }
-    message = ''
+    if (!formReady()) return
     before = { running: runningPlan(deps.billing()) }
     go('window')
     void saveForm()
@@ -437,6 +479,7 @@ export function createBillingPay(host: HTMLElement, deps: BillingPayDeps): Billi
     if (action === 'back') close()
     else if (action === 'coupon') applyCoupon()
     else if (action === 'pay') void pay()
+    else if (action === 'edit' || action === 'save' || action === 'cancel') editInfo(action)
     else if (action === 'again') start(problem!.plan, problem!.cycle)
     else if (action === 'recheck') void recheck(true)
     else if (action === 'session') deps.onNewSession()

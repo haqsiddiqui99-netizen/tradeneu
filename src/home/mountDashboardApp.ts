@@ -19,6 +19,7 @@ import {
 } from 'chart.js'
 import { makeAiFabDraggable } from './aiFabDrag'
 import { mountHomeBoard, type HomeBoard } from './homeBoard'
+import { mountSessionsPage, type SessionsPage } from './sessionsPage'
 
 Chart.register(
   LineController,
@@ -67,11 +68,11 @@ import {
   resolveViewPath,
   type AppView,
 } from '../appPaths'
-import { formatSessionModalDate } from '../data/sessionDateRange'
 import {
   createSession,
   deletedSessionRetentionDays,
   deleteSession,
+  restoreSession,
   duplicateSession,
   getLastSessionId,
   getSession,
@@ -87,7 +88,6 @@ import {
   updateSessionChartIndicators,
   type StoredSession,
 } from '../data/sessionStore'
-import { propStatusLabel } from '../prop/propChallengeUi'
 import {
   openTradeJournalDialog,
   type TradeJournalDialogEntry,
@@ -109,7 +109,7 @@ import { mountChartWorkspace } from '../views/chartWorkspace'
 import { preloadTradingViewScript } from '../chart/tradingViewChart'
 import { useTradingViewChart } from '../chart/tradingViewFeature'
 import { prefetchSessionBars } from '../data/resolveSessionBars'
-import { resolveStrategy, strategyName } from '../strategy/strategyCatalog'
+import { resolveStrategy } from '../strategy/strategyCatalog'
 import { mountStrategyPage } from '../views/mountStrategyPage'
 import { saveCustomStrategy } from '../strategy/strategyStore'
 import type { StrategyDefinition } from '../backtest/BacktestTypes'
@@ -123,7 +123,6 @@ import type { AccountPageHandle, AccountTabKey, ProfileSessionStats } from '../v
 import { postTelemetryEvent } from '../telemetry/telemetryApi'
 import { DASH_LOCALES, dashLocaleMenuLabel, isDashLocaleCode } from './dashboardLocales'
 import {
-  activeLocaleTag,
   onLocaleChange,
   setLocale,
   tCount,
@@ -133,11 +132,8 @@ import {
 } from '../i18n'
 import { readDisplayName, readUserAvatar } from './dashboardUserPrefs'
 import { monthShortLabel } from './dashboardPerfStats'
-import { openSessionSummaryDialog } from '../views/sessionSummaryDialog'
 
 const LS_LOCALE = 'suplexity-dash-locale'
-const LS_SESSION_FILTER = 'suplexity-dash-session-filter'
-const LS_SESSION_SORT = 'suplexity-dash-session-sort'
 const LS_THEME = 'suplexity-dash-theme-v3'
 const LS_ACCOUNT_TIER = 'suplexity-account-tier'
 const LS_TESTING_TAB = 'suplexity-dash-testing-tab'
@@ -199,37 +195,6 @@ type TestingTab = (typeof TESTING_TABS)[number]
 /** Sidebar entries — the four testing tabs plus the standalone pages. */
 type DashNavKey = TestingTab | 'strategy' | 'billing' | 'settings'
 
-const SESSION_FILTER_VALUES = [
-  'all',
-  'backtest',
-  'prop',
-  'prop-active',
-  'prop-passed',
-  'prop-failed',
-] as const
-type SessionFilterValue = (typeof SESSION_FILTER_VALUES)[number]
-
-const SESSION_SORT_VALUES = ['recent', 'updated', 'name-asc', 'name-desc', 'pnl-desc', 'pnl-asc'] as const
-type SessionSortValue = (typeof SESSION_SORT_VALUES)[number]
-
-const SESSION_FILTER_KEYS: Record<SessionFilterValue, MessageKey> = {
-  all: 'sessionsFilter.all',
-  backtest: 'sessionsFilter.backtest',
-  prop: 'sessionsFilter.prop',
-  'prop-active': 'sessionsFilter.propActive',
-  'prop-passed': 'sessionsFilter.propPassed',
-  'prop-failed': 'sessionsFilter.propFailed',
-}
-
-const SESSION_SORT_KEYS: Record<SessionSortValue, MessageKey> = {
-  recent: 'sessionsSort.recent',
-  updated: 'sessionsSort.updated',
-  'name-asc': 'sessionsSort.nameAsc',
-  'name-desc': 'sessionsSort.nameDesc',
-  'pnl-desc': 'sessionsSort.pnlDesc',
-  'pnl-asc': 'sessionsSort.pnlAsc',
-}
-
 /** Order kinds are stored as raw ids ('market' / 'limit' / 'stop'); labels are translated. */
 const TRADE_ENTRY_KIND_KEYS: Record<string, MessageKey> = {
   market: 'trades.entryKind.market',
@@ -241,56 +206,6 @@ function sxEntryKindLabel(kind: string | undefined): string {
   const id = kind ?? 'market'
   const key = TRADE_ENTRY_KIND_KEYS[id]
   return key ? te(key) : escapeHtml(id)
-}
-
-function buildSessionFilterPanelHtml(): string {
-  return SESSION_FILTER_VALUES.map(
-    (v) =>
-      `<button type="button" role="option" class="sx-dash-perf-option" data-session-filter-option="${v}" data-i18n="${SESSION_FILTER_KEYS[v]}">${te(SESSION_FILTER_KEYS[v])}</button>`,
-  ).join('')
-}
-
-function buildSessionSortPanelHtml(): string {
-  return SESSION_SORT_VALUES.map(
-    (v) =>
-      `<button type="button" role="option" class="sx-dash-perf-option" data-session-sort-option="${v}" data-i18n="${SESSION_SORT_KEYS[v]}">${te(SESSION_SORT_KEYS[v])}</button>`,
-  ).join('')
-}
-
-function readSessionFilter(): SessionFilterValue {
-  try {
-    const v = localStorage.getItem(LS_SESSION_FILTER)
-    if (v && SESSION_FILTER_VALUES.includes(v as SessionFilterValue)) return v as SessionFilterValue
-  } catch {
-    /* noop */
-  }
-  return 'all'
-}
-
-function writeSessionFilter(filter: SessionFilterValue) {
-  try {
-    localStorage.setItem(LS_SESSION_FILTER, filter)
-  } catch {
-    /* noop */
-  }
-}
-
-function readSessionSort(): SessionSortValue {
-  try {
-    const v = localStorage.getItem(LS_SESSION_SORT)
-    if (v && SESSION_SORT_VALUES.includes(v as SessionSortValue)) return v as SessionSortValue
-  } catch {
-    /* noop */
-  }
-  return 'recent'
-}
-
-function writeSessionSort(sort: SessionSortValue) {
-  try {
-    localStorage.setItem(LS_SESSION_SORT, sort)
-  } catch {
-    /* noop */
-  }
 }
 
 /** Dashboard UI languages — label shown as "Name (CODE)" in the menu. */
@@ -338,276 +253,9 @@ function sessionLimitForTier(tier: 'free' | 'intermediate' | 'pro'): number {
   return SESSION_LIMIT_BY_TIER[tier]
 }
 
-function formatSessionTimestamp(ms: number): string {
-  try {
-    return new Date(ms).toLocaleString(activeLocaleTag(), { dateStyle: 'medium', timeStyle: 'short' })
-  } catch {
-    return '—'
-  }
-}
-
-function formatDashMoney(n: number): string {
-  const sign = n < 0 ? '-' : ''
-  const v = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  return `${sign}$${v}`
-}
-
-function sessionMatchesFilter(session: StoredSession, filter: SessionFilterValue): boolean {
-  switch (filter) {
-    case 'all':
-      return true
-    case 'backtest':
-      return session.sessionType === 'backtest'
-    case 'prop':
-      return session.sessionType === 'prop'
-    case 'prop-active':
-      return session.sessionType === 'prop' && session.propResult?.status === 'active'
-    case 'prop-passed':
-      return session.sessionType === 'prop' && session.propResult?.status === 'passed'
-    case 'prop-failed':
-      return session.sessionType === 'prop' && session.propResult?.status === 'failed'
-    default:
-      return true
-  }
-}
-
-function sessionSortKey(session: StoredSession, sort: SessionSortValue): string | number {
-  switch (sort) {
-    case 'recent':
-      return session.lastOpenedAt ?? session.updatedAt
-    case 'updated':
-      return session.updatedAt
-    case 'name-asc':
-    case 'name-desc':
-      return session.name.toLowerCase()
-    case 'pnl-desc':
-    case 'pnl-asc':
-      return session.lastBacktest?.netPnl ?? Number.NEGATIVE_INFINITY
-    default:
-      return session.updatedAt
-  }
-}
-
-function sortSessions(sessions: StoredSession[], sort: SessionSortValue): StoredSession[] {
-  const next = [...sessions]
-  next.sort((a, b) => {
-    if (sort === 'name-asc') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-    if (sort === 'name-desc') return b.name.localeCompare(a.name, undefined, { sensitivity: 'base' })
-    if (sort === 'pnl-asc') {
-      const av = a.lastBacktest?.netPnl ?? Number.NEGATIVE_INFINITY
-      const bv = b.lastBacktest?.netPnl ?? Number.NEGATIVE_INFINITY
-      return av - bv
-    }
-    const av = sessionSortKey(a, sort)
-    const bv = sessionSortKey(b, sort)
-    if (typeof av === 'number' && typeof bv === 'number') return bv - av
-    return String(bv).localeCompare(String(av))
-  })
-  return next
-}
-
-function filterAndSortSessions(
-  sessions: StoredSession[],
-  filter: SessionFilterValue,
-  sort: SessionSortValue,
-  query: string,
-): StoredSession[] {
-  const q = query.trim().toLowerCase()
-  let rows = sessions.filter((s) => sessionMatchesFilter(s, filter))
-  if (q) rows = rows.filter((s) => sessionSearchBlob(s).includes(q))
-  return sortSessions(rows, sort)
-}
-
-function lastBacktestStripHtml(session: StoredSession): string {
-  const bt = session.lastBacktest
-  if (!bt) return ''
-  const stratName = strategyName(bt.strategyId)
-  const pnlTone = bt.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-  const winPct = Number.isFinite(bt.winRate) ? bt.winRate.toFixed(0) : '0'
-  const ranAt = formatSessionTimestamp(bt.ranAt)
-  return `<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-      <span class="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1">
-        <i class="fa-solid fa-flask text-[0.65rem] text-sky-400/80" aria-hidden="true"></i>
-        <span class="font-semibold text-zinc-300">${te('sessions.lastBacktest')}</span>
-        <span class="${pnlTone} font-bold">${formatDashMoney(bt.netPnl)}</span>
-        <span class="text-zinc-500">${tCount('unit.trades', bt.totalTrades, { count: bt.totalTrades })} · ${te('sessions.winPct', { pct: winPct })}</span>
-      </span>
-      <span class="truncate text-zinc-500" title="${escapeHtml(stratName)}">${escapeHtml(stratName)} · ${escapeHtml(ranAt)}</span>
-    </div>`
-}
-
-function replayJournalStripHtml(session: StoredSession): string {
-  const replay = session.replayState
-  if (!replay) return ''
-  const closed = replay.account.closedTrades
-  const hasActivity = closed.length > 0 || Math.abs(replay.account.realizedPnL) > 1e-6
-  if (!hasActivity) return ''
-  const pnlTone = replay.account.realizedPnL >= 0 ? 'text-emerald-400' : 'text-rose-400'
-  const wins = closed.filter((t) => t.pnl > 0).length
-  const winPct = closed.length ? ((wins / closed.length) * 100).toFixed(0) : '0'
-  const label = session.sessionType === 'prop' ? te('sessions.paperJournal') : te('sessions.replayJournal')
-  const tradesLabel = tCount('unit.trades', closed.length, { count: closed.length })
-  const winLabel = closed.length ? ` · ${te('sessions.winPct', { pct: winPct })}` : ''
-  return `<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-      <span class="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1">
-        <i class="fa-solid fa-book text-[0.65rem] text-violet-400/80" aria-hidden="true"></i>
-        <span class="font-semibold text-zinc-300">${label}</span>
-        <span class="${pnlTone} font-bold">${formatDashMoney(replay.account.realizedPnL)}</span>
-        <span class="text-zinc-500">${tradesLabel}${winLabel}</span>
-      </span>
-    </div>`
-}
-
 function parseSessionBalanceNumber(raw: string): number | null {
   const n = Number(String(raw).replace(/[^0-9.-]/g, ''))
   return Number.isFinite(n) ? n : null
-}
-
-function buildSessionSummaryPanelHtml(session: StoredSession): string {
-  const bt = session.lastBacktest
-  const replay = session.replayState
-  const closed = replay?.account.closedTrades ?? []
-  const hasReplay = closed.length > 0 || (replay != null && Math.abs(replay.account.realizedPnL) > 1e-6)
-
-  const pnl = bt != null ? bt.netPnl : hasReplay ? replay!.account.realizedPnL : 0
-  const tradeCount = bt != null ? bt.totalTrades : hasReplay ? closed.length : 0
-  let winRate = bt != null && Number.isFinite(bt.winRate) ? bt.winRate : null
-  if (winRate == null && hasReplay && closed.length) {
-    const wins = closed.filter((t) => t.pnl > 0).length
-    winRate = (wins / closed.length) * 100
-  }
-  const winLabel = winRate != null ? `${winRate.toFixed(1)}%` : '—'
-  const pnlTone = pnl > 0 ? 'is-profit' : pnl < 0 ? 'is-loss' : 'is-flat'
-  const stratName = bt ? strategyName(bt.strategyId) : '—'
-  const typeLabel = session.sessionType === 'prop' ? te('sessions.typeProp') : te('sessions.typeBacktest')
-  const ranAt = bt ? formatSessionTimestamp(bt.ranAt) : '—'
-  const initialBal = parseSessionBalanceNumber(session.balance)
-  const initialLabel = initialBal != null ? formatDashMoney(initialBal) : escapeHtml(session.balance || '—')
-  const finalLabel = initialBal != null ? formatDashMoney(initialBal + pnl) : '—'
-
-  const card = (label: string, value: string, valueClass = '') =>
-    `<div class="sx-dash-session-summary__kpi">
-                <span class="sx-dash-session-summary__kpi-label">${label}</span>
-                <span class="sx-dash-session-summary__kpi-value${valueClass ? ` ${valueClass}` : ''}">${value}</span>
-              </div>`
-
-  const propCards =
-    session.sessionType === 'prop'
-      ? `${card(te('sessions.sum.challenge'), escapeHtml(propStatusLabel(session.propResult?.status)), 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.profitTarget'), `${session.propRules?.profitTargetPct ?? 10}%`, 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.maxDrawdown'), `${session.propRules?.maxDrawdownPct ?? 5}%`, 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.dailyLossLimit'), `${session.propRules?.maxDailyLossPct ?? 2}%`, 'sx-dash-session-summary__kpi-value--sm')}`
-      : ''
-
-  return `<div class="sx-dash-session-row__details sx-dash-session-summary mt-3 hidden w-full" data-session-details>
-            <div class="sx-dash-session-summary__kpis" role="group" aria-label="${te('sessions.sum.aria')}">
-              ${card(te('sessions.sum.name'), escapeHtml(session.name), 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.created'), escapeHtml(formatSessionTimestamp(session.createdAt)), 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.dateRange'), sessionDateRangeHtml(session, true), 'sx-dash-session-summary__kpi-value--sm sx-dash-session-summary__kpi-value--multiline')}
-              ${card(te('sessions.sum.symbol'), escapeHtml(session.assets))}
-              ${card(te('sessions.sum.type'), typeLabel)}
-              ${card(te('sessions.sum.initialBalance'), initialLabel)}
-              ${card(te('sessions.sum.finalBalance'), finalLabel, `sx-dash-session-summary__kpi-value--${pnlTone}`)}
-              ${card(te('sessions.sum.totalTrades'), String(tradeCount))}
-              ${card(te('sessions.sum.backtestRan'), escapeHtml(ranAt), 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.strategy'), escapeHtml(stratName), 'sx-dash-session-summary__kpi-value--sm')}
-              ${card(te('sessions.sum.totalPnl'), formatDashMoney(pnl), `sx-dash-session-summary__kpi-value--${pnlTone}`)}
-              ${card(te('sessions.sum.winRate'), winLabel)}
-              ${propCards}
-            </div>
-          </div>`
-}
-
-function sessionDateRangeParts(session: StoredSession): { start: string; end: string } | null {
-  const a = formatSessionModalDate(session.startDate)
-  const b = formatSessionModalDate(session.endDate)
-  if (a === '—' && b === '—') return null
-  return { start: a, end: b }
-}
-
-function sessionDateRangeHtml(session: StoredSession, multiline = false): string {
-  const parts = sessionDateRangeParts(session)
-  if (!parts) return te('sessions.noDateRange')
-  if (multiline) return `${escapeHtml(parts.start)} -<br>${escapeHtml(parts.end)}`
-  return `${escapeHtml(parts.start)} – ${escapeHtml(parts.end)}`
-}
-
-function sessionSymbolBadgeHtml(session: StoredSession): string {
-  return `<span class="sx-dash-session-symbol-badge inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-700 dark:border-white/10 dark:bg-white/[0.08] dark:text-zinc-200">${escapeHtml(session.assets)}</span>`
-}
-
-function sessionBadgeHtml(session: StoredSession): string {
-  if (session.sessionType === 'prop') {
-    return `<span class="inline-flex items-center gap-1 rounded-full border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-200"><i class="fa-solid fa-bolt text-[0.6rem]" aria-hidden="true"></i>${te('sessions.badge.prop')}</span>`
-  }
-  const created = escapeHtml(formatSessionTimestamp(session.createdAt))
-  return `<span class="sx-dash-session-created-badge inline-flex items-center gap-1 rounded-full border border-sky-300/70 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-sky-800" title="${te('sessions.createdAt', { time: created })}"><i class="fa-regular fa-calendar text-[0.6rem]" aria-hidden="true"></i>${created}</span>`
-}
-
-function propChallengeBadgeHtml(session: StoredSession): string {
-  if (session.sessionType !== 'prop') return ''
-  const status = session.propResult?.status
-  if (status === 'passed') {
-    return `<span class="inline-flex items-center rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">${te('prop.status.passed')}</span>`
-  }
-  if (status === 'failed') {
-    return `<span class="inline-flex items-center rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-200">${te('prop.status.failed')}</span>`
-  }
-  if (status === 'active') {
-    return `<span class="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-100">${te('prop.status.active')}</span>`
-  }
-  return ''
-}
-
-function sessionSearchBlob(session: StoredSession): string {
-  return `${session.name} ${session.assets} ${session.balance} ${session.sessionType}`.toLowerCase()
-}
-
-function buildSessionActionsHtml(): string {
-  return `
-      <div class="sx-dash-session-row__actions flex shrink-0 flex-wrap items-center justify-end gap-1 self-start sm:flex-col sm:items-end lg:flex-row">
-        <button type="button" data-action="session-delete" class="flex h-9 w-9 items-center justify-center rounded-lg border border-transparent text-rose-400 transition hover:border-rose-500/25 hover:bg-rose-500/10" title="${te('sessions.action.delete')}" data-i18n-title="sessions.action.delete" aria-label="${te('sessions.action.deleteAria')}" data-i18n-aria-label="sessions.action.deleteAria"><i class="fa-solid fa-trash-can text-[0.8rem]" aria-hidden="true"></i></button>
-        <button type="button" data-action="session-edit" class="flex h-9 w-9 items-center justify-center rounded-lg border border-transparent text-zinc-400 transition hover:border-white/10 hover:bg-white/[0.06] hover:text-zinc-200" title="${te('sessions.action.edit')}" data-i18n-title="sessions.action.edit" aria-label="${te('sessions.action.editAria')}" data-i18n-aria-label="sessions.action.editAria"><i class="fa-solid fa-pen text-[0.8rem]" aria-hidden="true"></i></button>
-        <button type="button" data-action="session-duplicate" class="flex h-9 w-9 items-center justify-center rounded-lg border border-transparent text-zinc-400 transition hover:border-white/10 hover:bg-white/[0.06] hover:text-zinc-200" title="${te('sessions.action.duplicate')}" data-i18n-title="sessions.action.duplicate" aria-label="${te('sessions.action.duplicateAria')}" data-i18n-aria-label="sessions.action.duplicateAria"><i class="fa-regular fa-copy text-[0.8rem]" aria-hidden="true"></i></button>
-        <button type="button" data-action="session-summary" class="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]" data-i18n="sessions.summary">${te('sessions.summary')}</button>
-        <button type="button" data-action="session-expand" class="flex h-9 w-9 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition hover:bg-white/[0.05]" title="${te('sessions.action.expand')}" data-i18n-title="sessions.action.expand" aria-label="${te('sessions.action.expand')}" data-i18n-aria-label="sessions.action.expand" aria-expanded="false"><i class="fa-solid fa-chevron-down text-[0.75rem] sx-dash-session-expand-ico" aria-hidden="true"></i></button>
-      </div>`
-}
-
-function buildSessionRowHtml(session: StoredSession): string {
-  const lastOpened = session.lastOpenedAt
-    ? translate('sessions.lastOpened', { time: formatSessionTimestamp(session.lastOpenedAt) })
-    : translate('sessions.updated', { time: formatSessionTimestamp(session.updatedAt) })
-  const balanceNumber = parseSessionBalanceNumber(session.balance)
-  const balanceLabel = balanceNumber != null ? formatDashMoney(balanceNumber) : escapeHtml(session.balance || '—')
-  const actions = buildSessionActionsHtml()
-  return `<li class="sx-dash-session-row rounded-2xl border border-white/[0.1] bg-white/[0.04] p-4 sm:p-5" data-session-id="${escapeHtml(session.id)}" data-session-name="${escapeHtml(sessionSearchBlob(session))}">
-          <div class="sx-dash-session-row__main flex flex-col gap-4 lg:flex-row lg:items-start">
-            <button type="button" data-action="resume-session" class="flex h-12 w-12 shrink-0 items-center justify-center self-start rounded-full bg-[#334155] text-white shadow-[0_8px_22px_rgba(51,65,85,0.35)] transition hover:bg-[#1E293B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60" title="${te('sessions.action.resume')}" data-i18n-title="sessions.action.resume" aria-label="${te('sessions.action.resume')}" data-i18n-aria-label="sessions.action.resume">
-              <i class="fa-solid fa-play ml-0.5 text-sm" aria-hidden="true"></i>
-            </button>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-base font-bold text-slate-900 dark:text-white">${escapeHtml(session.name)}</span>
-                ${sessionBadgeHtml(session)}
-                ${sessionSymbolBadgeHtml(session)}
-                ${propChallengeBadgeHtml(session)}
-              </div>
-              <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-                <span class="inline-flex items-center gap-1.5">
-                  <i class="fa-regular fa-calendar text-[0.75rem]" aria-hidden="true"></i>
-                  <span class="sx-dash-session-date-range">${sessionDateRangeHtml(session)}</span>
-                </span>
-                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-wallet text-[0.75rem]" aria-hidden="true"></i>${balanceLabel}</span>
-              </div>
-              ${lastBacktestStripHtml(session)}
-              ${replayJournalStripHtml(session)}
-              <p class="mt-2 text-[11px] text-zinc-500 dark:text-zinc-500">${escapeHtml(lastOpened)}</p>
-            </div>
-            ${actions}
-          </div>
-          ${buildSessionSummaryPanelHtml(session)}
-        </li>`
 }
 
 type DashboardThemeMode = 'dark' | 'light'
@@ -709,94 +357,6 @@ function buildPartnersSectionHtml(): string {
                 <p class="sx-dash-partners__note-copy" data-i18n="partners.copy">${te('partners.copy')}</p>
               </a>
             </section>`
-}
-
-function buildRecentSessionsSectionHtml(): string {
-  return `
-            <div class="sx-dash-recent-sessions-block">
-            <div class="sx-dash-partners__head">
-              <span class="sx-dash-partners__rule" aria-hidden="true"></span>
-              <h3 id="sx-dash-recent-sessions-title" class="sx-dash-partners__title" data-i18n="sessions.recent">${te('sessions.recent')}</h3>
-              <span class="sx-dash-partners__rule sx-dash-partners__rule--end" aria-hidden="true"></span>
-            </div>
-            <section
-              class="sx-dash-recent-sessions sx-dash-card-surface overflow-hidden rounded-[2.5rem] border border-white/[0.1] bg-[#0c0c0e] px-5 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:px-6 sm:py-5"
-              aria-labelledby="sx-dash-recent-sessions-title"
-            >
-              <div class="mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-                <div class="flex flex-wrap items-center gap-3">
-                  <span class="text-sm font-medium text-zinc-500 dark:text-zinc-400" data-sx-sessions-count>0 out of 2 sessions</span>
-                  <div
-                    class="h-2 w-28 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10"
-                    role="progressbar"
-                    aria-valuemin="0"
-                    aria-valuemax="2"
-                    aria-valuenow="0"
-                    data-sx-sessions-count-bar
-                  >
-                    <div
-                      class="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-[width] duration-300"
-                      data-sx-sessions-count-fill
-                      style="width: 0%"
-                    ></div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                <div class="relative min-w-0 flex-1">
-                  <i
-                    class="fa-solid fa-magnifying-glass pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[0.8rem] text-zinc-500 dark:text-zinc-500"
-                    aria-hidden="true"
-                  ></i>
-                  <input
-                    id="sx-dash-sessions-search"
-                    type="search"
-                    autocomplete="off"
-                    placeholder="${te('sessions.search')}"
-                    data-i18n-placeholder="sessions.search"
-                    class="w-full rounded-xl border border-zinc-200 bg-white py-2.5 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/25 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100 dark:placeholder:text-zinc-500"
-                  />
-                </div>
-                <div class="flex shrink-0 items-center gap-2">
-                  <div class="sx-dash-perf-dd relative" data-sx-session-dd="filter">
-                    <button
-                      type="button"
-                      data-action="sessions-filter"
-                      class="flex h-10 min-w-[2.5rem] items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-zinc-600 transition hover:bg-zinc-50 dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-white/[0.1]"
-                      title="${te('sessions.filter')}"
-                      aria-label="${te('sessions.filter')}"
-                      data-i18n-title="sessions.filter"
-                      data-i18n-aria-label="sessions.filter"
-                      aria-expanded="false"
-                    >
-                      <i class="fa-solid fa-filter text-[0.85rem]" aria-hidden="true"></i>
-                      <span class="sx-dash-session-filter-label hidden text-xs font-semibold sm:inline">${te('sessions.filterAll')}</span>
-                      <i class="fa-solid fa-chevron-down sx-dash-perf-trigger__chev hidden text-[0.55rem] text-zinc-400 sm:inline" aria-hidden="true"></i>
-                    </button>
-                    <div class="sx-dash-perf-panel hidden min-w-[11rem]" role="listbox" aria-label="${te('sessions.filterAria')}" data-i18n-aria-label="sessions.filterAria"></div>
-                  </div>
-                  <div class="sx-dash-perf-dd relative" data-sx-session-dd="sort">
-                    <button
-                      type="button"
-                      data-action="sessions-sort"
-                      class="inline-flex h-10 min-w-[10.5rem] items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-50 dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"
-                      aria-label="${te('sessions.sortAria')}"
-                      data-i18n-aria-label="sessions.sortAria"
-                      aria-expanded="false"
-                    >
-                      <i class="fa-solid fa-arrows-up-down text-[0.75rem] text-zinc-500 dark:text-zinc-400" aria-hidden="true"></i>
-                      <span class="sx-dash-session-sort-label truncate">${te('sessionsSort.recent')}</span>
-                      <i class="fa-solid fa-chevron-down sx-dash-perf-trigger__chev text-[0.55rem] text-zinc-400" aria-hidden="true"></i>
-                    </button>
-                    <div class="sx-dash-perf-panel hidden min-w-[11rem]" role="listbox" aria-label="${te('sessions.sortMenuAria')}" data-i18n-aria-label="sessions.sortMenuAria"></div>
-                  </div>
-                </div>
-              </div>
-
-              <ul id="sx-dash-session-list" class="list-none space-y-3 p-0" aria-live="polite"></ul>
-            </section>
-            </div>`
 }
 
 const DASH_NAV_KEYS: Record<DashNavKey, MessageKey> = {
@@ -977,10 +537,8 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
           </div>
 
           <div class="sx-dash-testing-panel hidden" data-testing-panel="sessions" role="tabpanel" hidden>
-            <div class="sx-dash-recent-sessions-host" data-sx-recent-sessions-anchor="sessions">
-        ${buildRecentSessionsSectionHtml()}
-            </div>
-            </div>
+            <div data-sx-sessions-page></div>
+          </div>
 
           <div class="sx-dash-testing-panel hidden" data-testing-panel="analytics" role="tabpanel" hidden>
             <div class="sx-dash-analytics-deepdive" data-sxa-host>${buildAnalyticsPageHtml()}</div>
@@ -1282,6 +840,43 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
           void ensureSessionSlot().then((ok) => {
             if (ok) sessionModal.open({ sessionType: 'backtest', draft })
           })
+        },
+      })
+    : null
+
+  const sessionsHost = root.querySelector<HTMLElement>('[data-sx-sessions-page]')
+  const sessionsPage: SessionsPage | null = sessionsHost
+    ? mountSessionsPage(sessionsHost, {
+        getSessions: listSessions,
+        getLimit: () => sessionLimitForTier(readAccountTier()),
+        isFreePlan: () => readAccountTier() === 'free',
+        restoreDays: deletedSessionRetentionDays(),
+        remove: (id) => {
+          deleteSession(id)
+          if (activeSessionId === id) activeSessionId = null
+          syncRecentSessionsUi()
+        },
+        restore: (id) => {
+          // The free slot may have been used since the delete.
+          void ensureSessionSlot().then((ok) => {
+            if (!ok) return
+            restoreSession(id)
+            syncRecentSessionsUi()
+          })
+        },
+        openTrades: (id) => {
+          sxClearTradesFilters()
+          sxTradesSearch = ''
+          const search = root.querySelector<HTMLInputElement>('[data-sx-trades-search]')
+          if (search) search.value = ''
+          sxTradesFilters.sessionId = id
+          sxTradesPage = 1
+          sxRenderTradesFiltersBody()
+          navigate({ view: 'testing', tab: 'trades' })
+        },
+        openAnalytics: (id) => {
+          sxAnalyticsPage?.showSession(id)
+          navigate({ view: 'testing', tab: 'analytics' })
         },
       })
     : null
@@ -1923,59 +1518,12 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   }
 
   function syncRecentSessionsUi() {
-    // Ahead of the guard below: the home board doesn't live in the sessions
-    // section, so it must still sync if that section is absent.
     homeBoard?.sync()
-
-    const list = root.querySelector('#sx-dash-session-list')
-    const countEl = root.querySelector('[data-sx-sessions-count]')
-    const fillEl = root.querySelector<HTMLElement>('[data-sx-sessions-count-fill]')
-    const barEl = root.querySelector('[data-sx-sessions-count-bar]')
-    if (!list || !countEl || !fillEl) return
-
-    const allSessions = listSessions()
-    const tier = readAccountTier()
-    const tierLimit = sessionLimitForTier(tier)
-    const limit = Number.isFinite(tierLimit) ? tierLimit : Math.max(allSessions.length, 1)
-    const visible = allSessions.length
-    root.querySelectorAll<HTMLElement>('[data-sx-sessions-total]').forEach((el) => {
-      el.textContent = String(visible)
-    })
-    countEl.textContent =
-      tier === 'pro'
-        ? tCount('unit.sessions', visible)
-        : translate('sessions.countOfLimit', { used: visible, limit })
-    fillEl.style.width = `${Math.min(100, (visible / limit) * 100)}%`
-    if (barEl instanceof HTMLElement) {
-      barEl.setAttribute('aria-valuenow', String(visible))
-      barEl.setAttribute('aria-valuemax', String(limit))
-    }
-
-    syncSessionListUi()
-
-    const searchInput = root.querySelector<HTMLInputElement>('#sx-dash-sessions-search')
-    const query = searchInput?.value ?? ''
-    const filter = readSessionFilter()
-    const sort = readSessionSort()
-    const sessions = filterAndSortSessions(allSessions, filter, sort, query)
-
-    if (allSessions.length === 0) {
-      list.innerHTML = `<li class="sx-dash-session-row sx-dash-session-row--empty rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-white/10 dark:bg-white/[0.02]" data-session-name="empty new session">
-          <p class="text-sm font-medium text-zinc-600 dark:text-zinc-400">${te('sessions.emptyTitle')}</p>
-          <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-500">${te('sessions.emptySub')}</p>
-        </li>`
-    } else if (sessions.length === 0) {
-      list.innerHTML = `<li class="sx-dash-session-row sx-dash-session-row--empty rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-white/10 dark:bg-white/[0.02]" data-session-name="empty filtered">
-          <p class="text-sm font-medium text-zinc-600 dark:text-zinc-400">${te('sessions.noMatchTitle')}</p>
-          <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-500">${te('sessions.noMatchSub')}</p>
-        </li>`
-    } else {
-      list.innerHTML = sessions.map((s) => buildSessionRowHtml(s)).join('')
-    }
     // Only refresh panels that are on screen. `setTestingTab` re-syncs the
     // destination panel whenever you switch tabs, so doing the hidden ones here
     // just made every tab switch pay for work nobody could see.
     const tabNow = activeTestingTab
+    if (tabNow === null || tabNow === 'sessions') sessionsPage?.sync()
     if (tabNow === null || tabNow === 'trades') syncTradesUi()
   }
 
@@ -3317,6 +2865,31 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     ].join('')
   }
 
+  function sxClearTradesFilters() {
+    sxTradesFilters.sessionId = ''
+    sxTradesFilters.sides.clear()
+    sxTradesFilters.outcomes.clear()
+    sxTradesFilters.types.clear()
+    sxTradesFilters.assets.clear()
+    sxTradesFilters.tagsInclude.clear()
+    sxTradesFilters.tagsIncludeMode = 'and'
+    sxTradesFilters.tagsExclude.clear()
+    sxTradesFilters.tagsExcludeMode = 'and'
+    sxTradesFilters.notes.clear()
+    sxTradesFilters.years.clear()
+    sxTradesFilters.months.clear()
+    sxTradesFilters.hours.clear()
+    sxTradesFilters.dateFrom = ''
+    sxTradesFilters.dateTo = ''
+    sxTradesFilters.summaryQuery = ''
+    sxTradesFilters.reflectionWentWell.clear()
+    sxTradesFilters.reflectionToImprove.clear()
+    sxTradesFilters.emotions.clear()
+    sxTradesFilters.chartScreenshot.clear()
+    sxTradesFilters.image.clear()
+    sxTradesFilters.ratings.clear()
+  }
+
   function sxSyncTradesSessionOptions(rows: SxTradeRow[]) {
     const menu = root.querySelector<HTMLElement>('[data-sxt-session-dd-menu]')
     const label = root.querySelector<HTMLElement>('[data-sxt-session-dd-label]')
@@ -3648,7 +3221,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     return `<div class="sx-dash-trades-accordion${open ? ' sx-dash-trades-accordion--open' : ''}" data-sx-trades-accordion="${id}">
       <button type="button" class="sx-dash-trades-accordion__head" data-sx-trades-accordion-toggle="${id}">
         <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-        <span>${te('sessions.sum.dateRange')}</span>
+        <span>${te('trades.dateRange')}</span>
         ${activeCount ? `<span class="sx-dash-trades-accordion__badge">${activeCount}</span>` : ''}
       </button>
       <div class="sx-dash-trades-accordion__body">
@@ -3933,12 +3506,10 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   })
 
   function closeAllPerfDropdowns() {
-    root.querySelectorAll('[data-sx-perf-dd], [data-sx-session-dd]').forEach((wrap) => {
+    root.querySelectorAll('[data-sx-perf-dd]').forEach((wrap) => {
       wrap.classList.remove('sx-dash-perf-dd--open')
       const panel = wrap.querySelector('.sx-dash-perf-panel')
-      const trigger = wrap.querySelector<HTMLButtonElement>(
-        '.sx-dash-perf-trigger, [data-action="sessions-filter"], [data-action="sessions-sort"]',
-      )
+      const trigger = wrap.querySelector<HTMLButtonElement>('.sx-dash-perf-trigger')
       panel?.classList.add('hidden')
       trigger?.setAttribute('aria-expanded', 'false')
     })
@@ -3953,33 +3524,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     panel?.classList.add('hidden')
     trigger?.setAttribute('aria-expanded', 'false')
   }
-
-  function syncSessionListUi() {
-    const filter = readSessionFilter()
-    const sort = readSessionSort()
-    root.querySelectorAll('.sx-dash-session-filter-label').forEach((el) => {
-      el.textContent = translate(filter === 'all' ? 'sessions.filterAll' : SESSION_FILTER_KEYS[filter])
-    })
-    root.querySelectorAll('.sx-dash-session-sort-label').forEach((el) => {
-      el.textContent = translate(SESSION_SORT_KEYS[sort])
-    })
-    root.querySelectorAll<HTMLButtonElement>('[data-session-filter-option]').forEach((btn) => {
-      const on = btn.getAttribute('data-session-filter-option') === filter
-      btn.classList.toggle('sx-dash-perf-option--selected', on)
-      btn.setAttribute('aria-selected', on ? 'true' : 'false')
-    })
-    root.querySelectorAll<HTMLButtonElement>('[data-session-sort-option]').forEach((btn) => {
-      const on = btn.getAttribute('data-session-sort-option') === sort
-      btn.classList.toggle('sx-dash-perf-option--selected', on)
-      btn.setAttribute('aria-selected', on ? 'true' : 'false')
-    })
-  }
-
-  const sessionFilterPanel = root.querySelector<HTMLElement>('[data-sx-session-dd="filter"] .sx-dash-perf-panel')
-  const sessionSortPanel = root.querySelector<HTMLElement>('[data-sx-session-dd="sort"] .sx-dash-perf-panel')
-  if (sessionFilterPanel) sessionFilterPanel.innerHTML = buildSessionFilterPanelHtml()
-  if (sessionSortPanel) sessionSortPanel.innerHTML = buildSessionSortPanelHtml()
-  syncSessionListUi()
 
   sessionModal = createSessionModal({
     onSessionCreate(payload) {
@@ -4365,28 +3909,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     const tradesFiltersClear = t.closest<HTMLButtonElement>('[data-sx-trades-filters-clear]')
     const tradesClearAll = t.closest<HTMLButtonElement>('[data-sx-trades-clear-all]')
     if ((tradesFiltersClear && root.contains(tradesFiltersClear)) || (tradesClearAll && root.contains(tradesClearAll))) {
-      sxTradesFilters.sessionId = ''
-      sxTradesFilters.sides.clear()
-      sxTradesFilters.outcomes.clear()
-      sxTradesFilters.types.clear()
-      sxTradesFilters.assets.clear()
-      sxTradesFilters.tagsInclude.clear()
-      sxTradesFilters.tagsIncludeMode = 'and'
-      sxTradesFilters.tagsExclude.clear()
-      sxTradesFilters.tagsExcludeMode = 'and'
-      sxTradesFilters.notes.clear()
-      sxTradesFilters.years.clear()
-      sxTradesFilters.months.clear()
-      sxTradesFilters.hours.clear()
-      sxTradesFilters.dateFrom = ''
-      sxTradesFilters.dateTo = ''
-      sxTradesFilters.summaryQuery = ''
-      sxTradesFilters.reflectionWentWell.clear()
-      sxTradesFilters.reflectionToImprove.clear()
-      sxTradesFilters.emotions.clear()
-      sxTradesFilters.chartScreenshot.clear()
-      sxTradesFilters.image.clear()
-      sxTradesFilters.ratings.clear()
+      sxClearTradesFilters()
       sxRenderTradesFiltersBody()
       syncTradesUi()
       return
@@ -4447,95 +3970,17 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         syncRecentSessionsUi()
         return
       }
-      if (act === 'session-delete') {
-        void confirmDialog({
-          title: 'Delete session',
-          message: `Delete "${session.name}"? You can restore it from Profile Settings → Deleted Sessions for the next ${deletedSessionRetentionDays()} days.`,
-          confirmLabel: 'Delete',
-          cancelLabel: 'Cancel',
-          danger: true,
-        }).then((ok) => {
-          if (!ok) return
-          deleteSession(id)
-          if (activeSessionId === id) activeSessionId = null
-          syncRecentSessionsUi()
-        })
-      } else if (act === 'session-edit') {
+      if (act === 'session-edit') {
         sessionModal.open({ editSessionId: id, draft: sessionToPayload(session) })
-      } else if (act === 'session-stats') {
-        openChartWithStoredSession(session)
       } else if (act === 'session-duplicate') {
         void ensureSessionSlot().then((ok) => {
           if (!ok) return
           duplicateSession(id)
           syncRecentSessionsUi()
         })
-      } else if (act === 'session-summary') {
-        openSessionSummaryDialog({
-          session,
-          onOpenChart: openChartWithStoredSession,
-        })
-      } else if (act === 'session-expand') {
-        const row = sessionAction.closest('.sx-dash-session-row')
-        const details = row?.querySelector('[data-session-details]')
-        const expanded = !row?.classList.contains('sx-dash-session-row--expanded')
-        row?.classList.toggle('sx-dash-session-row--expanded', expanded)
-        details?.classList.toggle('hidden', !expanded)
-        sessionAction.setAttribute('aria-expanded', expanded ? 'true' : 'false')
       }
       return
     }
-    const sessionFilterOpt = t.closest<HTMLButtonElement>('[data-session-filter-option]')
-    if (sessionFilterOpt && root.contains(sessionFilterOpt)) {
-      const v = sessionFilterOpt.getAttribute('data-session-filter-option')
-      if (v && SESSION_FILTER_VALUES.includes(v as SessionFilterValue)) {
-        writeSessionFilter(v as SessionFilterValue)
-        syncRecentSessionsUi()
-        closeAllPerfDropdowns()
-      }
-      return
-    }
-    const sessionSortOpt = t.closest<HTMLButtonElement>('[data-session-sort-option]')
-    if (sessionSortOpt && root.contains(sessionSortOpt)) {
-      const v = sessionSortOpt.getAttribute('data-session-sort-option')
-      if (v && SESSION_SORT_VALUES.includes(v as SessionSortValue)) {
-        writeSessionSort(v as SessionSortValue)
-        syncRecentSessionsUi()
-        closeAllPerfDropdowns()
-      }
-      return
-    }
-    const sessionFilterTrigger = t.closest<HTMLButtonElement>('[data-action="sessions-filter"]')
-    if (sessionFilterTrigger && root.contains(sessionFilterTrigger)) {
-      const wrap = sessionFilterTrigger.closest('[data-sx-session-dd]')
-      if (!wrap) return
-      const willOpen = !wrap.classList.contains('sx-dash-perf-dd--open')
-      closeAllLocaleDropdowns()
-      closeAllPerfDropdowns()
-      if (willOpen) {
-        wrap.classList.add('sx-dash-perf-dd--open')
-        const panel = wrap.querySelector('.sx-dash-perf-panel')
-        panel?.classList.remove('hidden')
-        sessionFilterTrigger.setAttribute('aria-expanded', 'true')
-      }
-      return
-    }
-    const sessionSortTrigger = t.closest<HTMLButtonElement>('[data-action="sessions-sort"]')
-    if (sessionSortTrigger && root.contains(sessionSortTrigger)) {
-      const wrap = sessionSortTrigger.closest('[data-sx-session-dd]')
-      if (!wrap) return
-      const willOpen = !wrap.classList.contains('sx-dash-perf-dd--open')
-      closeAllLocaleDropdowns()
-      closeAllPerfDropdowns()
-      if (willOpen) {
-        wrap.classList.add('sx-dash-perf-dd--open')
-        const panel = wrap.querySelector('.sx-dash-perf-panel')
-        panel?.classList.remove('hidden')
-        sessionSortTrigger.setAttribute('aria-expanded', 'true')
-      }
-      return
-    }
-
     const optBtn = t.closest<HTMLButtonElement>('[data-locale-option]')
     if (optBtn && root.contains(optBtn)) {
       const code = optBtn.getAttribute('data-locale-option')
@@ -4572,7 +4017,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       return
     }
     if (t.closest('[data-sx-locale-dropdown]')) return
-    if (t.closest('[data-sx-perf-dd]') || t.closest('[data-sx-session-dd]')) return
+    if (t.closest('[data-sx-perf-dd]')) return
     if (t.closest('[data-sxt-colpicker]')) return
     closeAllLocaleDropdowns()
     closeAllPerfDropdowns()
@@ -4834,7 +4279,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       !root.querySelector('.sx-dash-locale-dd--open') &&
       !root.querySelector('.sx-dash-help--open') &&
       !root.querySelector('[data-sx-perf-dd].sx-dash-perf-dd--open') &&
-      !root.querySelector('[data-sx-session-dd].sx-dash-perf-dd--open') &&
       !colPickerOpen
     ) {
       return
@@ -4886,16 +4330,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     })
   })
 
-  const globalSearch = root.querySelector<HTMLInputElement>('[data-sx-global-search]')
-  globalSearch?.addEventListener('input', () => {
-    const sessionSearch = root.querySelector<HTMLInputElement>('#sx-dash-sessions-search')
-    if (sessionSearch) sessionSearch.value = globalSearch.value
-    if (globalSearch.value.trim()) {
-      navigate({ view: 'testing', tab: 'sessions' }, { replace: true })
-    }
-    syncRecentSessionsUi()
-  })
-
   function onPopState() {
     const code = applyLocaleFromPath(window.location.pathname)
     if (code) syncDashLocaleUi(code)
@@ -4920,11 +4354,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     el.addEventListener('click', () => {
       navigate({ view: 'testing', tab: 'dashboard' })
     })
-  })
-
-  const searchSessions = root.querySelector<HTMLInputElement>('#sx-dash-sessions-search')
-  searchSessions?.addEventListener('input', () => {
-    syncRecentSessionsUi()
   })
 
   root.querySelectorAll('[data-action="prop"]').forEach((el) => {
