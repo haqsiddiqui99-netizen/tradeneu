@@ -200,6 +200,14 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
         <tbody>${featureRows().map((row) => `<tr><th scope="row">${esc(row.label)}</th>${plans.map((id) => `<td>${esc(row.values[id])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`
   }
 
+  /** Sits in the order box, so the time and the price it changes stay together. */
+  function cycleHtml(): string {
+    return `<div class="hb-seg bl-seg" role="group" aria-label="${te('billing.period')}">${BILLING_CYCLES.map((id) => {
+      const saved = cycleSaving(plan, id)
+      return `<button type="button" data-bl="cycle:${id}" aria-pressed="${cycle === id}">${te(CYCLE_KEYS[id])}${saved > 0 ? `<small>${te('billing.saves', { amount: `$${saved}` })}</small>` : ''}</button>`
+    }).join('')}</div>`
+  }
+
   function orderHtml(): string {
     const order = priceOrder(plan, cycle, billing.upgradeCredit)
     const span = orderSpan(order, billing)
@@ -209,7 +217,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     if (span.extraDays > 0) notes.push(te('billing.extra', { n: span.extraDays }))
     const closed = gatewayKnown && !gateway?.razorpay
     return `<aside class="hb-card bl-side" aria-labelledby="bl-order-title"><h3 class="hb-h3" id="bl-order-title">${te('billing.order.title')}</h3>
-      ${linesHtml(moneyLines(order))}${totalHtml(order.total, `<p class="hb-mute hb-small">${inr}</p>`)}
+      ${cycleHtml()}${linesHtml(moneyLines(order))}${totalHtml(order.total, `<p class="hb-mute hb-small">${inr}</p>`)}
       <div class="bl-until"><b>${te('billing.order.until', { plan: planName(plan), date: day(span.to) })}</b>${notes.map((note) => `<span class="hb-mute hb-small">${note}</span>`).join('')}</div>
       <button type="button" class="hb-btn hb-btn--fill" data-bl="pay">${te('billing.pay', { amount: formatMoney(order.total) })}</button>
       ${closed ? `<p class="bl-warn" role="status">${te('billing.noPay')}</p>` : ''}
@@ -222,15 +230,7 @@ export function mountBillingPage(root: HTMLElement, opts: MountBillingPageOption
     const running = runningPlan(billing)
     if (running?.plan === 'pro') plan = 'pro'
     return `<section class="bl-choose" aria-labelledby="bl-choose-title" data-bl-plans>
-      <div class="bl-choose__head">
-        <h2 class="hb-h2 hb-h2--sm" id="bl-choose-title" tabindex="-1">${te(running ? 'billing.addOrChange' : 'billing.choosePlan')}</h2>
-        <div class="hb-seg bl-seg" role="group" aria-label="${te('billing.period')}">
-          ${BILLING_CYCLES.map((id) => {
-            const saved = cycleSaving(plan, id)
-            return `<button type="button" data-bl="cycle:${id}" aria-pressed="${cycle === id}">${te(CYCLE_KEYS[id])}${saved > 0 ? `<small>${te('billing.saves', { amount: `$${saved}` })}</small>` : ''}</button>`
-          }).join('')}
-        </div>
-      </div>
+      <h2 class="hb-h2 hb-h2--sm" id="bl-choose-title" tabindex="-1">${te(running ? 'billing.addOrChange' : 'billing.choosePlan')}</h2>
       <div class="bl-split"><div class="bl-left"><div class="bl-plans">${planCardHtml('intermediate')}${planCardHtml('pro')}</div>${compareHtml()}</div>${orderHtml()}</div>
     </section>`
   }

@@ -41,7 +41,6 @@
 }
 
 .sx-desk .bl-now,
-.sx-desk .bl-choose__head,
 .sx-desk .bl-card__head {
   display: flex;
   flex-wrap: wrap;
@@ -207,6 +206,12 @@
 .sx-desk .bl-plan__list b {
   font-weight: 500;
   text-align: right;
+}
+
+.sx-desk .bl-seg button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px;
 }
 
 .sx-desk .bl-seg button small {
@@ -804,15 +809,6 @@
 
   .sx-desk .bl .bl-actions {
     width: 100%;
-  }
-
-  .sx-desk .bl-seg {
-    width: 100%;
-  }
-
-  .sx-desk .bl-seg button {
-    flex: 1;
-    padding: 4px 6px;
   }
 
   .sx-desk .bp-events li {
