@@ -97,6 +97,7 @@ function logoCommands(x, y, size) {
  *   planLabel?: string, cycle?: string, baseAmount?: number, amount?: number,
  *   taxAmount?: number, total?: number, methodLabel?: string, methodDetail?: string,
  *   authorizationId?: string, status?: string, method?: string, gateway?: string,
+ *   couponCode?: string | null, creditUsed?: number,
  *   chargedCurrency?: string, chargedAmountMinor?: number, fxRate?: number,
  *   billedName?: string, billedCompany?: string, billedAddress?: string,
  *   billedMobile?: string, billedEmail?: string, billedTaxId?: string
@@ -163,6 +164,19 @@ export function renderInvoicePdf(invoice) {
   add(10, 48, `${invoice.planLabel || 'Plan'} - ${cycleLabel(invoice.cycle)}`)
   add(10, 430, money(subtotal))
   y -= 16
+  const credit = Number(invoice.creditUsed) || 0
+  const net = Number(invoice.amount ?? subtotal) || 0
+  const discount = Math.round((subtotal - credit - net) * 100) / 100
+  if (discount > 0) {
+    add(10, 48, `Discount${invoice.couponCode ? ` ${invoice.couponCode}` : ''}`)
+    add(10, 430, `-${money(discount)}`)
+    y -= 16
+  }
+  if (credit > 0) {
+    add(10, 48, 'Unused days of your earlier plan')
+    add(10, 430, `-${money(credit)}`)
+    y -= 16
+  }
   add(10, 48, 'CGST 9%')
   add(10, 430, money(cgst))
   y -= 16

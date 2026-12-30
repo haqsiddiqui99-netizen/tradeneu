@@ -2,14 +2,9 @@ import './accountPage.css'
 import { defaultBacktestSlippage } from '../backtest/backtestChartUi'
 import { resolveAppPath } from '../appPaths'
 import {
-  cancelBillingSubscription,
   changeBillingCycle,
-  entitledPlanFromSubscription,
   fetchMyBilling,
-  keepBillingSubscription,
-  pauseBillingSubscription,
   recordCheckoutComplete,
-  resumeBillingSubscription,
   saveBillingAddress,
   type BillingAddress,
   type MyBilling,
@@ -642,13 +637,9 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
                     <i class="fa-regular fa-map" aria-hidden="true"></i>
                     <span><strong>Billing &amp; shipping address</strong><em>Update your contact details</em></span>
                   </button>
-                  <button type="button" role="menuitem" class="sx-acct-manage__item" data-sx-acct-manage-item="pause">
-                    <i class="fa-solid fa-pause" aria-hidden="true" data-sx-acct-manage-pause-ico></i>
-                    <span><strong data-sx-acct-manage-pause-title>Pause subscription</strong><em data-sx-acct-manage-pause-sub>Temporarily stop billing</em></span>
-                  </button>
                   <button type="button" role="menuitem" class="sx-acct-manage__item sx-acct-manage__item--danger" data-sx-acct-manage-item="cancel">
                     <i class="fa-regular fa-circle-xmark" aria-hidden="true"></i>
-                    <span><strong data-sx-acct-manage-cancel-title>Cancel subscription</strong><em data-sx-acct-manage-cancel-sub>End renewals at period end</em></span>
+                    <span><strong>Cancel subscription</strong><em>See when your plan ends</em></span>
                   </button>
                 </div>
               </div>
@@ -1070,7 +1061,6 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       if (kind === 'billing') openBillingCyclePanel()
       else if (kind === 'history') openHistoryPanel()
       else if (kind === 'address') openAddressPanel()
-      else if (kind === 'pause') openPausePanel()
       else if (kind === 'cancel') openCancelPanel()
     })
   })
@@ -1114,37 +1104,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     if (sub && isBillingCycle(sub.cycle)) applyCycle(sub.cycle)
     setPlanStat('cycle', sub ? CYCLE_LABELS[sub.cycle] : tier === 'free' ? '—' : 'Monthly')
     setPlanStat('renews', sub ? formatDate(sub.currentPeriodEnd) : '—')
-    setPlanStat('status', sub ? sub.status.charAt(0).toUpperCase() + sub.status.slice(1) : noSub)
-
-    // The Pause menu item doubles as Resume once a subscription is actually
-    // paused, so the entry point to get out of the state is the same one
-    // that got you into it.
-    const paused = sub?.status === 'paused'
-    const canceling = sub?.status === 'active' && sub.cancelAtPeriodEnd === true
-    const pauseTitle = q<HTMLElement>('[data-sx-acct-manage-pause-title]')
-    const pauseSub = q<HTMLElement>('[data-sx-acct-manage-pause-sub]')
-    const pauseIco = q<HTMLElement>('[data-sx-acct-manage-pause-ico]')
-    if (pauseTitle) pauseTitle.textContent = paused ? 'Resume subscription' : 'Pause subscription'
-    if (pauseSub) {
-      pauseSub.textContent = paused
-        ? sub?.resumeAt
-          ? `Billing restarts ${formatDate(sub.resumeAt)}`
-          : 'Billing is off until you resume'
-        : 'Temporarily stop billing'
-    }
-    if (pauseIco) pauseIco.className = paused ? 'fa-solid fa-play' : 'fa-solid fa-pause'
-    const cancelTitle = q<HTMLElement>('[data-sx-acct-manage-cancel-title]')
-    const cancelSub = q<HTMLElement>('[data-sx-acct-manage-cancel-sub]')
-    if (cancelTitle) cancelTitle.textContent = canceling ? 'Undo cancellation' : 'Cancel subscription'
-    if (cancelSub) {
-      cancelSub.textContent = canceling && sub ? `Access until ${formatDate(sub.currentPeriodEnd)}` : 'End renewals at period end'
-    }
-    if (sub?.status === 'active' && sub.cancelAtPeriodEnd) {
-      setPlanStat('status', `Ends ${formatDate(sub.currentPeriodEnd)}`)
-    } else if (sub?.status === 'paused') {
-      const until = sub.accessUntil && Date.now() < sub.accessUntil ? ` · until ${formatDate(sub.accessUntil)}` : ''
-      setPlanStat('status', `Paused${until}`)
-    }
+    setPlanStat('status', sub ? (sub.status === 'canceled' ? 'Ended' : 'Active') : noSub)
 
     if (!billingHost) return
 
@@ -1153,7 +1113,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
           <div><dt>Subscription</dt><dd>${escapeHtml(PLAN_NAMES[sub.plan])}</dd></div>
           <div><dt>Billing cycle</dt><dd>${CYCLE_LABELS[sub.cycle]}</dd></div>
           <div><dt>Monthly value</dt><dd>${escapeHtml(formatAmount(sub.mrr))}</dd></div>
-          <div><dt>${sub.cancelAtPeriodEnd ? 'Access until' : sub.status === 'paused' ? 'Paid through' : 'Next charge'}</dt><dd>${escapeHtml(formatDate(sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd))}</dd></div>
+          <div><dt>${sub.status === 'canceled' ? 'Ended' : 'Paid until'}</dt><dd>${escapeHtml(formatDate(sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd))}</dd></div>
         </dl>`
       : ''
 
@@ -1220,7 +1180,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     await loadBilling(true)
   }
 
-  /* ——— Manage Subscription panels: billing cycle, address, pause/resume,
+  /* ——— Manage Subscription panels: billing cycle, address,
      cancel. Each renders into the shared panel and wires its own controls
      right after, since innerHTML swaps discard any previous listeners. ——— */
   function upgradeHintPanel(title: string): string {
@@ -1247,8 +1207,8 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     const cycleRank = (c: BillingCycle) => (c === 'yearly' ? 2 : c === 'quarterly' ? 1 : 0)
     const hasUpgrade = others.some((c) => cycleRank(c) > cycleRank(sub.cycle))
     const lead = hasUpgrade
-      ? `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A longer cycle is charged today through checkout, the same way an upgrade is, and starts a fresh period. A shorter cycle switches today with no extra charge.`
-      : `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. Switching to a shorter cycle starts a fresh period today and is not charged.`
+      ? `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A longer cycle is paid today through checkout and added after the days you already paid for. A shorter cycle is used the next time you pay.`
+      : `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A shorter cycle is used the next time you pay. The days you already paid for do not change.`
     const html = `
       <p class="sx-acct-manage-panel__lead">${escapeHtml(lead)}</p>
       <div class="sx-acct-manage-panel__actions">
@@ -1347,17 +1307,6 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     })
   }
 
-  function applySubscriptionResult(result: { ok: true; subscription: NonNullable<MyBilling['subscription']> } | { ok: false }) {
-    if (!result.ok) return false
-    const next = entitledPlanFromSubscription(result.subscription)
-    opts.writeTier?.(next)
-    void refreshBilling().then(() => {
-      closeManagePanel()
-      opts.onTierChange?.(next)
-    })
-    return true
-  }
-
   function openHistoryPanel() {
     const rows = latestBilling?.transactions ?? []
     const html = rows.length
@@ -1386,66 +1335,6 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
     openManagePanel('Payment history', html)
   }
 
-  function openPausePanel() {
-    const sub = latestBilling?.subscription ?? null
-    if (sub?.status === 'paused') {
-      const accessLeft = sub.accessUntil && Date.now() < sub.accessUntil
-      const restart = sub.resumeAt ? ` Billing turns back on ${formatDate(sub.resumeAt)}.` : ' It stays paused until you resume.'
-      const html = `
-        <p class="sx-acct-manage-panel__lead">${escapeHtml(PLAN_NAMES[sub.plan])} is paused.${accessLeft ? ` You keep it until ${escapeHtml(formatDate(sub.accessUntil!))}, which is already paid.` : ' Billing is off, so the account is on Basic limits.'}${escapeHtml(restart)}</p>
-        <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-        <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-resume>Resume subscription</button>`
-      openManagePanel('Resume subscription', html)
-      const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-      managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-resume]')?.addEventListener('click', (e) => {
-        const btn = e.currentTarget as HTMLButtonElement
-        btn.disabled = true
-        if (msg) msg.textContent = 'Resuming…'
-        void resumeBillingSubscription().then((result) => {
-          if (!applySubscriptionResult(result)) {
-            btn.disabled = false
-            if (msg) msg.textContent = 'Could not resume. Try again.'
-          }
-        })
-      })
-      return
-    }
-    if (!sub || sub.status !== 'active') {
-      openManagePanel('Pause subscription', upgradeHintPanel('View plans'))
-      wirePanelScrollToPlans()
-      return
-    }
-    const until = formatDate(sub.currentPeriodEnd)
-    const html = `
-      <p class="sx-acct-manage-panel__lead">Pause ${escapeHtml(PLAN_NAMES[sub.plan])}. You keep it until ${escapeHtml(until)}, which is already paid. After that, billing stays off and the account moves to Basic limits.</p>
-      <div class="sx-acct-manage-panel__actions">
-        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="1">1 month</button>
-        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="2">2 months</button>
-        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="3">3 months</button>
-        <button type="button" class="sx-acct-btn" data-sx-acct-panel-pause="0">Until I resume</button>
-      </div>
-      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>`
-    openManagePanel('Pause subscription', html)
-    const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-    managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const months = Number(btn.getAttribute('data-sx-acct-panel-pause'))
-        managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((b) => {
-          b.disabled = true
-        })
-        if (msg) msg.textContent = 'Pausing…'
-        void pauseBillingSubscription(months > 0 ? months : null).then((result) => {
-          if (!applySubscriptionResult(result)) {
-            managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-pause]').forEach((b) => {
-              b.disabled = false
-            })
-            if (msg) msg.textContent = 'Could not pause. Try again.'
-          }
-        })
-      })
-    })
-  }
-
   function openCancelPanel() {
     const sub = latestBilling?.subscription ?? null
     if (sub?.status === 'canceled') {
@@ -1455,49 +1344,16 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
       )
       return
     }
-    if (sub?.status === 'active' && sub.cancelAtPeriodEnd) {
-      const html = `
-        <p class="sx-acct-manage-panel__lead">Renewal is off. You keep ${escapeHtml(PLAN_NAMES[sub.plan])} until ${escapeHtml(formatDate(sub.currentPeriodEnd))}, then the account moves to Basic.</p>
-        <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-        <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-keep>Keep my subscription</button>`
-      openManagePanel('Undo cancellation', html)
-      const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-      managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-keep]')?.addEventListener('click', (e) => {
-        const btn = e.currentTarget as HTMLButtonElement
-        btn.disabled = true
-        if (msg) msg.textContent = 'Restoring renewal…'
-        void keepBillingSubscription().then((result) => {
-          if (!applySubscriptionResult(result)) {
-            btn.disabled = false
-            if (msg) msg.textContent = 'Could not restore renewal. Try again.'
-          }
-        })
-      })
-      return
-    }
     if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) {
       openManagePanel('Cancel subscription', upgradeHintPanel('View plans'))
       wirePanelScrollToPlans()
       return
     }
     const ends = sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd
-    const html = `
-      <p class="sx-acct-manage-panel__lead">Cancel renewal for ${escapeHtml(PLAN_NAMES[sub.plan])}? You keep it until ${escapeHtml(formatDate(ends))}. After that it will not renew and the account moves to Basic.</p>
-      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-      <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-panel-cancel>Cancel renewal</button>`
-    openManagePanel('Cancel subscription', html)
-    const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-    managePanelBody?.querySelector<HTMLButtonElement>('[data-sx-acct-panel-cancel]')?.addEventListener('click', (e) => {
-      const btn = e.currentTarget as HTMLButtonElement
-      btn.disabled = true
-      if (msg) msg.textContent = 'Canceling renewal…'
-      void cancelBillingSubscription().then((result) => {
-        if (!applySubscriptionResult(result)) {
-          btn.disabled = false
-          if (msg) msg.textContent = 'Could not cancel. Try again.'
-        }
-      })
-    })
+    openManagePanel(
+      'Cancel subscription',
+      `<p class="sx-acct-manage-panel__lead">There is nothing to cancel. We never charge you automatically. You keep ${escapeHtml(PLAN_NAMES[sub.plan])} until ${escapeHtml(formatDate(ends))}, then the account moves to Basic unless you pay again.</p>`,
+    )
   }
 
   /* ——— Avatar ——— */

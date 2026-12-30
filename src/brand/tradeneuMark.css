@@ -23,7 +23,6 @@
 }
 
 /* Silver word only on dark surfaces. Light mode keeps a solid dark name. */
-.sx-billing-plan .sx-brand__word,
 .rw-chart-loading__brand .sx-brand__word,
 #sx-app-root[data-dashboard-theme='dark'] .sx-dash-bar__brand .sx-brand__word {
   background: linear-gradient(180deg, #ffffff 8%, #c5cad3 100%);

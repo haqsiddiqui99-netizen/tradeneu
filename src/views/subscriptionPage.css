@@ -1070,6 +1070,10 @@ body.sx-checkout-open {
   color: #5c6370;
 }
 
+.sx-checkout__totals-row[hidden] {
+  display: none;
+}
+
 .sx-checkout__totals-row strong {
   color: #111214;
   font-weight: 700;

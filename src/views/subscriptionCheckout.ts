@@ -1,7 +1,8 @@
-import { fetchGatewayInfo, formatInr, usdToInr, type GatewayInfo } from '../billing/billingApi'
+import { fetchGatewayInfo, fetchMyBilling, formatInr, usdToInr, type GatewayInfo } from '../billing/billingApi'
 import {
   addCheckoutBillingAddress,
   readLocalBillingAddresses,
+  syncBillingAddresses,
   useBillingAddress,
   type LocalBillingAddress,
 } from '../billing/localBillingAddress'
@@ -23,6 +24,8 @@ export type CheckoutOrder = {
   total: number
   couponCode: string | null
   discountPct: number
+  /** Taken off for unused Ultra days when moving to Premium. */
+  creditUsed: number
 }
 
 /** Demo GST / sales tax applied at checkout. */
@@ -98,10 +101,46 @@ export function calcTax(subtotal: number, rate = TAX_RATE): number {
   return Math.round(subtotal * rate * 100) / 100
 }
 
+/** Prices an order the way the server does (quotePlan in planCatalog.mjs). */
+export function priceOrder(
+  plan: CheckoutPlan,
+  cycle: CheckoutCycle,
+  credit = 0,
+  coupon: { code: string; pct: number } | null = null,
+): CheckoutOrder & { creditLeft: number } {
+  const cents = (value: number) => Math.round(value * 100) / 100
+  const baseAmount = baseCheckoutAmount(plan, cycle)
+  const discounted = applyDiscount(baseAmount, coupon?.pct ?? 0)
+  const available = plan === 'pro' ? Math.max(0, credit) : 0
+  const creditUsed = cents(Math.min(available, Math.max(0, discounted - 1)))
+  const amount = cents(discounted - creditUsed)
+  const taxAmount = calcTax(amount)
+  return {
+    plan,
+    cycle,
+    amount,
+    baseAmount,
+    taxAmount,
+    taxRate: TAX_RATE,
+    total: cents(amount + taxAmount),
+    couponCode: coupon?.code ?? null,
+    discountPct: coupon?.pct ?? 0,
+    creditUsed,
+    creditLeft: cents(available - creditUsed),
+  }
+}
+
 export function cycleLabel(cycle: CheckoutCycle): string {
   if (cycle === 'yearly') return 'Yearly'
   if (cycle === 'quarterly') return 'Quarterly'
   return 'Monthly'
+}
+
+export type CheckoutOpenOptions = {
+  /** Credit already on screen, so the first price shown here matches it. */
+  credit?: number
+  /** Skip the address step when a complete address is saved. It can still be changed. */
+  skipSavedAddress?: boolean
 }
 
 export type MountCheckoutOverlayOptions = {
@@ -119,15 +158,15 @@ export type MountCheckoutOverlayOptions = {
  */
 export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   el: HTMLElement
-  open: (plan: CheckoutPlan, cycle: CheckoutCycle) => void
+  open: (plan: CheckoutPlan, cycle: CheckoutCycle, openOpts?: CheckoutOpenOptions) => void
   close: () => void
   dispose: () => void
 } {
   let plan: CheckoutPlan = 'intermediate'
   let cycle: CheckoutCycle = 'monthly'
-  let baseAmount = 9
-  let discountPct = 0
-  let couponCode: string | null = null
+  let coupon: { code: string; pct: number } | null = null
+  let credit = 0
+  let openCount = 0
   let completed = false
   let addingAddress = false
   let selectedAddressId = ''
@@ -137,7 +176,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   el.hidden = true
   el.setAttribute('role', 'dialog')
   el.setAttribute('aria-modal', 'true')
-  el.setAttribute('aria-label', 'Upgrade checkout')
+  el.setAttribute('aria-label', 'Checkout')
   el.innerHTML = `
     <div class="sx-checkout__backdrop" data-sx-checkout-close></div>
     <div class="sx-checkout__shell" data-sx-checkout-shell>
@@ -222,6 +261,14 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
                   <span>Amount</span>
                   <strong data-sx-checkout-subtotal>$19.00</strong>
                 </div>
+                <div class="sx-checkout__totals-row" data-sx-checkout-coupon-row hidden>
+                  <span>Coupon</span>
+                  <strong data-sx-checkout-coupon-off></strong>
+                </div>
+                <div class="sx-checkout__totals-row" data-sx-checkout-credit-row hidden>
+                  <span>Unused Ultra days</span>
+                  <strong data-sx-checkout-credit></strong>
+                </div>
                 <div class="sx-checkout__totals-row">
                   <span>GST ${(TAX_RATE * 100).toFixed(0)}%</span>
                   <strong data-sx-checkout-tax>$3.42</strong>
@@ -254,10 +301,10 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
 
       <div class="sx-checkout__done" data-sx-checkout-view="done" hidden>
         <div class="sx-checkout__done-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></div>
-        <h2 class="sx-checkout__done-title">Upgrade complete</h2>
+        <h2 class="sx-checkout__done-title">Payment complete</h2>
         <p class="sx-checkout__done-plan" data-sx-checkout-done-plan>Tradeneu Premium Plan is active</p>
         <p class="sx-checkout__done-msg">Your backtesting workspace now includes this plan’s limits and tools.</p>
-        <button type="button" class="sx-checkout__cta" data-sx-checkout-finish>Back to plans</button>
+        <button type="button" class="sx-checkout__cta" data-sx-checkout-finish>Done</button>
       </div>
     </div>
   `
@@ -282,6 +329,10 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   const orderLine = el.querySelector('[data-sx-checkout-order-line]')!
   const subtotalEl = el.querySelector('[data-sx-checkout-subtotal]')!
   const taxEl = el.querySelector('[data-sx-checkout-tax]')!
+  const couponRow = el.querySelector<HTMLElement>('[data-sx-checkout-coupon-row]')!
+  const couponOffEl = el.querySelector('[data-sx-checkout-coupon-off]')!
+  const creditRow = el.querySelector<HTMLElement>('[data-sx-checkout-credit-row]')!
+  const creditEl = el.querySelector('[data-sx-checkout-credit]')!
   const totalEl = el.querySelector('[data-sx-checkout-total]')!
   const couponInput = el.querySelector<HTMLInputElement>('[data-sx-checkout-coupon]')!
   const couponMsg = el.querySelector('[data-sx-checkout-coupon-msg]')!
@@ -321,26 +372,20 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     }
   }
 
-  function currentAmount(): number {
-    return applyDiscount(baseAmount, discountPct)
-  }
-
-  function currentTax(): number {
-    return calcTax(currentAmount())
-  }
-
   function currentTotal(): number {
-    return Math.round((currentAmount() + currentTax()) * 100) / 100
+    return buildOrder().total
   }
 
   function refreshAmounts() {
-    const subtotal = currentAmount()
-    const tax = currentTax()
-    const total = currentTotal()
-    const subMoney = formatMoney(subtotal)
-    const taxMoney = formatMoney(tax)
-    const totalMoney = formatMoney(total)
-    subtotalEl.textContent = subMoney
+    const order = buildOrder()
+    const taxMoney = formatMoney(order.taxAmount)
+    const totalMoney = formatMoney(order.total)
+    subtotalEl.textContent = formatMoney(order.baseAmount)
+    const couponOff = order.baseAmount - order.creditUsed - order.amount
+    couponRow.hidden = couponOff < 0.005
+    couponOffEl.textContent = `-${formatMoney(couponOff)}`
+    creditRow.hidden = order.creditUsed <= 0
+    creditEl.textContent = `-${formatMoney(order.creditUsed)}`
     taxEl.textContent = taxMoney
     totalEl.textContent = totalMoney
     ctaLabel.textContent = `Pay ${totalMoney}`
@@ -370,12 +415,12 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     stepsEl.hidden = true
   }
 
-  function open(nextPlan: CheckoutPlan, nextCycle: CheckoutCycle) {
+  function open(nextPlan: CheckoutPlan, nextCycle: CheckoutCycle, openOpts: CheckoutOpenOptions = {}) {
+    const visit = ++openCount
     plan = nextPlan
     cycle = nextCycle
-    baseAmount = baseCheckoutAmount(plan, cycle)
-    discountPct = 0
-    couponCode = null
+    coupon = null
+    credit = openOpts.credit ?? 0
     completed = false
     couponInput.value = ''
     couponMsg.textContent = ''
@@ -396,13 +441,29 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
     showAddressStep()
     donePlan.textContent = `${planFullLabel(plan)} is active`
     refreshAmounts()
+    // The account knows the unused days and the saved addresses, also on a new device.
+    void fetchMyBilling().then((billing) => {
+      if (!billing || el.hidden || visit !== openCount) return
+      credit = billing.upgradeCredit
+      const hadNone = savedAddresses().length === 0
+      syncBillingAddresses(checkoutEmail(), billing)
+      if (hadNone && !addressPane.hidden && !readFormAddress().name && !readFormAddress().line1) showAddressStep()
+      refreshAmounts()
+    })
     // Learn whether Razorpay is live before Pay opens its window.
     void fetchGatewayInfo().then((info) => {
       gateway = info
       applyGateway()
     })
     showPay()
-    showStep('address')
+    const ready = openOpts.skipSavedAddress ? savedAddresses()[0] : undefined
+    if (ready && ready.line1 && ready.city && ready.postalCode) {
+      selectedAddressId = ready.id
+      recapEl.textContent = addressPreview(ready)
+      showStep('payment')
+    } else {
+      showStep('address')
+    }
     syncTheme()
     syncFootInset()
     payScroll.scrollTop = 0
@@ -426,19 +487,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   }
 
   function buildOrder(): CheckoutOrder {
-    const amount = currentAmount()
-    const taxAmount = currentTax()
-    return {
-      plan,
-      cycle,
-      amount,
-      baseAmount,
-      taxAmount,
-      taxRate: TAX_RATE,
-      total: Math.round((amount + taxAmount) * 100) / 100,
-      couponCode,
-      discountPct,
-    }
+    return priceOrder(plan, cycle, credit, coupon)
   }
 
   let submitting = false
@@ -476,8 +525,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
   function applyCoupon() {
     const resolved = resolveCoupon(couponInput.value)
     if (!resolved) {
-      discountPct = 0
-      couponCode = null
+      coupon = null
       couponMsg.textContent = couponInput.value.trim()
         ? 'Invalid coupon code.'
         : 'Enter a code to apply a discount.'
@@ -486,8 +534,7 @@ export function createCheckoutOverlay(opts: MountCheckoutOverlayOptions): {
       refreshAmounts()
       return
     }
-    discountPct = resolved.pct
-    couponCode = resolved.code
+    coupon = resolved
     couponMsg.textContent = `${resolved.pct}% off · ${resolved.code}`
     couponMsg.classList.remove('is-error')
     couponMsg.classList.add('is-ok')

@@ -3,12 +3,15 @@ import {
   cancelSubscription,
   changeSubscriptionCycle,
   keepSubscription,
+  paidCoverage,
   pauseSubscription,
   readBillingForEmail,
   readTransactionForEmail,
   recordCheckout,
   resumeSubscription,
   saveBillingAddress,
+  saveBillingAddresses,
+  upgradeCredit,
 } from './billingStore.mjs'
 import { invoiceNumberFor, renderInvoicePdf } from './invoicePdf.mjs'
 import { planLabel, quotePlan } from './planCatalog.mjs'
@@ -71,6 +74,7 @@ async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedE
     couponCode: notes.coupon ? String(notes.coupon) : null,
     amountPaise: Number(payment.amount),
     fxRate: Number(notes.fxRate) || 0,
+    credit: { used: Number(notes.creditUsed) || 0, left: Number(notes.creditLeft) || 0 },
   }
   if (!pending.email) return { ok: false, error: 'unknown_order' }
   if (expectedEmail && pending.email !== String(expectedEmail).trim().toLowerCase()) {
@@ -97,6 +101,7 @@ async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedE
     methodDetail: described.detail,
     authorizationId: paymentId,
     idempotencyKey: `rzp:${paymentId}`,
+    credit: pending.credit ?? { used: 0, left: 0 },
     gateway: {
       provider: 'razorpay',
       orderId,
@@ -111,6 +116,11 @@ async function settleRazorpayPayment(cfg, dataDir, orderId, paymentId, expectedE
 }
 
 export function mountBillingRoutes(app, { dataDir }) {
+  /** Premium is already paid for, so buying Ultra now would only take features away. */
+  function isDowngrade(email, plan) {
+    return plan === 'intermediate' && paidCoverage(dataDir, email)?.plan === 'pro'
+  }
+
   function requireEmail(req, res) {
     const session = readSessionFromRequest(req)
     if (!session?.email) {
@@ -136,6 +146,10 @@ export function mountBillingRoutes(app, { dataDir }) {
       return
     }
     const body = req.body ?? {}
+    if (isDowngrade(email, body.plan)) {
+      res.status(409).json({ ok: false, error: 'premium_still_active' })
+      return
+    }
     const captured = capturePayment({ method: body.method, instrument: body.instrument })
     if (!captured.ok) {
       res.status(400).json(captured)
@@ -188,9 +202,18 @@ export function mountBillingRoutes(app, { dataDir }) {
     const body = req.body ?? {}
     const plan = String(body.plan || '')
     const cycle = String(body.cycle || '')
-    const quote = quotePlan(plan, cycle, body.couponCode)
+    if (isDowngrade(email, plan)) {
+      res.status(409).json({ ok: false, error: 'premium_still_active' })
+      return
+    }
+    const quote = quotePlan(plan, cycle, body.couponCode, plan === 'pro' ? upgradeCredit(dataDir, email) : 0)
     if (!quote) {
       res.status(400).json({ ok: false, error: 'invalid_plan' })
+      return
+    }
+    // Never charge a price other than the one on screen.
+    if (body.expectedTotal !== undefined && Math.abs(Number(body.expectedTotal) - quote.total) > 0.005) {
+      res.status(409).json({ ok: false, error: 'price_changed' })
       return
     }
     const fx = await getUsdInrRate()
@@ -214,6 +237,8 @@ export function mountBillingRoutes(app, { dataDir }) {
           coupon: quote.couponCode || '',
           usdTotal: String(quote.total),
           fxRate: String(fx.rate),
+          creditUsed: String(quote.creditUsed),
+          creditLeft: String(quote.creditLeft),
         },
       })
       savePendingOrder(dataDir, order.id, {
@@ -224,6 +249,7 @@ export function mountBillingRoutes(app, { dataDir }) {
         usdTotal: quote.total,
         amountPaise,
         fxRate: fx.rate,
+        credit: { used: quote.creditUsed, left: quote.creditLeft },
       })
       res.json({
         ok: true,
@@ -315,6 +341,7 @@ export function mountBillingRoutes(app, { dataDir }) {
     }
     const billing = readBillingForEmail(dataDir, email)
     const address = billing.address
+    const details = billing.addresses?.[0]
     const billedAddress = [address?.line1, address?.line2, address?.city, address?.region, address?.postalCode, address?.country]
       .map((part) => String(part || '').trim())
       .filter(Boolean)
@@ -324,7 +351,10 @@ export function mountBillingRoutes(app, { dataDir }) {
       planLabel: planLabel(tx.plan),
       billedName: address?.fullName || '',
       billedAddress,
-      billedEmail: email,
+      billedCompany: details?.company || '',
+      billedMobile: details?.mobile || '',
+      billedTaxId: details?.taxId || '',
+      billedEmail: details?.email || email,
     })
     const filename = `${invoiceNumberFor(tx)}.pdf`
     res.setHeader('Content-Type', 'application/pdf')
@@ -391,6 +421,18 @@ export function mountBillingRoutes(app, { dataDir }) {
     const email = requireEmail(req, res)
     if (!email) return
     const result = cancelSubscription(dataDir, email)
+    if (!result.ok) {
+      res.status(400).json(result)
+      return
+    }
+    res.json(result)
+  })
+
+  app.post('/api/billing/addresses', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const email = requireEmail(req, res)
+    if (!email) return
+    const result = saveBillingAddresses(dataDir, email, req.body?.addresses)
     if (!result.ok) {
       res.status(400).json(result)
       return

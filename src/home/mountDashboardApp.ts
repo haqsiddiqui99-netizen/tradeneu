@@ -1797,7 +1797,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       // "Manage plan" should land on the same Subscription tab the top-bar
       // Upgrade button opens, not a separate plans modal.
       onOpenSubscription: () => navigate({ view: 'settings', tab: 'subscription' }),
-      onPaid: (tier) => writeAccountTier(tier),
+      onTierChange: (tier) => writeAccountTier(tier),
     })
   }
 

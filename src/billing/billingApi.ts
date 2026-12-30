@@ -1,3 +1,4 @@
+import type { LocalBillingAddress } from './localBillingAddress'
 import type { CheckoutOrder, CheckoutPaymentMethod } from '../views/subscriptionCheckout'
 import { openRazorpayCheckout, type RazorpayOrderInfo } from './razorpayCheckout'
 
@@ -80,6 +81,10 @@ export type MyBilling = {
   subscription: BillingSubscription | null
   transactions: BillingTransaction[]
   address: BillingAddress | null
+  /** Addresses saved to the account, invoice address first. Null when none were ever saved. */
+  addresses: LocalBillingAddress[] | null
+  /** What the unused Ultra days take off a Premium payment, before tax. */
+  upgradeCredit: number
 }
 
 type ActionResult<T extends object = object> = { ok: true } & T | { ok: false; error: string }
@@ -106,6 +111,7 @@ export async function fetchMyBilling(): Promise<MyBilling | null> {
     const res = await fetch('/api/billing/me', {
       credentials: 'include',
       headers: { Accept: 'application/json' },
+      cache: 'no-store',
     })
     if (!res.ok) return null
     const body = (await res.json()) as { ok?: boolean } & Partial<MyBilling>
@@ -114,6 +120,8 @@ export async function fetchMyBilling(): Promise<MyBilling | null> {
       subscription: body.subscription ?? null,
       transactions: Array.isArray(body.transactions) ? body.transactions : [],
       address: body.address ?? null,
+      addresses: Array.isArray(body.addresses) ? body.addresses : null,
+      upgradeCredit: Number(body.upgradeCredit) || 0,
     }
   } catch {
     return null
@@ -127,6 +135,7 @@ function checkoutErrorMessage(error: string): string {
   }
   if (error === 'not_authenticated') return 'Your session expired. Sign in again to upgrade.'
   if (error === 'network_error') return 'Network problem — you have not been charged. Please try again.'
+  if (error === 'premium_still_active') return PREMIUM_ACTIVE
   if (error === 'card_expired') return 'This card is expired. You have not been charged.'
   if (error === 'invalid_card') return 'Check the card number, expiry, and name. You have not been charged.'
   if (error === 'invalid_upi') return 'Enter a UPI ID such as name@upi. You have not been charged.'
@@ -195,11 +204,15 @@ export function formatInr(amount: number): string {
   return `\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+const PREMIUM_ACTIVE = 'Your Premium plan is still running. You can choose Ultra when it ends. You have not been charged.'
+
 function gatewayErrorMessage(error: string): string {
   if (error === 'not_authenticated') return 'Your session expired. Sign in again to upgrade.'
   if (error === 'network_error') return 'Network problem. You have not been charged. Please try again.'
   if (error === 'fx_unavailable') return 'Could not fetch the USD to INR rate. You have not been charged. Please try again shortly.'
   if (error === 'gateway_unavailable') return 'Online payments are not available right now. You have not been charged.'
+  if (error === 'price_changed') return 'The price has changed. Close this window and open it again to see the new price. You have not been charged.'
+  if (error === 'premium_still_active') return PREMIUM_ACTIVE
   return 'Could not start the payment. You have not been charged.'
 }
 
@@ -214,6 +227,7 @@ export async function payWithRazorpay(
     plan: order.plan,
     cycle: order.cycle,
     couponCode: order.couponCode,
+    expectedTotal: order.total,
   })
   if (!created.ok) return { error: gatewayErrorMessage(created.error), transaction: null }
 
@@ -299,31 +313,18 @@ export async function syncAccountTierFromServer(): Promise<AccountTierValue | nu
   }
 }
 
-/** Switches an active paid subscription's billing cycle, starting a fresh period from now. */
+/** Picks a shorter cycle for the next payment. The paid time does not move. */
 export async function changeBillingCycle(
   cycle: BillingCycle,
 ): Promise<ActionResult<{ subscription: BillingSubscription }>> {
   return postBillingAction('/api/billing/change-cycle', { cycle })
 }
 
-/** `months` is 1, 2 or 3 for an automatic resume, or null to pause until resumed by hand. */
-export async function pauseBillingSubscription(
-  months: number | null,
-): Promise<ActionResult<{ subscription: BillingSubscription }>> {
-  return postBillingAction('/api/billing/pause', { months })
-}
-
-export async function resumeBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
-  return postBillingAction('/api/billing/resume')
-}
-
-export async function cancelBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
-  return postBillingAction('/api/billing/cancel')
-}
-
-/** Undoes an end-of-period cancellation so the plan renews again. */
-export async function keepBillingSubscription(): Promise<ActionResult<{ subscription: BillingSubscription }>> {
-  return postBillingAction('/api/billing/keep')
+/** Replaces the addresses saved to the account. The first one is printed on invoices. */
+export async function saveBillingAddresses(
+  addresses: LocalBillingAddress[],
+): Promise<ActionResult<{ addresses: LocalBillingAddress[] }>> {
+  return postBillingAction('/api/billing/addresses', { addresses })
 }
 
 export async function saveBillingAddress(

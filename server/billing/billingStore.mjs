@@ -1,7 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { BILLING_CYCLES, PAID_PLANS, planLabel, planMrr, periodEndMs, quotePlan } from './planCatalog.mjs'
+import { BILLING_CYCLES, PAID_PLANS, cycleDays, planLabel, planMrr, quotePlan } from './planCatalog.mjs'
 
 const BILLING_DIR = 'billing'
 const SUBSCRIPTIONS_FILE = 'subscriptions.json'
@@ -109,38 +109,42 @@ export function readTransactions(dataDir, opts = {}) {
 const DAY_MS = 86_400_000
 const PAUSE_MONTH_DAYS = 30
 
+/** When the time already paid for runs out. 0 when the record has no end date. */
+function paidUntilOf(sub) {
+  if (!sub) return 0
+  if (sub.status === 'paused' && Number(sub.accessUntil || 0) > 0) return Number(sub.accessUntil)
+  return Number(sub.currentPeriodEnd || 0)
+}
+
 /**
- * Applies scheduled changes that are due: a cancel takes effect when the paid
- * period ends, and a pause with a resume date becomes active again on that date.
- * Persists only when something actually changed.
+ * The subscription as it stands at `now`. Every payment is a one-time charge, so a plan
+ * ends when its paid time ends, whether or not the trader asked to cancel. Nothing turns
+ * it back on except another payment.
+ * @param {object | null} sub @param {number} now
+ */
+export function currentSubscription(sub, now = Date.now()) {
+  if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) return sub ?? null
+  const until = paidUntilOf(sub)
+  if (!until || now < until) return sub
+  return {
+    ...sub,
+    status: 'canceled',
+    canceledAt: until,
+    cancelAtPeriodEnd: false,
+    pausedAt: null,
+    resumeAt: null,
+    accessUntil: null,
+    updatedAt: now,
+  }
+}
+
+/**
+ * Applies an ending that is due and stores it. Persists only when something changed.
  * @param {string} dataDir @param {string} key @param {object | null} sub
  */
 function settleSubscription(dataDir, key, sub) {
   if (!sub) return null
-  const now = Date.now()
-  let next = sub
-  if (next.status === 'active' && next.cancelAtPeriodEnd && now >= Number(next.currentPeriodEnd || 0)) {
-    next = {
-      ...next,
-      status: 'canceled',
-      canceledAt: next.currentPeriodEnd,
-      cancelAtPeriodEnd: false,
-      updatedAt: now,
-    }
-  }
-  if (next.status === 'paused' && next.resumeAt && now >= Number(next.resumeAt)) {
-    next = {
-      ...next,
-      status: 'active',
-      pausedAt: null,
-      resumeAt: null,
-      accessUntil: null,
-      cancelAtPeriodEnd: false,
-      cancelRequestedAt: null,
-      currentPeriodEnd: periodEndMs(next.cycle, now),
-      updatedAt: now,
-    }
-  }
+  const next = currentSubscription(sub)
   if (next !== sub) {
     const subs = readSubscriptionsMap(dataDir)
     subs[key] = next
@@ -149,28 +153,76 @@ function settleSubscription(dataDir, key, sub) {
   return next
 }
 
+/** Plan and end date of the time already paid for, or null when nothing is running. */
+export function paidCoverage(dataDir, email, now = Date.now()) {
+  const key = String(email || '').trim().toLowerCase()
+  const sub = currentSubscription(readSubscriptionsMap(dataDir)[key] ?? null, now)
+  if (!sub || !PAID_PLANS.has(sub.plan)) return null
+  if (sub.status !== 'active' && sub.status !== 'paused') return null
+  const until = paidUntilOf(sub)
+  return until > now ? { plan: sub.plan, until } : null
+}
+
+/** Every payment of one account, newest first. Reads the whole file, unlike readTransactions. */
+function readPaymentsForEmail(dataDir, key) {
+  const filePath = transactionsPath(dataDir)
+  if (!fs.existsSync(filePath)) return []
+  const rows = []
+  for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const row = JSON.parse(line)
+      if (row?.status === 'paid' && String(row.email || '').trim().toLowerCase() === key) rows.push(row)
+    } catch {
+      /* skip */
+    }
+  }
+  return rows.reverse()
+}
+
+/**
+ * What the unused days of Ultra (today included, as the page counts them) are worth towards Premium, before tax. The newest
+ * payments cover the last days, so they are walked backwards at the price paid for each.
+ * @param {string} dataDir @param {string} email
+ */
+export function upgradeCredit(dataDir, email, now = Date.now()) {
+  const key = String(email || '').trim().toLowerCase()
+  const covered = paidCoverage(dataDir, key, now)
+  if (covered?.plan !== 'intermediate') return 0
+  let days = Math.ceil((covered.until - now) / DAY_MS)
+  let credit = 0
+  for (const tx of readPaymentsForEmail(dataDir, key)) {
+    if (days <= 0) break
+    if (tx.plan !== 'intermediate') continue
+    const span = cycleDays(tx.cycle)
+    const take = Math.min(days, span)
+    credit += ((Number(tx.amount) || 0) * take) / span
+    days -= take
+  }
+  return Math.floor(credit * 100) / 100
+}
+
 /** @param {string} dataDir @param {string} email */
 export function readBillingForEmail(dataDir, email) {
   const key = String(email || '')
     .trim()
     .toLowerCase()
-  if (!key) return { subscription: null, transactions: [], address: null }
+  if (!key) return { subscription: null, transactions: [], address: null, addresses: null, upgradeCredit: 0 }
 
   const subscription = settleSubscription(dataDir, key, readSubscriptionsMap(dataDir)[key] ?? null)
   const transactions = readTransactions(dataDir, { limit: 200 }).filter(
     (row) => String(row?.email || '').trim().toLowerCase() === key,
   )
-  const address = readAddressesMap(dataDir)[key] ?? null
-  return { subscription, transactions, address }
+  const { address, addresses } = readBillingAddresses(dataDir, key)
+  return { subscription, transactions, address, addresses, upgradeCredit: upgradeCredit(dataDir, key) }
 }
 
 /** Longer prepaid cycles are charged through checkout, not this free switch. */
 const CYCLE_RANK = { monthly: 0, quarterly: 1, yearly: 2 }
 
 /**
- * Switches an existing paid subscription to a shorter billing cycle. Starts
- * a fresh period from now rather than prorating. A longer cycle (monthly to
- * quarterly or yearly, quarterly to yearly) is refused so it has to be paid.
+ * Picks a shorter billing cycle for the next payment. The time already paid for does not
+ * move. A longer cycle is refused so it has to be paid.
  * @param {string} dataDir @param {string} email @param {string} cycle
  */
 export function changeSubscriptionCycle(dataDir, email, cycle) {
@@ -189,7 +241,6 @@ export function changeSubscriptionCycle(dataDir, email, cycle) {
     ...sub,
     cycle,
     mrr: planMrr(sub.plan, cycle),
-    currentPeriodEnd: periodEndMs(cycle, now),
     cancelAtPeriodEnd: false,
     cancelRequestedAt: null,
     updatedAt: now,
@@ -199,10 +250,8 @@ export function changeSubscriptionCycle(dataDir, email, cycle) {
 }
 
 /**
- * Stops renewal. The time already paid for stays available until the period
- * ends (`accessUntil`); after that the plan is paused. `months` is 1, 2 or 3
- * to resume automatically that long after access ends, or null to stay paused
- * until the trader resumes by hand.
+ * Marks the plan as paused. The time already paid for stays available (`accessUntil`) and
+ * the plan ends after it. The app no longer offers this; it stays for older open pages.
  * @param {string} dataDir @param {string} email @param {number | null} months
  */
 export function pauseSubscription(dataDir, email, months = null) {
@@ -245,16 +294,14 @@ export function resumeSubscription(dataDir, email) {
   if (sub.status !== 'paused') return { ok: false, error: 'not_paused' }
 
   const now = Date.now()
-  // Resuming before the paid period runs out keeps that period. Resuming
-  // afterwards starts a fresh one — this billing store does not charge here.
-  const stillPaid = Number(sub.accessUntil || 0) > now
+  // Still paused means the paid time is still running: once it is over the plan has ended.
   subs[key] = {
     ...sub,
     status: 'active',
     pausedAt: null,
     resumeAt: null,
     accessUntil: null,
-    currentPeriodEnd: stillPaid ? sub.currentPeriodEnd : periodEndMs(sub.cycle, now),
+    currentPeriodEnd: paidUntilOf(sub),
     updatedAt: now,
   }
   writeSubscriptionsMap(dataDir, subs)
@@ -342,10 +389,70 @@ export function saveBillingAddress(dataDir, email, address) {
     return { ok: false, error: 'incomplete_address' }
   }
 
-  const addresses = readAddressesMap(dataDir)
-  addresses[key] = clean
-  writeAddressesMap(dataDir, addresses)
+  const map = readAddressesMap(dataDir)
+  const list = readBillingAddresses(dataDir, key).addresses ?? []
+  const { updatedAt: _at, ...parts } = clean
+  const first = cleanBillingAddress({ ...list[0], ...parts, name: clean.fullName, address: '' }, 0)
+  map[key] = { ...clean, list: [first, ...list.slice(1)] }
+  writeAddressesMap(dataDir, map)
   return { ok: true, address: clean }
+}
+
+const MAX_ADDRESSES = 10
+
+function cleanBillingAddress(raw, index) {
+  const text = (value, max) => String(value ?? '').trim().slice(0, max)
+  return {
+    id: text(raw?.id, 60) || `addr_${Date.now().toString(36)}_${index}`,
+    name: text(raw?.name, 80),
+    company: text(raw?.company, 100),
+    email: text(raw?.email, 120),
+    mobile: text(raw?.mobile, 20),
+    address: text(raw?.address, 700),
+    taxId: text(raw?.taxId, 40),
+    line1: text(raw?.line1, 160),
+    line2: text(raw?.line2, 160),
+    city: text(raw?.city, 100),
+    region: text(raw?.region, 100),
+    postalCode: text(raw?.postalCode, 20),
+    country: text(raw?.country, 100),
+  }
+}
+
+/** `addresses` is null until the account has saved any, so the browser knows to send its own. */
+function readBillingAddresses(dataDir, key) {
+  const row = readAddressesMap(dataDir)[key] ?? null
+  if (!row) return { address: null, addresses: null }
+  const { list, ...address } = row
+  if (Array.isArray(list)) return { address: address.fullName ? address : null, addresses: list }
+  return { address, addresses: [cleanBillingAddress({ ...address, id: 'addr_account', name: address.fullName }, 0)] }
+}
+
+/**
+ * Replaces the billing addresses of an account. The first one is printed on invoices.
+ * @param {string} dataDir @param {string} email @param {unknown} rows
+ */
+export function saveBillingAddresses(dataDir, email, rows) {
+  const key = String(email || '').trim().toLowerCase()
+  if (!key) return { ok: false, error: 'missing_email' }
+  if (!Array.isArray(rows) || rows.length > MAX_ADDRESSES) return { ok: false, error: 'invalid_addresses' }
+  const list = rows.map(cleanBillingAddress)
+  if (list.some((row) => !row.name)) return { ok: false, error: 'incomplete_address' }
+  const first = list[0]
+  const map = readAddressesMap(dataDir)
+  map[key] = {
+    fullName: first?.name ?? '',
+    line1: first?.line1 ?? '',
+    line2: first?.line2 ?? '',
+    city: first?.city ?? '',
+    region: first?.region ?? '',
+    postalCode: first?.postalCode ?? '',
+    country: first?.country ?? '',
+    updatedAt: Date.now(),
+    list,
+  }
+  writeAddressesMap(dataDir, map)
+  return { ok: true, addresses: list }
 }
 
 const IDEMPOTENCY_FILE = 'idempotency.json'
@@ -378,7 +485,7 @@ export function readTransactionForEmail(dataDir, email, id) {
 /**
  * @param {string} dataDir
  * @param {string} email
- * @param {{ plan: string, cycle: string, couponCode?: string|null, method?: string, authorizationId?: string, methodDetail?: string, idempotencyKey?: string, gateway?: { provider: string, orderId: string, paymentId: string, currency: string, amountMinor: number, fxRate: number } }} order
+ * @param {{ plan: string, cycle: string, couponCode?: string|null, method?: string, authorizationId?: string, methodDetail?: string, idempotencyKey?: string, credit?: { used: number, left: number }, gateway?: { provider: string, orderId: string, paymentId: string, currency: string, amountMinor: number, fxRate: number } }} order
  */
 export function recordCheckout(dataDir, email, order) {
   const key = String(email || '')
@@ -391,8 +498,7 @@ export function recordCheckout(dataDir, email, order) {
   if (!PAID_PLANS.has(plan)) return { ok: false, error: 'invalid_plan' }
   if (!BILLING_CYCLES.has(cycle)) return { ok: false, error: 'invalid_cycle' }
 
-  const quote = quotePlan(plan, cycle, order.couponCode)
-  if (!quote) return { ok: false, error: 'invalid_plan' }
+  if (!quotePlan(plan, cycle, order.couponCode)) return { ok: false, error: 'invalid_plan' }
 
   const idempotencyKey = String(order.idempotencyKey || '').trim().slice(0, 80)
   if (idempotencyKey) {
@@ -423,6 +529,21 @@ export function recordCheckout(dataDir, email, order) {
     return { ok: true, subscription: readSubscriptionsMap(dataDir)[key] ?? null, transaction: recent, replayed: true }
   }
 
+  // The credit is locked when the order is priced. If it has been spent or used up since,
+  // the payment buys the part of the period it really covers.
+  const creditNow = plan === 'pro' ? upgradeCredit(dataDir, key, now) : 0
+  const locked = order.credit ? Math.max(0, (Number(order.credit.used) || 0) + (Number(order.credit.left) || 0)) : creditNow
+  const quote = quotePlan(plan, cycle, order.couponCode, locked)
+  const stillGood = locked > 0 && creditNow + 1 >= locked
+  const usable = stillGood ? quote.creditUsed : Math.min(quote.creditUsed, creditNow)
+  const share = (quote.amount + usable) / (quote.amount + quote.creditUsed)
+  const extraDays = stillGood ? (quote.creditLeft / quote.baseAmount) * cycleDays(cycle) : 0
+
+  // Paying early adds to the time already paid for. Moving up to Premium starts now.
+  const covered = paidCoverage(dataDir, key, now)
+  const periodStart = covered && !(covered.plan === 'intermediate' && plan === 'pro') ? covered.until : now
+  const periodEnd = Math.round(periodStart + (cycleDays(cycle) * share + extraDays) * DAY_MS)
+
   const mrr = planMrr(plan, cycle)
   const subs = readSubscriptionsMap(dataDir)
   subs[key] = {
@@ -432,7 +553,7 @@ export function recordCheckout(dataDir, email, order) {
     status: 'active',
     mrr,
     startedAt: subs[key]?.startedAt ?? now,
-    currentPeriodEnd: periodEndMs(cycle, now),
+    currentPeriodEnd: periodEnd,
     updatedAt: now,
   }
   writeSubscriptionsMap(dataDir, subs)
@@ -450,6 +571,9 @@ export function recordCheckout(dataDir, email, order) {
     total: quote.total,
     couponCode: quote.couponCode,
     discountPct: quote.discountPct,
+    creditUsed: quote.creditUsed,
+    periodStart,
+    periodEnd,
     method: order.method || 'card',
     methodDetail: String(order.methodDetail || '').slice(0, 80),
     authorizationId: String(order.authorizationId || ''),
@@ -520,9 +644,11 @@ export function summarizeGrowth(users) {
  * @param {Array<{ email: string, name?: string, createdAt?: number|null, lastLoginAt?: number|null, provider?: string }>} users
  */
 export function summarizeRevenue(dataDir, users) {
-  const subs = readSubscriptionsMap(dataDir)
-  const transactions = readTransactions(dataDir, { limit: 500 })
   const now = Date.now()
+  const subs = Object.fromEntries(
+    Object.entries(readSubscriptionsMap(dataDir)).map(([key, sub]) => [key, currentSubscription(sub, now)]),
+  )
+  const transactions = readTransactions(dataDir, { limit: 500 })
   const d30 = now - 30 * 86_400_000
 
   const byPlan = { free: 0, intermediate: 0, pro: 0 }
