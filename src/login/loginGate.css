@@ -10,8 +10,8 @@
   z-index: 200;
   display: grid;
   grid-template-columns: minmax(0, 1.32fr) minmax(440px, 1fr);
-  grid-template-rows: minmax(100%, auto);
-  overflow: auto;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
   background: var(--desk-bg);
   color: var(--hb-ink);
   color-scheme: light;
@@ -60,9 +60,11 @@
   --hb-blue: #8d9dff;
   display: flex;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  gap: 28px;
-  padding: 36px 48px 40px;
+  gap: clamp(12px, 3vh, 28px);
+  overflow: hidden auto;
+  padding: clamp(16px, 4vh, 36px) 48px clamp(16px, 4vh, 36px);
   border-right: 1px solid var(--lg-stage-line);
   background: var(--lg-stage);
   color: #fff;
@@ -70,7 +72,7 @@
 
 .sx-login__say h2 {
   max-width: 15ch;
-  font-size: clamp(32px, 3.9vw, 56px);
+  font-size: clamp(30px, min(3.9vw, 7.4vh), 56px);
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.06;
@@ -94,6 +96,9 @@
 }
 
 .sx-login__pic {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
   margin: 0 -48px;
   border-top: 1px solid var(--lg-stage-line);
 }
@@ -103,7 +108,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px 20px;
-  padding: 18px 48px 6px;
+  padding: 14px 48px 6px;
 }
 
 .sx-login__pic-head b {
@@ -115,14 +120,18 @@
   color: var(--lg-stage-dim);
 }
 
+/* Takes the height that is left, so the numbers under it stay on the dark side. */
 .sx-login__chart {
   position: relative;
+  min-height: 150px;
+  flex: 1 1 0;
 }
 
 .sx-login__chart svg {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: clamp(280px, 46vh, 432px);
+  height: 100%;
 }
 
 .sx-login__grid {
@@ -170,16 +179,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px 48px;
-  padding: 18px 48px 0;
+  padding: 20px 48px 0;
 }
 
 .sx-login__facts dt {
-  color: var(--lg-stage-dim);
-  font-size: 14px;
+  color: #d5d8df;
+  font-size: 15px;
 }
 
 .sx-login__facts dd {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
 }
 
@@ -192,49 +201,32 @@
 .sx-login__side {
   display: flex;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  padding: 28px 40px 20px;
-}
-
-.sx-login__top {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.sx-login__top :is(select, button) {
-  height: 44px;
-  border: 1px solid var(--hb-line);
-  border-radius: 8px;
-  background: var(--desk-panel);
-  color: inherit;
-  cursor: pointer;
-}
-
-.sx-login__top select {
-  padding: 0 10px;
-}
-
-.sx-login__top button {
-  width: 44px;
-  font-size: 16px;
-}
-
-.sx-login__top button:hover {
-  background: var(--hb-soft);
-}
-
-.sx-login[data-dashboard-theme='light'] .sx-login__top .fa-sun,
-.sx-login[data-dashboard-theme='dark'] .sx-login__top .fa-moon {
-  display: none;
+  overflow: auto;
+  padding: 20px 40px 8px;
 }
 
 .sx-login__in {
   width: 100%;
   max-width: 420px;
   margin: auto;
-  padding: 28px 0;
+  padding: 12px 0;
+}
+
+/* Two fields side by side, so signing up fits on one screen as well. */
+.sx-login[data-view='signup'] .sx-login__in {
+  max-width: 500px;
+}
+
+.sx-login[data-view='signup'] form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+
+.sx-login[data-view='signup'] form > :is(.sx-login__field--wide, .sx-login__rules, .sx-login__btn, .sx-login__note) {
+  grid-column: 1 / -1;
 }
 
 .sx-login__in h1 {
@@ -342,6 +334,7 @@
 
 .sx-login__field {
   display: grid;
+  align-content: start;
   gap: 6px;
   margin-top: 16px;
 }
@@ -422,6 +415,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 20px;
+  margin-top: 10px;
   color: var(--hb-mute);
   font-size: 14px;
 }
@@ -496,6 +490,77 @@
   min-height: 44px;
 }
 
+/* ── Laptops and zoomed screens: the same page, packed closer ────────────── */
+
+@media (max-height: 800px) {
+  .sx-login__say :is(p, ul) {
+    margin-top: 8px;
+    font-size: 16px;
+  }
+
+  .sx-login__side {
+    padding-top: 12px;
+    padding-bottom: 0;
+  }
+
+  .sx-login__in {
+    padding: 4px 0;
+  }
+
+  .sx-login__in h1 {
+    font-size: 26px;
+  }
+
+  .sx-login__lead {
+    margin-top: 2px;
+  }
+
+  .sx-login__seg {
+    margin-bottom: 14px;
+  }
+
+  .sx-login__seg button {
+    min-height: 40px;
+  }
+
+  .sx-login__btn {
+    min-height: 44px;
+    margin-top: 14px;
+  }
+
+  .sx-login__or {
+    margin: 10px 0 0;
+  }
+
+  .sx-login__banner {
+    margin-top: 10px;
+    padding: 10px 14px;
+  }
+
+  .sx-login__field {
+    gap: 4px;
+    margin-top: 10px;
+  }
+
+  .sx-login__input {
+    height: 44px;
+  }
+
+  .sx-login__pass .sx-login__input {
+    height: 42px;
+  }
+
+  .sx-login__rules,
+  .sx-login__note {
+    margin-top: 8px;
+  }
+
+  .sx-login__way {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+}
+
 /* ── Small screens: the form alone ──────────────────────────────────────── */
 
 @media (max-width: 980px) {
@@ -508,33 +573,33 @@
   }
 
   .sx-login__side {
-    padding: 16px 24px;
+    padding: 12px 24px 0;
   }
 
   .sx-login__brand--phone {
     display: inline-flex;
-    margin-right: auto;
+  }
+
+  .sx-login__seg button,
+  .sx-login__input {
+    min-height: 44px;
   }
 }
 
 @media (max-width: 480px) {
   .sx-login__side {
-    padding: 12px 16px;
-  }
-
-  .sx-login__top select {
-    max-width: 128px;
-  }
-
-  .sx-login__in {
-    padding: 22px 0 14px;
+    padding: 8px 16px 0;
   }
 
   .sx-login__in h1 {
-    font-size: 28px;
+    font-size: 26px;
   }
 
   .sx-login__seg {
-    margin-bottom: 22px;
+    margin-bottom: 16px;
+  }
+
+  .sx-login[data-view='signup'] form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -720,7 +720,6 @@ export const tr: MessageDict = {
   'login.in.lead': 'Oturumlarına devam etmek için giriş yap.',
   'login.up.title': 'Hesabını oluştur',
   'login.up.lead': 'En hızlı yol Google. Ya da formu doldur.',
-  'login.up.leadForm': 'Başlamak için formu doldur.',
   'login.google': 'Google ile devam et',
   'login.or': 'veya',
   'login.name': 'Ad soyad',

@@ -716,7 +716,6 @@ export const ja: MessageDict = {
   'login.in.lead': 'ログインしてセッションを続けましょう。',
   'login.up.title': 'アカウントを作成',
   'login.up.lead': 'Googleが一番早い方法です。フォームでも登録できます。',
-  'login.up.leadForm': 'フォームに入力して始めましょう。',
   'login.google': 'Googleで続ける',
   'login.or': 'または',
   'login.name': '氏名',

@@ -722,7 +722,6 @@ export const es: MessageDict = {
   'login.in.lead': 'Inicia sesión para seguir con tus sesiones.',
   'login.up.title': 'Crea tu cuenta',
   'login.up.lead': 'Google es lo más rápido. O rellena el formulario.',
-  'login.up.leadForm': 'Rellena el formulario para empezar.',
   'login.google': 'Continuar con Google',
   'login.or': 'o',
   'login.name': 'Nombre completo',

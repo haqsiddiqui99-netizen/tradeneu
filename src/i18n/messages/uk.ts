@@ -727,7 +727,6 @@ export const uk: MessageDict = {
   'login.in.lead': 'Увійдіть, щоб продовжити свої сесії.',
   'login.up.title': 'Створіть акаунт',
   'login.up.lead': 'Найшвидше через Google. Або заповніть форму.',
-  'login.up.leadForm': 'Заповніть форму, щоб почати.',
   'login.google': 'Продовжити з Google',
   'login.or': 'або',
   'login.name': 'Повне ім’я',

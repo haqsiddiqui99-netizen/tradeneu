@@ -728,7 +728,6 @@ export const ru: MessageDict = {
   'login.in.lead': 'Войдите, чтобы продолжить свои сессии.',
   'login.up.title': 'Создайте аккаунт',
   'login.up.lead': 'Быстрее всего через Google. Или заполните форму.',
-  'login.up.leadForm': 'Заполните форму, чтобы начать.',
   'login.google': 'Продолжить с Google',
   'login.or': 'или',
   'login.name': 'Полное имя',

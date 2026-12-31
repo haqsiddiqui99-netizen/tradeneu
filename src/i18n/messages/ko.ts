@@ -707,7 +707,6 @@ export const ko: MessageDict = {
   'login.in.lead': '로그인하고 세션을 이어가세요.',
   'login.up.title': '계정 만들기',
   'login.up.lead': 'Google이 가장 빠릅니다. 양식을 작성해도 됩니다.',
-  'login.up.leadForm': '양식을 작성하고 시작하세요.',
   'login.google': 'Google로 계속하기',
   'login.or': '또는',
   'login.name': '이름',

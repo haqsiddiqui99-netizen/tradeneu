@@ -2320,7 +2320,6 @@ export const en = {
   'login.in.lead': 'Sign in to go on with your sessions.',
   'login.up.title': 'Create your account',
   'login.up.lead': 'Google is the quickest way. Or fill in the form.',
-  'login.up.leadForm': 'Fill in the form to start.',
   'login.google': 'Continue with Google',
   'login.or': 'or',
   'login.name': 'Full name',

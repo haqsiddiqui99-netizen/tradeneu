@@ -1,11 +1,10 @@
 import './loginGate.css'
-import { appPath, dashCodeToLocaleTag } from '../appPaths'
+import { appPath } from '../appPaths'
 import { fetchAuthServerStatus, loginUser, registerUser, type AuthApiResult } from '../auth/authApi'
 import { mirrorServerUser } from '../auth/authSession'
 import { tradeneuBrandHtml } from '../brand/tradeneuMark'
-import { DASH_LOCALES } from '../home/dashboardLocales'
-import { DASH_THEME_KEY, readDashTheme, writeDashTheme } from '../home/dashTheme'
-import { activeLocaleTag, getLocale, onLocaleChange, setLocale, t, te, tRich, type MessageKey } from '../i18n'
+import { DASH_THEME_KEY, readDashTheme } from '../home/dashTheme'
+import { activeLocaleTag, onLocaleChange, t, te, tRich, type MessageKey } from '../i18n'
 import { openLegalDocModal, type LegalDocKind } from '../legal/legalDocModal'
 import { featureRows } from '../views/billingShared'
 import { countryName, dialOption, LOGIN_DIAL_OPTIONS, mobileProblem } from './loginCountryCodes'
@@ -56,15 +55,7 @@ function pageHtml(): string {
     </section>
 
     <main class="sx-login__side">
-      <div class="sx-login__top">
-        <a class="sx-login__brand sx-login__brand--phone" data-home>${tradeneuBrandHtml()}</a>
-        <select data-locale ${aria('topbar.language')}>
-          ${DASH_LOCALES.map((l) => `<option value="${l.code}">${l.name}</option>`).join('')}
-        </select>
-        <button type="button" data-theme-button ${aria('topbar.switchTheme')}>
-          <i class="fa-solid fa-sun" aria-hidden="true"></i><i class="fa-solid fa-moon" aria-hidden="true"></i>
-        </button>
-      </div>
+      <a class="sx-login__brand sx-login__brand--phone" data-home>${tradeneuBrandHtml()}</a>
 
       <div class="sx-login__in" data-only="signin signup">
         <div class="sx-login__seg" role="group" ${aria('login.switch')}>
@@ -73,10 +64,8 @@ function pageHtml(): string {
         </div>
         <h1 data-title></h1>
         <p class="sx-login__lead" data-lead></p>
-        <div data-if-google hidden>
-          ${googleButton()}
-          ${text('p', 'login.or', 'class="sx-login__or"')}
-        </div>
+        ${googleButton()}
+        ${text('p', 'login.or', 'class="sx-login__or"')}
         <div class="sx-login__banner" role="alert" data-banner hidden><b></b><p></p></div>
 
         <form novalidate>
@@ -90,7 +79,7 @@ function pageHtml(): string {
             <input class="sx-login__input" id="sx-login-mail" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" />
             ${errorLine('mail')}
           </div>
-          <div class="sx-login__field" data-only="signup">
+          <div class="sx-login__field sx-login__field--wide" data-only="signup">
             ${text('label', 'login.mobile', 'for="sx-login-tel"')}
             <div class="sx-login__tel">
               <select class="sx-login__input" data-dial ${aria('login.dial')}></select>
@@ -113,11 +102,11 @@ function pageHtml(): string {
             ${text('label', 'login.again', 'for="sx-login-again"')}
             <input class="sx-login__input" id="sx-login-again" name="passwordConfirm" type="password" autocomplete="new-password" />
             ${errorLine('again')}
-            <ul class="sx-login__rules" ${aria('login.rules')}>
-              <li data-rule="length"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.length')}</li>
-              <li data-rule="same"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.same')}</li>
-            </ul>
           </div>
+          <ul class="sx-login__rules" data-only="signup" ${aria('login.rules')}>
+            <li data-rule="length"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.length')}</li>
+            <li data-rule="same"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.same')}</li>
+          </ul>
           <button type="submit" class="sx-login__btn sx-login__btn--fill" data-submit></button>
           ${text('p', 'login.basic', 'class="sx-login__note" data-only="signup"')}
         </form>
@@ -127,7 +116,7 @@ function pageHtml(): string {
         ${text('button', 'login.back', 'type="button" class="sx-login__link" data-view="signin"')}
         ${text('h1', 'login.forgot.title', 'tabindex="-1" data-forgot-title')}
         ${text('p', 'login.forgot.lead', 'class="sx-login__lead"')}
-        <div class="sx-login__way" data-if-google hidden>
+        <div class="sx-login__way">
           ${text('h2', 'login.forgot.googleTitle')}
           ${text('p', 'login.forgot.googleText')}
           ${googleButton()}
@@ -161,7 +150,6 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
     HTMLInputElement
   >
   const dial = el<HTMLSelectElement>('[data-dial]')
-  const localeSelect = el<HTMLSelectElement>('[data-locale]')
   const submit = el<HTMLButtonElement>('[data-submit]')
 
   let view: View = 'signin'
@@ -171,7 +159,8 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
   let refused: FieldErrors = {}
   let banner: Banner | null = null
   let offline = false
-  let google = false
+  /** Whether the server has Google keys. Unknown until it answers. */
+  let google: boolean | null = null
   let showPassword = false
   let busy = false
 
@@ -200,14 +189,12 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
     all('[data-only]').forEach((node) => {
       node.hidden = !node.dataset.only!.split(' ').includes(view)
     })
-    all('[data-if-google]').forEach((node) => {
-      node.hidden = !google
-    })
+    wrap.dataset.view = view
     all('.sx-login__seg [data-view]').forEach((node) => {
       node.setAttribute('aria-pressed', String(node.dataset.view === view))
     })
     el('[data-title]').textContent = t(signup ? 'login.up.title' : 'login.in.title')
-    el('[data-lead]').textContent = t(!signup ? 'login.in.lead' : google ? 'login.up.lead' : 'login.up.leadForm')
+    el('[data-lead]').textContent = t(signup ? 'login.up.lead' : 'login.in.lead')
     el('[data-mail-label]').textContent = t(signup ? 'login.email' : 'login.emailOrUser')
     input.mail.inputMode = signup ? 'email' : 'text'
     input.pass.autocomplete = signup ? 'new-password' : 'current-password'
@@ -248,7 +235,6 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
   /** The parts that change only with the language. */
   function renderLanguage(): void {
     const tag = activeLocaleTag()
-    localeSelect.value = getLocale()
     wrap.querySelectorAll<HTMLAnchorElement>('[data-home]').forEach((a) => {
       a.href = appPath(tag, 'landing')
     })
@@ -356,7 +342,15 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
   })
   all('[data-view]').forEach((node) => node.addEventListener('click', () => show(node.dataset.view as View)))
   all('[data-google]').forEach((node) =>
-    node.addEventListener('click', () => window.location.assign(`/api/auth/google?lang=${activeLocaleTag()}`)),
+    node.addEventListener('click', () => {
+      if (google !== false) {
+        window.location.assign(`/api/auth/google?lang=${activeLocaleTag()}`)
+        return
+      }
+      if (view === 'forgot') show('signin')
+      banner = { title: 'login.g.title', text: ['login.g.off'] }
+      render()
+    }),
   )
   all('[data-legal]').forEach((node) =>
     node.addEventListener('click', () => openLegalDocModal(node.dataset.legal as LegalDocKind)),
@@ -368,17 +362,9 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
     showPassword = !showPassword
     render()
   })
-  el('[data-theme-button]').addEventListener('click', () => {
-    writeDashTheme(readDashTheme() === 'dark' ? 'light' : 'dark')
-    applyTheme()
-  })
   // The dashboard may be open in another tab.
   window.addEventListener('storage', (e) => {
     if (e.key === DASH_THEME_KEY) applyTheme()
-  })
-  localeSelect.addEventListener('change', () => {
-    const code = setLocale(localeSelect.value)
-    window.history.replaceState({}, '', appPath(dashCodeToLocaleTag(code), 'login'))
   })
   onLocaleChange(renderLanguage)
 
@@ -392,7 +378,7 @@ export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
   renderLanguage()
 
   void fetchAuthServerStatus().then((status) => {
-    google = status.googleEnabled === true
+    google = status.online ? status.googleEnabled === true : null
     offline = !status.online || !status.localAuth || status.storageReady === false
     if (offline) console.warn('[login] account server:', status.reason, status.storageMessage ?? '')
     render()
