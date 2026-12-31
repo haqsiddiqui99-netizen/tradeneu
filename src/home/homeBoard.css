@@ -1,7 +1,8 @@
 /* Dashboard home board (homeBoard.ts), the slim side rail, and the movable AI
    button. Loaded after homeDesk.css and uses its --desk-* palette. */
 
-#sx-app-root.sx-desk {
+#sx-app-root.sx-desk,
+.sx-login {
   --hb-soft: #f4f4f5;
   --hb-blue: #3652f6;
   --hb-blue-soft: #e2e7ff;
@@ -20,7 +21,8 @@
   --hb-lead-sub: #c9ced8;
 }
 
-#sx-app-root.sx-desk[data-dashboard-theme='dark'] {
+#sx-app-root.sx-desk[data-dashboard-theme='dark'],
+.sx-login[data-dashboard-theme='dark'] {
   --hb-soft: #1c1c1e;
   --hb-blue: #8d9dff;
   --hb-blue-soft: #232a52;

@@ -1,483 +1,400 @@
 import './loginGate.css'
-import { resolveAuthedHomePath } from '../admin/adminApi'
-import { fetchAuthServerStatus, loginUser, registerUser } from '../auth/authApi'
-import { clearAllAuthSessions, getAuthUser, mirrorServerUser } from '../auth/authSession'
-import { writeDisplayName } from '../home/dashboardUserPrefs'
-import { resolveAppPath } from '../appPaths'
+import { appPath, dashCodeToLocaleTag } from '../appPaths'
+import { fetchAuthServerStatus, loginUser, registerUser, type AuthApiResult } from '../auth/authApi'
+import { mirrorServerUser } from '../auth/authSession'
 import { tradeneuBrandHtml } from '../brand/tradeneuMark'
-import { openLegalDocModal } from '../legal/legalDocModal'
-import {
-  buildFullMobile,
-  findDialOption,
-  formatDialLabel,
-  formatDialOptionLabel,
-  LOGIN_DIAL_OPTIONS,
-  type DialOption,
-  validateLocalMobile,
-} from './loginCountryCodes'
+import { DASH_LOCALES } from '../home/dashboardLocales'
+import { DASH_THEME_KEY, readDashTheme, writeDashTheme } from '../home/dashTheme'
+import { activeLocaleTag, getLocale, onLocaleChange, setLocale, t, te, tRich, type MessageKey } from '../i18n'
+import { openLegalDocModal, type LegalDocKind } from '../legal/legalDocModal'
+import { featureRows } from '../views/billingShared'
+import { countryName, dialOption, LOGIN_DIAL_OPTIONS, mobileProblem } from './loginCountryCodes'
+import { loginPictureHtml } from './loginPicture'
 
-export {
-  clearAllAuthSessions,
-  clearLoginSession,
-  hasLoginSession,
-  resolveAuthSession,
-} from '../auth/authSession'
+type View = 'signin' | 'signup' | 'forgot'
+type Field = 'name' | 'mail' | 'tel' | 'pass' | 'again'
+type FieldErrors = Partial<Record<Field, MessageKey>>
+type Banner = { title: MessageKey; text: MessageKey[] }
 
-const lockIcon = `<svg class="sx-login__field-ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M7 11V8a5 5 0 0110 0v3"/><rect x="5" y="11" width="14" height="10" rx="2"/></svg>`
+const FIELDS: Field[] = ['name', 'mail', 'tel', 'pass', 'again']
+const MIN_PASSWORD = 8
+const OFFLINE: Banner = { title: 'login.fail.offline', text: ['login.fail.offlineText'] }
 
-const eyeIcon = `<svg class="sx-login__eye-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>`
+/** `auth_error` codes the Google sign-in comes back with. */
+const GOOGLE_ERRORS: Record<string, MessageKey> = {
+  access_denied: 'login.g.cancelled',
+  invalid_state: 'login.g.expired',
+  email_not_verified: 'login.g.unverified',
+  google_not_configured: 'login.g.off',
+}
 
-const chevronDown = `<svg class="sx-login__dial-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`
+const googleMark = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>`
 
-const dialMenuHtml = LOGIN_DIAL_OPTIONS.map(
-  (opt, i) =>
-    `<button type="button" class="sx-login__dial-option${i === 0 ? ' sx-login__dial-option--active' : ''}" role="option" data-dial="${opt.dial}" data-name="${opt.name}" aria-selected="${i === 0 ? 'true' : 'false'}">${formatDialOptionLabel(opt)}</button>`,
-).join('')
+const text = (tag: string, key: MessageKey, attrs = '') => `<${tag} ${attrs} data-i18n="${key}">${te(key)}</${tag}>`
+const aria = (key: MessageKey) => `aria-label="${te(key)}" data-i18n-aria-label="${key}"`
+const errorLine = (field: Field) => `<p class="sx-login__error" id="sx-login-${field}-error" hidden></p>`
+const googleButton = () =>
+  `<button type="button" class="sx-login__btn" data-google>${googleMark}${text('span', 'login.google')}</button>`
 
-export function mountLoginGate(root: HTMLElement, onEnter?: () => void): void {
-  root.replaceChildren()
-
-  let signupMode = false
-  let toastTimer: ReturnType<typeof setTimeout> | null = null
-
-  const wrap = document.createElement('div')
-  wrap.className = 'sx-login'
-  wrap.setAttribute('role', 'dialog')
-  wrap.setAttribute('aria-modal', 'true')
-  wrap.setAttribute('aria-labelledby', 'sx-login-title')
-  wrap.innerHTML = `
-    <div class="sx-login__bg" aria-hidden="true"></div>
-
-    <div class="sx-login__toast" id="sx-login-toast" hidden role="alertdialog" aria-modal="true" aria-labelledby="sx-login-toast-title">
-      <div class="sx-login__toast-backdrop" data-sx-toast-close aria-hidden="true"></div>
-      <div class="sx-login__toast-panel">
-        <div class="sx-login__toast-icon" aria-hidden="true">!</div>
-        <h2 class="sx-login__toast-title" id="sx-login-toast-title">Something went wrong</h2>
-        <p class="sx-login__toast-msg" id="sx-login-toast-msg"></p>
-        <button type="button" class="sx-login__toast-btn" id="sx-login-toast-ok">OK</button>
-      </div>
-    </div>
-
-    <div class="sx-login__stage">
-    <div class="sx-login__shell">
-      <form class="sx-login__panel" id="sx-login-form">
-        <div class="sx-login__head">
-          <a class="sx-login__home" id="sx-login-title" href="${resolveAppPath('landing')}">${tradeneuBrandHtml()}</a>
-          <h2 class="sx-login__heading" data-sx-login-heading>Welcome back</h2>
-          <p class="sx-login__signup">
-            <span data-sx-login-prompt>First time here?</span>
-            <button type="button" class="sx-login__link" id="sx-login-signup">Create account</button>
-          </p>
+function pageHtml(): string {
+  const legal = (kind: LegalDocKind, key: MessageKey) =>
+    text('button', key, `type="button" class="sx-login__link" data-legal="${kind}"`)
+  return `
+    <section class="sx-login__stage">
+      <a class="sx-login__brand" data-home>${tradeneuBrandHtml()}</a>
+      <div class="sx-login__say">
+        <div data-only="signin forgot">
+          ${text('h2', 'login.say.title')}
+          ${text('p', 'login.say.text')}
         </div>
+        <div data-only="signup">
+          ${text('h2', 'login.free.title')}
+          <ul data-free></ul>
+        </div>
+      </div>
+      <div class="sx-login__pic" data-picture></div>
+    </section>
 
-        <p class="sx-login__hint" id="sx-login-offline-hint" hidden></p>
-        <p class="sx-login__hint sx-login__hint--authed" id="sx-login-authed-hint" hidden>
-          Signed in —
-          <button type="button" class="sx-login__link" id="sx-login-continue">Dashboard</button>
-          ·
-          <button type="button" class="sx-login__link" id="sx-login-signout">Sign out</button>
-        </p>
-
-        <button type="button" class="sx-login__google" id="sx-login-google" hidden>
-          <svg class="sx-login__google-ico" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-          </svg>
-          Continue with Google
+    <main class="sx-login__side">
+      <div class="sx-login__top">
+        <a class="sx-login__brand sx-login__brand--phone" data-home>${tradeneuBrandHtml()}</a>
+        <select data-locale ${aria('topbar.language')}>
+          ${DASH_LOCALES.map((l) => `<option value="${l.code}">${l.name}</option>`).join('')}
+        </select>
+        <button type="button" data-theme-button ${aria('topbar.switchTheme')}>
+          <i class="fa-solid fa-sun" aria-hidden="true"></i><i class="fa-solid fa-moon" aria-hidden="true"></i>
         </button>
-        <div class="sx-login__divider" id="sx-login-google-divider" aria-hidden="true" hidden><span>or</span></div>
+      </div>
 
-        <div class="sx-login__fields">
-          <div class="sx-login__field sx-login__field--signup-only" data-signup-only hidden>
-            <label class="sx-login__label" for="sx-login-name">Full name</label>
-            <div class="sx-login__input-wrap">
-              <input class="sx-login__input" id="sx-login-name" name="name" type="text" autocomplete="name" placeholder="Your full name" maxlength="80" />
-            </div>
+      <div class="sx-login__in" data-only="signin signup">
+        <div class="sx-login__seg" role="group" ${aria('login.switch')}>
+          ${text('button', 'login.signIn', 'type="button" data-view="signin"')}
+          ${text('button', 'login.create', 'type="button" data-view="signup"')}
+        </div>
+        <h1 data-title></h1>
+        <p class="sx-login__lead" data-lead></p>
+        <div data-if-google hidden>
+          ${googleButton()}
+          ${text('p', 'login.or', 'class="sx-login__or"')}
+        </div>
+        <div class="sx-login__banner" role="alert" data-banner hidden><b></b><p></p></div>
+
+        <form novalidate>
+          <div class="sx-login__field" data-only="signup">
+            ${text('label', 'login.name', 'for="sx-login-name"')}
+            <input class="sx-login__input" id="sx-login-name" name="name" type="text" autocomplete="name" maxlength="80" />
+            ${errorLine('name')}
           </div>
-
           <div class="sx-login__field">
-            <label class="sx-login__label" for="sx-login-email" data-sx-login-email-label>Email</label>
-            <div class="sx-login__input-wrap">
-              <span class="sx-login__input-prefix" aria-hidden="true">@</span>
-              <input class="sx-login__input sx-login__input--inset" id="sx-login-email" name="email" type="text" autocomplete="username" placeholder="you@example.com" required />
-            </div>
+            <label for="sx-login-mail" data-mail-label></label>
+            <input class="sx-login__input" id="sx-login-mail" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            ${errorLine('mail')}
           </div>
-
-          <div class="sx-login__field sx-login__field--signup-only" data-signup-only hidden>
-            <label class="sx-login__label" for="sx-login-mobile">Mobile</label>
-            <div class="sx-login__phone-row">
-              <div class="sx-login__dial-picker" data-dial-picker>
-                <button type="button" class="sx-login__dial-trigger" id="sx-login-dial-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Country code">
-                  <span class="sx-login__dial-trigger-code" data-dial-code-label>+91</span>
-                  ${chevronDown}
-                </button>
-                <div class="sx-login__dial-menu" id="sx-login-dial-menu" hidden role="listbox" aria-label="Country codes">
-                  ${dialMenuHtml}
-                </div>
-                <input type="hidden" id="sx-login-dial" name="dial" value="91" />
-                <input type="hidden" id="sx-login-dial-country" name="dialCountry" value="India" />
-              </div>
-              <div class="sx-login__input-wrap sx-login__input-wrap--phone">
-                <input class="sx-login__input" id="sx-login-mobile" name="mobile" type="tel" autocomplete="tel-national" placeholder="Mobile" inputmode="numeric" />
-              </div>
+          <div class="sx-login__field" data-only="signup">
+            ${text('label', 'login.mobile', 'for="sx-login-tel"')}
+            <div class="sx-login__tel">
+              <select class="sx-login__input" data-dial ${aria('login.dial')}></select>
+              <input class="sx-login__input" id="sx-login-tel" name="mobile" type="tel" inputmode="tel" autocomplete="tel-national" />
             </div>
+            ${errorLine('tel')}
           </div>
-
           <div class="sx-login__field">
             <div class="sx-login__label-row">
-              <label class="sx-login__label" for="sx-login-pass">Password</label>
-              <button type="button" class="sx-login__link sx-login__forgot sx-login__field--signin-only" id="sx-login-forgot">Forgot Password</button>
+              ${text('label', 'login.password', 'for="sx-login-pass"')}
+              ${text('button', 'login.forgot', 'type="button" class="sx-login__link" data-view="forgot" data-only="signin"')}
             </div>
-            <div class="sx-login__input-wrap">
-              <span class="sx-login__input-prefix sx-login__input-prefix--ico" aria-hidden="true">${lockIcon}</span>
-              <input class="sx-login__input sx-login__input--inset" id="sx-login-pass" name="password" type="password" autocomplete="current-password" placeholder="Password" required minlength="8" />
-              <button type="button" class="sx-login__eye" id="sx-login-eye" title="Show password" aria-label="Show password">${eyeIcon}</button>
+            <div class="sx-login__pass">
+              <input class="sx-login__input" id="sx-login-pass" name="password" type="password" />
+              <button type="button" data-eye></button>
             </div>
+            ${errorLine('pass')}
           </div>
+          <div class="sx-login__field" data-only="signup">
+            ${text('label', 'login.again', 'for="sx-login-again"')}
+            <input class="sx-login__input" id="sx-login-again" name="passwordConfirm" type="password" autocomplete="new-password" />
+            ${errorLine('again')}
+            <ul class="sx-login__rules" ${aria('login.rules')}>
+              <li data-rule="length"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.length')}</li>
+              <li data-rule="same"><i class="fa-solid fa-check" aria-hidden="true"></i>${text('span', 'login.rule.same')}</li>
+            </ul>
+          </div>
+          <button type="submit" class="sx-login__btn sx-login__btn--fill" data-submit></button>
+          ${text('p', 'login.basic', 'class="sx-login__note" data-only="signup"')}
+        </form>
+      </div>
 
-          <div class="sx-login__field sx-login__field--signup-only" data-signup-only hidden>
-            <label class="sx-login__label" for="sx-login-pass2">Confirm password</label>
-            <div class="sx-login__input-wrap">
-              <span class="sx-login__input-prefix sx-login__input-prefix--ico" aria-hidden="true">${lockIcon}</span>
-              <input class="sx-login__input sx-login__input--inset" id="sx-login-pass2" name="passwordConfirm" type="password" autocomplete="new-password" placeholder="Confirm password" minlength="8" />
-            </div>
-          </div>
+      <div class="sx-login__in" data-only="forgot">
+        ${text('button', 'login.back', 'type="button" class="sx-login__link" data-view="signin"')}
+        ${text('h1', 'login.forgot.title', 'tabindex="-1" data-forgot-title')}
+        ${text('p', 'login.forgot.lead', 'class="sx-login__lead"')}
+        <div class="sx-login__way" data-if-google hidden>
+          ${text('h2', 'login.forgot.googleTitle')}
+          ${text('p', 'login.forgot.googleText')}
+          ${googleButton()}
         </div>
-
-        <div class="sx-login__actions">
-          <button type="submit" class="sx-login__submit" id="sx-login-submit">Sign in</button>
-          <div class="sx-login__foot">
-            <p class="sx-login__legal">
-              <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-terms">Terms &amp; Condition</button>
-              ·
-              <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-privacy">Privacy</button>
-              ·
-              <button type="button" class="sx-login__link sx-login__link--inline" id="sx-login-refund">Refund</button>
-            </p>
-          </div>
+        <div class="sx-login__way">
+          ${text('h2', 'login.forgot.otherTitle')}
+          ${text('p', 'login.forgot.otherText')}
+          ${text('button', 'login.support', 'type="button" class="sx-login__btn" data-support')}
         </div>
-      </form>
-    </div>
-    </div>
-  `
+      </div>
 
-  root.appendChild(wrap)
+      <footer class="sx-login__legal">
+        ${legal('terms', 'login.terms')}
+        ${legal('privacy', 'login.privacy')}
+        ${legal('refund', 'login.refund')}
+      </footer>
+    </main>`
+}
 
-  const form = wrap.querySelector('#sx-login-form') as HTMLFormElement
-  const signupBtn = wrap.querySelector('#sx-login-signup') as HTMLButtonElement
-  const signupPrompt = wrap.querySelector('[data-sx-login-prompt]') as HTMLElement
-  const forgot = wrap.querySelector('#sx-login-forgot') as HTMLButtonElement
-  const nameInput = wrap.querySelector('#sx-login-name') as HTMLInputElement
-  const emailInput = wrap.querySelector('#sx-login-email') as HTMLInputElement
-  const dialInput = wrap.querySelector('#sx-login-dial') as HTMLInputElement
-  const dialCountryInput = wrap.querySelector('#sx-login-dial-country') as HTMLInputElement
-  const dialTrigger = wrap.querySelector('#sx-login-dial-trigger') as HTMLButtonElement
-  const dialMenu = wrap.querySelector('#sx-login-dial-menu') as HTMLElement
-  const dialCodeLabel = wrap.querySelector('[data-dial-code-label]') as HTMLElement
-  const dialPicker = wrap.querySelector('[data-dial-picker]') as HTMLElement
-  const mobileInput = wrap.querySelector('#sx-login-mobile') as HTMLInputElement
-  const passInput = wrap.querySelector('#sx-login-pass') as HTMLInputElement
-  const pass2Input = wrap.querySelector('#sx-login-pass2') as HTMLInputElement
-  const eye = wrap.querySelector('#sx-login-eye') as HTMLButtonElement
-  const terms = wrap.querySelector('#sx-login-terms') as HTMLButtonElement
-  const privacy = wrap.querySelector('#sx-login-privacy') as HTMLButtonElement
-  const offlineHintEl = wrap.querySelector('#sx-login-offline-hint') as HTMLElement
-  const authedHintEl = wrap.querySelector('#sx-login-authed-hint') as HTMLElement
-  const continueBtn = wrap.querySelector('#sx-login-continue') as HTMLButtonElement
-  const signoutBtn = wrap.querySelector('#sx-login-signout') as HTMLButtonElement
-  const submitBtn = wrap.querySelector('#sx-login-submit') as HTMLButtonElement
-  const googleBtn = wrap.querySelector('#sx-login-google') as HTMLButtonElement
-  const googleDivider = wrap.querySelector('#sx-login-google-divider') as HTMLElement
-  const signupOnlyFields = wrap.querySelectorAll<HTMLElement>('[data-signup-only]')
-  const signinOnlyEls = wrap.querySelectorAll<HTMLElement>('.sx-login__field--signin-only')
-  const toastEl = wrap.querySelector('#sx-login-toast') as HTMLElement
-  const toastMsgEl = wrap.querySelector('#sx-login-toast-msg') as HTMLElement
-  const toastTitleEl = wrap.querySelector('#sx-login-toast-title') as HTMLElement
-  const toastOkBtn = wrap.querySelector('#sx-login-toast-ok') as HTMLButtonElement
+/** The login and sign-up page. `onEnter` runs once the person is signed in. */
+export function mountLoginGate(root: HTMLElement, onEnter: () => void): void {
+  const wrap = document.createElement('div')
+  wrap.className = 'sx-login'
+  wrap.innerHTML = pageHtml()
+  root.replaceChildren(wrap)
 
-  function hideToast() {
-    if (toastTimer) {
-      clearTimeout(toastTimer)
-      toastTimer = null
-    }
-    toastEl.hidden = true
-    wrap.classList.remove('sx-login--toast-open')
-  }
+  const el = <T extends HTMLElement>(selector: string) => wrap.querySelector<T>(selector)!
+  const all = (selector: string) => wrap.querySelectorAll<HTMLElement>(selector)
+  const input = Object.fromEntries(FIELDS.map((f) => [f, el<HTMLInputElement>(`#sx-login-${f}`)])) as Record<
+    Field,
+    HTMLInputElement
+  >
+  const dial = el<HTMLSelectElement>('[data-dial]')
+  const localeSelect = el<HTMLSelectElement>('[data-locale]')
+  const submit = el<HTMLButtonElement>('[data-submit]')
 
-  function showError(msg: string, title = 'Please check your details') {
-    if (!msg) {
-      hideToast()
-      return
-    }
-    toastTitleEl.textContent = title
-    toastMsgEl.textContent = msg
-    toastEl.hidden = false
-    wrap.classList.add('sx-login--toast-open')
-    toastOkBtn.focus()
-    if (toastTimer) clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => hideToast(), 12000)
-  }
+  let view: View = 'signin'
+  /** Set by a failed submit. From then on the messages follow what is typed. */
+  let tried = false
+  /** What the server said about a field, until that field changes. */
+  let refused: FieldErrors = {}
+  let banner: Banner | null = null
+  let offline = false
+  let google = false
+  let showPassword = false
+  let busy = false
 
-  function closeDialMenu() {
-    dialMenu.hidden = true
-    dialPicker.classList.remove('sx-login__dial-picker--open')
-    dialTrigger.setAttribute('aria-expanded', 'false')
-  }
-
-  function openDialMenu() {
-    dialMenu.hidden = false
-    dialPicker.classList.add('sx-login__dial-picker--open')
-    dialTrigger.setAttribute('aria-expanded', 'true')
-  }
-
-  function selectDialOption(opt: DialOption) {
-    dialInput.value = opt.dial
-    dialCountryInput.value = opt.name
-    dialCodeLabel.textContent = formatDialLabel(opt.dial)
-    mobileInput.placeholder = opt.placeholder
-    dialMenu.querySelectorAll<HTMLButtonElement>('.sx-login__dial-option').forEach((btn) => {
-      const active = btn.dataset.dial === opt.dial && btn.dataset.name === opt.name
-      btn.classList.toggle('sx-login__dial-option--active', active)
-      btn.setAttribute('aria-selected', active ? 'true' : 'false')
-    })
-    closeDialMenu()
-  }
-
-  function getSelectedDial(): DialOption {
-    return (
-      findDialOption(dialInput.value, dialCountryInput.value) ??
-      LOGIN_DIAL_OPTIONS[0]!
-    )
-  }
-
-  function setSubmitting(busy: boolean) {
-    submitBtn.disabled = busy
-    signupBtn.disabled = busy
-  }
-
-  function validateSignupForm(): string | null {
-    const name = nameInput.value.trim()
-    if (name.length < 2) return 'Enter your full name (at least 2 characters).'
-    const email = emailInput.value.trim()
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Enter a valid email address.'
-    const mobileErr = validateLocalMobile(dialInput.value, mobileInput.value)
-    if (mobileErr) return mobileErr
-    const password = passInput.value
-    const confirm = pass2Input.value
-    if (password.length < 8) return 'Password must be at least 8 characters.'
-    if (password !== confirm) return 'Passwords do not match. Please re-enter the same password.'
-    return null
-  }
-
-  function validateSigninForm(): string | null {
-    if (!emailInput.value.trim()) return 'Enter your email address or username.'
-    if (!passInput.value) return 'Enter your password.'
-    return null
-  }
-
-  function syncSignupMode() {
-    form.classList.toggle('sx-login__panel--signup', signupMode)
-    const heading = wrap.querySelector('[data-sx-login-heading]')
-    if (heading) heading.textContent = signupMode ? 'Create your account' : 'Welcome back'
-    if (signupPrompt) {
-      signupPrompt.textContent = signupMode ? 'Already have an account?' : 'First time here?'
-    }
-    signupBtn.textContent = signupMode ? 'Sign in' : 'Create account'
-    submitBtn.textContent = signupMode ? 'Create account' : 'Sign in'
-    passInput.autocomplete = signupMode ? 'new-password' : 'current-password'
-    passInput.placeholder = signupMode ? 'At least 8 characters' : 'Password'
-    // Sign-in accepts a username too, so the field cannot be type=email there
-    // or the browser would reject anything without an @ before we see it.
-    emailInput.type = signupMode ? 'email' : 'text'
-    emailInput.placeholder = signupMode ? 'you@example.com' : 'you@example.com or username'
-    const emailLabel = wrap.querySelector('[data-sx-login-email-label]')
-    if (emailLabel) emailLabel.textContent = signupMode ? 'Email' : 'Email or username'
-    signupOnlyFields.forEach((el) => {
-      el.hidden = !signupMode
-    })
-    signinOnlyEls.forEach((el) => {
-      el.hidden = signupMode
-    })
-    hideToast()
-  }
-
-  const enterApp = (user: { name: string; email: string }) => {
-    hideToast()
-    const name = user.name?.trim()
-    if (name) writeDisplayName(name)
-    else {
-      const localPart = user.email.split('@')[0]?.trim()
-      if (localPart && localPart.length >= 2) writeDisplayName(localPart)
-    }
-    if (onEnter) {
-      onEnter()
-      return
-    }
-    void resolveAuthedHomePath().then((path) => window.location.assign(path))
-  }
-
-  dialTrigger.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (dialMenu.hidden) openDialMenu()
-    else closeDialMenu()
-  })
-
-  dialMenu.querySelectorAll<HTMLButtonElement>('.sx-login__dial-option').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.preventDefault()
-      const dial = btn.dataset.dial ?? ''
-      const name = btn.dataset.name ?? ''
-      const opt = findDialOption(dial, name)
-      if (opt) selectDialOption(opt)
-    })
-  })
-
-  document.addEventListener('click', (e) => {
-    if (!dialPicker.contains(e.target as Node)) closeDialMenu()
-  })
-
-  selectDialOption(LOGIN_DIAL_OPTIONS[0]!)
-
-  form.addEventListener('submit', (e) => {
-    e.preventDefault()
-    hideToast()
-
-    const clientError = signupMode ? validateSignupForm() : validateSigninForm()
-    if (clientError) {
-      showError(clientError)
-      return
-    }
-
-    setSubmitting(true)
-
-    void (async () => {
-      try {
-        if (signupMode) {
-          const password = passInput.value
-          const selected = getSelectedDial()
-          const fullMobile = buildFullMobile(dialInput.value, mobileInput.value)
-          const result = await registerUser({
-            name: nameInput.value.trim(),
-            email: emailInput.value,
-            mobile: fullMobile,
-            country: selected.name,
-            password,
-          })
-          if (!result.ok) {
-            showError(result.error, 'Could not create account')
-            return
-          }
-          mirrorServerUser(result.user, { freshAccount: true })
-          enterApp(result.user)
-          return
-        }
-
-        const result = await loginUser(emailInput.value, passInput.value)
-        if (!result.ok) {
-          showError(result.error, 'Sign in failed')
-          return
-        }
-        mirrorServerUser(result.user)
-        enterApp(result.user)
-      } finally {
-        setSubmitting(false)
+  function problems(): FieldErrors {
+    const mail = input.mail.value.trim()
+    const pass = input.pass.value
+    if (view === 'signin') {
+      return {
+        ...(mail ? {} : { mail: 'login.err.mailOrUser' }),
+        ...(pass ? {} : { pass: 'login.err.pass' }),
       }
-    })()
-  })
+    }
+    const out: FieldErrors = {}
+    if (input.name.value.trim().length < 2) out.name = 'login.err.name'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) out.mail = 'login.err.mail'
+    const tel = mobileProblem(dialOption(dial.value), input.tel.value)
+    if (tel) out.tel = ({ empty: 'login.err.mobile', tenDigits: 'login.err.mobileTen', invalid: 'login.err.mobileBad' } as const)[tel]
+    if (pass.length < MIN_PASSWORD) out.pass = 'login.err.short'
+    else if (pass !== input.again.value) out.again = 'login.err.same'
+    return out
+  }
 
-  signupBtn.addEventListener('click', () => {
-    signupMode = !signupMode
-    syncSignupMode()
-  })
+  /** Paints everything that depends on the state above or on the language. */
+  function render(): void {
+    const signup = view === 'signup'
+    all('[data-only]').forEach((node) => {
+      node.hidden = !node.dataset.only!.split(' ').includes(view)
+    })
+    all('[data-if-google]').forEach((node) => {
+      node.hidden = !google
+    })
+    all('.sx-login__seg [data-view]').forEach((node) => {
+      node.setAttribute('aria-pressed', String(node.dataset.view === view))
+    })
+    el('[data-title]').textContent = t(signup ? 'login.up.title' : 'login.in.title')
+    el('[data-lead]').textContent = t(!signup ? 'login.in.lead' : google ? 'login.up.lead' : 'login.up.leadForm')
+    el('[data-mail-label]').textContent = t(signup ? 'login.email' : 'login.emailOrUser')
+    input.mail.inputMode = signup ? 'email' : 'text'
+    input.pass.autocomplete = signup ? 'new-password' : 'current-password'
 
-  googleBtn?.addEventListener('click', () => {
-    hideToast()
-    window.location.assign('/api/auth/google')
-  })
+    input.pass.type = input.again.type = showPassword ? 'text' : 'password'
+    const eye = el('[data-eye]')
+    eye.textContent = t(showPassword ? 'login.hide' : 'login.show')
+    eye.setAttribute('aria-label', t(showPassword ? 'login.hidePassword' : 'login.showPassword'))
 
-  let eyeShowing = false
-  eye.addEventListener('click', () => {
-    eyeShowing = !eyeShowing
-    passInput.type = eyeShowing ? 'text' : 'password'
-    if (signupMode) pass2Input.type = eyeShowing ? 'text' : 'password'
-    eye.setAttribute('aria-label', eyeShowing ? 'Hide password' : 'Show password')
-    eye.setAttribute('title', eyeShowing ? 'Hide password' : 'Show password')
-  })
+    const errors: FieldErrors = { ...(tried ? problems() : {}), ...refused }
+    for (const field of FIELDS) {
+      const key = errors[field]
+      const line = el(`#sx-login-${field}-error`)
+      line.hidden = !key
+      line.textContent = key ? t(key, { country: countryName(dialOption(dial.value), activeLocaleTag()) }) : ''
+      input[field].setAttribute('aria-invalid', String(Boolean(key)))
+      if (key) input[field].setAttribute('aria-describedby', line.id)
+      else input[field].removeAttribute('aria-describedby')
+    }
+    const pass = input.pass.value
+    el('[data-rule="length"]').classList.toggle('is-met', pass.length >= MIN_PASSWORD)
+    el('[data-rule="same"]').classList.toggle('is-met', pass !== '' && pass === input.again.value)
 
-  toastOkBtn.addEventListener('click', hideToast)
-  wrap.querySelectorAll('[data-sx-toast-close]').forEach((el) => {
-    el.addEventListener('click', hideToast)
-  })
+    const shown = banner ?? (offline ? OFFLINE : null)
+    const box = el('[data-banner]')
+    box.hidden = !shown
+    if (shown) {
+      box.querySelector('b')!.textContent = t(shown.title)
+      box.querySelector('p')!.textContent = shown.text.map((key) => t(key)).join(' ')
+    }
 
-  forgot.addEventListener('click', () => {
-    showError(
-      'Password reset is not available yet. Contact support or create a new account with a different email.',
-      'Forgot password',
+    submit.disabled = busy
+    submit.textContent = busy
+      ? t(signup ? 'login.busyUp' : 'login.busyIn')
+      : t(signup ? 'login.create' : 'login.signIn')
+  }
+
+  /** The parts that change only with the language. */
+  function renderLanguage(): void {
+    const tag = activeLocaleTag()
+    localeSelect.value = getLocale()
+    wrap.querySelectorAll<HTMLAnchorElement>('[data-home]').forEach((a) => {
+      a.href = appPath(tag, 'landing')
+    })
+    el('[data-picture]').innerHTML = loginPictureHtml()
+    // The first rows of the Billing table: sessions, trades in one session.
+    const [sessions, trades] = featureRows().map((row) => row.values.free)
+    el('[data-free]').innerHTML = [
+      tRich('login.free.sessions', { n: sessions! }),
+      tRich('login.free.trades', { n: trades! }),
+      tRich('login.free.length'),
+    ]
+      .map((line) => `<li>${line}</li>`)
+      .join('')
+    const picked = dial.value
+    dial.replaceChildren(
+      ...LOGIN_DIAL_OPTIONS.map((opt) => new Option(`+${opt.dial} ${countryName(opt, tag)}`, opt.iso)),
     )
-  })
-  terms.addEventListener('click', () => {
-    openLegalDocModal('terms')
-  })
-  privacy.addEventListener('click', () => {
-    openLegalDocModal('privacy')
-  })
-  wrap.querySelector('#sx-login-refund')?.addEventListener('click', () => {
-    openLegalDocModal('refund')
-  })
+    dial.value = dialOption(picked).iso
+    render()
+  }
 
-  if (getAuthUser() && authedHintEl) authedHintEl.hidden = false
-  continueBtn?.addEventListener('click', () => {
-    if (onEnter) {
+  function show(next: View): void {
+    if (next === view || busy) return
+    view = next
+    tried = false
+    refused = {}
+    banner = null
+    render()
+    if (next === 'forgot') el('[data-forgot-title]').focus()
+  }
+
+  function applyTheme(): void {
+    wrap.dataset.dashboardTheme = readDashTheme()
+  }
+
+  /** Puts a refused sign-in or sign-up where the person can act on it. */
+  function explain(result: Extract<AuthApiResult, { ok: false }>): void {
+    const title: MessageKey = view === 'signup' ? 'login.fail.up' : 'login.fail.in'
+    if (result.code === 'email_taken') refused = { mail: 'login.err.mailTaken' }
+    else if (result.code === 'mobile_taken') refused = { tel: 'login.err.mobileTaken' }
+    else if (result.offline) banner = OFFLINE
+    else if (result.code === 'google_account' || result.status === 403) banner = { title, text: ['login.fail.google'] }
+    else if (result.status === 401) {
+      banner = { title, text: google ? ['login.fail.wrong', 'login.fail.wrongGoogle'] : ['login.fail.wrong'] }
+    } else if (result.status === 429) banner = { title, text: ['login.fail.many'] }
+    else banner = { title, text: ['login.fail.other'] }
+  }
+
+  function focusFirstError(): void {
+    FIELDS.map((f) => input[f])
+      .find((node) => node.getAttribute('aria-invalid') === 'true')
+      ?.focus()
+  }
+
+  async function send(): Promise<void> {
+    if (busy) return
+    const signup = view === 'signup'
+    banner = null
+    refused = {}
+    offline = false
+    tried = true
+    if (Object.keys(problems()).length) {
+      render()
+      focusFirstError()
+      return
+    }
+    busy = true
+    render()
+    const country = dialOption(dial.value)
+    const result = signup
+      ? await registerUser({
+          name: input.name.value.trim(),
+          email: input.mail.value.trim(),
+          mobile: country.dial + input.tel.value.replace(/\D/g, ''),
+          country: country.name,
+          password: input.pass.value,
+        })
+      : await loginUser(input.mail.value.trim(), input.pass.value)
+    if (result.ok) {
+      // Stays busy: the page is about to change.
+      mirrorServerUser(result.user, { freshAccount: signup })
       onEnter()
       return
     }
-    void resolveAuthedHomePath().then((path) => window.location.assign(path))
+    busy = false
+    explain(result)
+    render()
+    focusFirstError()
+  }
+
+  el('form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    void send()
   })
-  signoutBtn?.addEventListener('click', () => {
-    void clearAllAuthSessions().then(() => {
-      if (authedHintEl) authedHintEl.hidden = true
-      hideToast()
+  FIELDS.forEach((field) => {
+    input[field].addEventListener('input', () => {
+      delete refused[field]
+      banner = null
+      render()
     })
   })
-
-  syncSignupMode()
+  dial.addEventListener('change', () => {
+    delete refused.tel
+    render()
+  })
+  all('[data-view]').forEach((node) => node.addEventListener('click', () => show(node.dataset.view as View)))
+  all('[data-google]').forEach((node) =>
+    node.addEventListener('click', () => window.location.assign(`/api/auth/google?lang=${activeLocaleTag()}`)),
+  )
+  all('[data-legal]').forEach((node) =>
+    node.addEventListener('click', () => openLegalDocModal(node.dataset.legal as LegalDocKind)),
+  )
+  el('[data-support]').addEventListener('click', () => {
+    void import('../feedback/contactModal').then((m) => m.openContactModal('support'))
+  })
+  el('[data-eye]').addEventListener('click', () => {
+    showPassword = !showPassword
+    render()
+  })
+  el('[data-theme-button]').addEventListener('click', () => {
+    writeDashTheme(readDashTheme() === 'dark' ? 'light' : 'dark')
+    applyTheme()
+  })
+  // The dashboard may be open in another tab.
+  window.addEventListener('storage', (e) => {
+    if (e.key === DASH_THEME_KEY) applyTheme()
+  })
+  localeSelect.addEventListener('change', () => {
+    const code = setLocale(localeSelect.value)
+    window.history.replaceState({}, '', appPath(dashCodeToLocaleTag(code), 'login'))
+  })
+  onLocaleChange(renderLanguage)
 
   const authError = new URLSearchParams(window.location.search).get('auth_error')
   if (authError) {
-    const authErrorMessages: Record<string, string> = {
-      google_not_configured:
-        'Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Railway Variables or .env.local), then redeploy.',
-      access_denied: 'Google sign-in was cancelled.',
-      invalid_state: 'Google sign-in expired. Please try again.',
-      email_not_verified: 'Your Google email is not verified.',
-      oauth_failed: 'Google sign-in failed. Please try again.',
-    }
-    showError(authErrorMessages[authError] || `Google sign-in error: ${authError}`, 'Google sign-in')
+    banner = { title: 'login.g.title', text: [GOOGLE_ERRORS[authError] ?? 'login.g.failed'] }
     window.history.replaceState({}, '', window.location.pathname)
   }
 
+  applyTheme()
+  renderLanguage()
+
   void fetchAuthServerStatus().then((status) => {
-    if (status.googleEnabled) {
-      googleBtn.hidden = false
-      googleDivider.hidden = false
-    }
-    if (!offlineHintEl) return
-    if (status.online && status.localAuth && status.storageReady !== false) {
-      offlineHintEl.hidden = true
-      return
-    }
-    offlineHintEl.hidden = false
-    if (status.reason === 'storage' && status.storageMessage) {
-      offlineHintEl.textContent = status.storageMessage
-    } else if (status.reason === 'outdated_api') {
-      offlineHintEl.textContent =
-        'Account API is outdated. Stop the old historic API server, then run npm run dev and try again.'
-    } else {
-      offlineHintEl.textContent =
-        'Account server is offline. Run npm run dev (starts API on port 3100) before creating an account.'
-    }
+    google = status.googleEnabled === true
+    offline = !status.online || !status.localAuth || status.storageReady === false
+    if (offline) console.warn('[login] account server:', status.reason, status.storageMessage ?? '')
+    render()
   })
 }

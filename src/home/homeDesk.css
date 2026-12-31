@@ -2,7 +2,8 @@
    one solid button. Scoped to .sx-desk so the chart workspace is untouched.
    The theme toggle still swaps the two palettes below. */
 
-#sx-app-root.sx-desk {
+#sx-app-root.sx-desk,
+.sx-login {
   --desk-bg: #ebecee;
   --desk-panel: #ffffff;
   --desk-line: rgba(17, 18, 20, 0.08);
@@ -29,7 +30,8 @@
   transition: none !important;
 }
 
-#sx-app-root.sx-desk[data-dashboard-theme='dark'] {
+#sx-app-root.sx-desk[data-dashboard-theme='dark'],
+.sx-login[data-dashboard-theme='dark'] {
   --desk-bg: #000000;
   background: #000000 !important;
   --desk-panel: #121213;

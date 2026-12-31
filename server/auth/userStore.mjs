@@ -164,11 +164,11 @@ export async function registerUser(dataDir, input) {
 
   const existingEmail = await getUserByEmail(dataDir, email)
   if (existingEmail) {
-    return { ok: false, error: 'An account with this email already exists. Sign in instead.', status: 409 }
+    return { ok: false, error: 'An account with this email already exists. Sign in instead.', code: 'email_taken', status: 409 }
   }
   const existingMobile = await getUserByMobile(dataDir, mobile)
   if (existingMobile) {
-    return { ok: false, error: 'An account with this mobile number already exists.', status: 409 }
+    return { ok: false, error: 'An account with this mobile number already exists.', code: 'mobile_taken', status: 409 }
   }
 
   const { passwordHash, passwordSalt } = createPasswordCreds(password)

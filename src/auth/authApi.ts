@@ -20,7 +20,7 @@ export type RegisterInput = {
 
 export type AuthApiResult =
   | { ok: true; user: ServerAuthUser }
-  | { ok: false; error: string; offline?: boolean }
+  | { ok: false; error: string; offline?: boolean; status?: number; code?: string }
 
 export type AuthServerStatus = {
   online: boolean
@@ -59,12 +59,14 @@ async function parseAuthResponse(res: Response): Promise<AuthApiResult> {
   if (!json || typeof json !== 'object') {
     return { ok: false, error: formatNonJsonError(res, text), offline: res.status >= 502 }
   }
-  const body = json as { ok?: boolean; user?: ServerAuthUser; error?: string }
+  const body = json as { ok?: boolean; user?: ServerAuthUser; error?: string; code?: string }
   if (!res.ok || !body.ok || !body.user?.email) {
     return {
       ok: false,
       error: body.error || `Request failed (${res.status}).`,
       offline: res.status >= 502,
+      status: res.status,
+      code: body.code,
     }
   }
   return { ok: true, user: { ...body.user, isAdmin: body.user.isAdmin === true } }

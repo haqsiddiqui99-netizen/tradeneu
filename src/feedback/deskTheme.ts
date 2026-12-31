@@ -1,3 +1,6 @@
+/** The dashboard, or the login page. Both carry `data-dashboard-theme`. */
+const shell = () => document.querySelector('#sx-app-root, .sx-login')
+
 /** Theme the user is looking at. The chart overlay covers the desk, so it wins. */
 export function activeDeskTheme(): 'light' | 'dark' {
   const chart = document.getElementById('view-chart')
@@ -5,7 +8,7 @@ export function activeDeskTheme(): 'light' | 'dark' {
     const tone = chart.getAttribute('data-chart-theme')
     if (tone === 'light' || tone === 'dark') return tone
   }
-  const app = document.getElementById('sx-app-root')?.getAttribute('data-dashboard-theme')
+  const app = shell()?.getAttribute('data-dashboard-theme')
   if (app === 'light' || app === 'dark') return app
   return 'dark'
 }
@@ -18,7 +21,7 @@ export function bindDeskTheme(root: HTMLElement): void {
   const apply = () => root.setAttribute('data-dashboard-theme', activeDeskTheme())
   apply()
   const obs = new MutationObserver(apply)
-  const app = document.getElementById('sx-app-root')
+  const app = shell()
   const chart = document.getElementById('view-chart')
   if (app) obs.observe(app, { attributes: true, attributeFilter: ['data-dashboard-theme'] })
   if (chart) obs.observe(chart, { attributes: true, attributeFilter: ['data-chart-theme', 'hidden'] })

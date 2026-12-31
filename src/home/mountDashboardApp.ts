@@ -2,6 +2,7 @@ import './traderLocal.css'
 import './dashboardTheme.css'
 import './homeDesk.css'
 import './surrealHero.css'
+import { readDashTheme, writeDashTheme, type DashboardThemeMode } from './dashTheme'
 import { tradeneuBrandHtml } from '../brand/tradeneuMark'
 import {
   Chart,
@@ -102,7 +103,6 @@ import {
 import { readDisplayName, readUserAvatar } from './dashboardUserPrefs'
 
 const LS_LOCALE = 'suplexity-dash-locale'
-const LS_THEME = 'suplexity-dash-theme-v3'
 const LS_ACCOUNT_TIER = 'suplexity-account-tier'
 const LS_TESTING_TAB = 'suplexity-dash-testing-tab'
 
@@ -160,26 +160,6 @@ function sessionLimitForTier(tier: 'free' | 'intermediate' | 'pro'): number {
 function parseSessionBalanceNumber(raw: string): number | null {
   const n = Number(String(raw).replace(/[^0-9.-]/g, ''))
   return Number.isFinite(n) ? n : null
-}
-
-type DashboardThemeMode = 'dark' | 'light'
-
-function readDashTheme(): DashboardThemeMode {
-  try {
-    const v = localStorage.getItem(LS_THEME)
-    if (v === 'light' || v === 'dark') return v
-  } catch {
-    /* noop */
-  }
-  return 'light'
-}
-
-function writeDashTheme(mode: DashboardThemeMode) {
-  try {
-    localStorage.setItem(LS_THEME, mode)
-  } catch {
-    /* noop */
-  }
 }
 
 function applyDashTheme(appRoot: HTMLElement, mode: DashboardThemeMode) {

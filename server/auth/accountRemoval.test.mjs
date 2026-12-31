@@ -56,9 +56,9 @@ globalThis.fetch = (url, init) => {
   )
 }
 /** The whole redirect round trip. Returns where Google sign-in ends. */
-async function googleSignIn(c, email) {
+async function googleSignIn(c, email, lang = '') {
   googleEmail = email
-  const go = await c('GET', '/api/auth/google')
+  const go = await c('GET', `/api/auth/google${lang && `?lang=${lang}`}`)
   const state = new URL(go.location).searchParams.get('state')
   return (await c('GET', `/api/auth/google/callback?code=x&state=${state}`)).location
 }
@@ -175,7 +175,11 @@ try {
   assert.equal((await old('GET', '/api/auth/me')).status, 200)
   const owner = client()
   const back = await googleSignIn(owner, 'own@example.test')
-  assert.ok(!back.includes('auth_error'), back)
+  assert.equal(back, '/en-US/testing/dashboard')
+  // People come back in the language they left in; anything else in ?lang= is ignored.
+  assert.equal(await googleSignIn(client(), 'lang@example.test', 'de'), '/de/testing/dashboard')
+  assert.equal(await googleSignIn(client(), 'lang@example.test', '//evil.test'), '/en-US/testing/dashboard')
+  assert.equal((await client()('GET', '/api/auth/google/callback?error=access_denied&state=x.ja')).location, '/ja/login?auth_error=access_denied')
   pay('own@example.test', 'pay_own')
   for (const c of [stranger, phone, old]) {
     assert.equal((await c('GET', '/api/auth/profile')).status, 401)

@@ -30,14 +30,14 @@
 }
 
 .sx-fb[data-dashboard-theme='dark'] {
-  --fb-bg: #121416;
-  --fb-panel: #1c1f24;
-  --fb-field: #121416;
+  --fb-bg: #000000;
+  --fb-panel: #121213;
+  --fb-field: #1c1c1e;
   --fb-line: rgba(255, 255, 255, 0.08);
   --fb-line-strong: rgba(255, 255, 255, 0.16);
-  --fb-text: #f6f2fb;
-  --fb-muted: #c4b5d4;
-  --fb-faint: #8d7a9e;
+  --fb-text: #f1f3f6;
+  --fb-muted: #a8a9ad;
+  --fb-faint: #8e9096;
   --fb-btn: #34383f;
   --fb-btn-ink: #ffffff;
   --fb-hover: rgba(255, 255, 255, 0.06);

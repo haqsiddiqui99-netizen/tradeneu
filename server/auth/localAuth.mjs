@@ -122,13 +122,14 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
       if (isGoogleAddress(dataDir, req.body?.email)) {
         res.status(409).json({
           ok: false,
+          code: 'google_account',
           error: 'This email already signs in with Google. Use the Google button to sign in.',
         })
         return
       }
       const result = await registerUser(dataDir, req.body ?? {})
       if (!result.ok) {
-        res.status(result.status ?? 400).json({ ok: false, error: result.error })
+        res.status(result.status ?? 400).json({ ok: false, code: result.code, error: result.error })
         return
       }
       const secure = isSecureRequest(req)

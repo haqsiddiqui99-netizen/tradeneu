@@ -1,4 +1,6 @@
 import './legalDocModal.css'
+import { activeDeskTheme } from '../feedback/deskTheme'
+import { te } from '../i18n'
 import { getTradeneuGrievanceHtml, TRADENEU_GRIEVANCE_TITLE } from './tradeneuGrievanceContent'
 import { getTradeneuPrivacyHtml, TRADENEU_PRIVACY_TITLE } from './tradeneuPrivacyContent'
 import { getTradeneuRefundHtml, TRADENEU_REFUND_TITLE } from './tradeneuRefundContent'
@@ -28,6 +30,7 @@ export function openLegalDocModal(kind: LegalDocKind = 'terms'): void {
 
   const root = document.createElement('div')
   root.className = 'sx-legal'
+  root.setAttribute('data-dashboard-theme', activeDeskTheme())
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-modal', 'true')
   root.setAttribute('aria-labelledby', 'sx-legal-title')
@@ -36,11 +39,11 @@ export function openLegalDocModal(kind: LegalDocKind = 'terms'): void {
     <div class="sx-legal__panel">
       <header class="sx-legal__head">
         <h2 class="sx-legal__title" id="sx-legal-title">${title}</h2>
-        <button type="button" class="sx-legal__close" data-sx-legal-close aria-label="Close">×</button>
+        <button type="button" class="sx-legal__close" data-sx-legal-close aria-label="${te('feedback.close')}">×</button>
       </header>
       <div class="sx-legal__body">${bodyHtml}</div>
       <footer class="sx-legal__foot">
-        <button type="button" class="sx-legal__done" data-sx-legal-close>Close</button>
+        <button type="button" class="sx-legal__done" data-sx-legal-close>${te('feedback.close')}</button>
       </footer>
     </div>
   `

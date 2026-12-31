@@ -48,13 +48,20 @@ function isSecureRequest(req) {
   return proto === 'https'
 }
 
-function loginPath() {
-  return '/en-US/login'
+/** URL language tags (src/appLocale.ts). The state carries one, so people come back in their language. */
+const LOCALE_TAGS = ['en-US', 'es', 'de', 'fr', 'tr', 'uk', 'pt', 'ru', 'ja', 'ko']
+
+function localeTag(value) {
+  return LOCALE_TAGS.includes(value) ? value : 'en-US'
 }
 
-function homePath(email) {
-  if (email && isAdminEmail(email)) return '/en-US/admin'
-  return '/en-US/testing/dashboard'
+function loginPath(tag) {
+  return `/${tag}/login`
+}
+
+function homePath(email, tag) {
+  if (email && isAdminEmail(email)) return `/${tag}/admin`
+  return `/${tag}/testing/dashboard`
 }
 
 function redirectUri(req) {
@@ -209,11 +216,12 @@ export function mountGoogleAuthRoutes(app, { dataDir }) {
   })
 
   app.get('/api/auth/google', (req, res) => {
+    const tag = localeTag(req.query.lang)
     if (!googleConfigured()) {
-      res.redirect(`${loginPath()}?auth_error=google_not_configured`)
+      res.redirect(`${loginPath(tag)}?auth_error=google_not_configured`)
       return
     }
-    const state = crypto.randomBytes(24).toString('base64url')
+    const state = `${crypto.randomBytes(24).toString('base64url')}.${tag}`
     const secure = isSecureRequest(req)
     setOAuthStateCookie(res, state, { secure })
 
@@ -231,9 +239,10 @@ export function mountGoogleAuthRoutes(app, { dataDir }) {
 
   app.get('/api/auth/google/callback', async (req, res) => {
     const secure = isSecureRequest(req)
+    const tag = localeTag(String(req.query.state ?? '').split('.')[1])
     const fail = (code) => {
       clearOAuthStateCookie(res)
-      res.redirect(`${loginPath()}?auth_error=${encodeURIComponent(code)}`)
+      res.redirect(`${loginPath(tag)}?auth_error=${encodeURIComponent(code)}`)
     }
 
     if (!googleConfigured()) {
@@ -292,7 +301,7 @@ export function mountGoogleAuthRoutes(app, { dataDir }) {
         ip: clientIp(req),
       })
       setSessionCookie(res, user, { secure })
-      res.redirect(homePath(user.email))
+      res.redirect(homePath(user.email, tag))
     } catch (e) {
       console.error('[auth] google callback error:', e?.message || e)
       fail('oauth_failed')
