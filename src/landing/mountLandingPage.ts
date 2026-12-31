@@ -1,21 +1,28 @@
 import './landingPage.css'
 import { resolveAppPath, resolveLegalPath } from '../appPaths'
-import { getLocale, setLocale, te, translateDom, type MessageKey } from '../i18n'
+import { getLocale, onLocaleChange, setLocale, t, tCount, te, translateDom, type MessageKey } from '../i18n'
 import { DASH_LOCALES, isDashLocaleCode, type DashLocaleCode } from '../home/dashboardLocales'
 import { dashCodeToLocaleTag } from '../appLocale'
 import { FEATURE_GROUPS, PRICING } from '../views/planCatalog'
-import {
-  HERO_EXAMPLE_CURVE,
-  HERO_EXAMPLE_NET,
-  HERO_EXAMPLE_PRICE,
-  HERO_EXAMPLE_WINRATE,
-} from '../home/heroSparkline'
+import { money, num, pct } from '../home/homeFormat'
 import { tradeneuMarkSvg } from '../brand/tradeneuMark'
+import { MARKET_CLOSES } from './landingData'
+import {
+  EXAMPLE_NET,
+  EXAMPLE_TRADES,
+  EXAMPLE_WINS,
+  exampleCurve,
+  exampleJournalHtml,
+  exampleTradeHtml,
+  mountLandingReplay,
+  replayPlotHtml,
+  replayStepsHtml,
+} from './landingReplay'
 
 const CARD_FEATURES: Record<'free' | 'intermediate' | 'pro', MessageKey[]> = {
-  free: ['landing.feat.sessions2', 'landing.feat.indicator1', 'landing.feat.retention1w'],
-  intermediate: ['landing.feat.sessions10', 'landing.feat.indicators3', 'landing.feat.retention6m', 'landing.feat.charts2'],
-  pro: ['landing.feat.sessionsUnlimited', 'landing.feat.indicatorsCharts', 'landing.feat.secondsCme', 'landing.feat.retentionUnlimited'],
+  free: ['landing.feat.sessions2', 'landing.x.f.trades50', 'landing.x.f.month1', 'landing.feat.indicator1'],
+  intermediate: ['landing.feat.sessions10', 'landing.x.f.trades200', 'landing.x.f.month6', 'landing.x.f.ultra'],
+  pro: ['landing.feat.sessionsUnlimited', 'landing.feat.indicatorsCharts', 'landing.feat.secondsCme', 'landing.x.f.premium'],
 }
 
 function featureList(tier: keyof typeof CARD_FEATURES): string {
@@ -112,12 +119,11 @@ function navDrop(
   id: string,
   labelKey: MessageKey,
   items: Array<[string, string, MessageKey, MessageKey]>,
-  pricing = false,
 ): string {
   const links = items
     .map(
       ([href, icon, title, detail]) => `
-        <a class="sx-land-drop__item" href="${href}" ${pricing ? 'data-land-pricing' : 'data-land-home'}>
+        <a class="sx-land-drop__item" href="${href}" data-land-home>
           <span class="sx-land-drop__ico" aria-hidden="true">${icon}</span>
           <span>
             <strong data-i18n="${title}">${te(title)}</strong>
@@ -145,7 +151,13 @@ function featureBands(): string {
     ['feature-why', '03', ICON_TARGET, 'landing.drop.whyTitle', 'landing.drop.whyDesc', 'landing.feature.whyBody'],
     ['feature-desk', '04', ICON_PLAY, 'landing.drop.deskTitle', 'landing.drop.deskDesc', 'landing.feature.deskBody'],
   ]
-  const stages = [featureCandles(), featureJournal(), featureWhy(), featureDesk()]
+  const picture = (html: string) => `<div class="sx-land-feat__stage" aria-hidden="true">${html}</div>`
+  const stages = [
+    picture(featureCandles()),
+    `<div class="sx-land-feat__stage">${exampleJournalHtml()}</div>`,
+    `<div class="sx-land-feat__stage sx-lr-trade" data-lr-example>${exampleTradeHtml()}</div>`,
+    picture(featureDesk()),
+  ]
   return bands
     .map(
       ([id, n, icon, title, lede, body], i) => `
@@ -159,7 +171,7 @@ function featureBands(): string {
             <p class="sx-land-feat__lede" data-i18n="${lede}">${te(lede)}</p>
             <p data-i18n="${body}">${te(body)}</p>
           </div>
-          <div class="sx-land-feat__stage" aria-hidden="true">${stages[i]}</div>
+          ${stages[i]}
         </article>`,
     )
     .join('')
@@ -176,37 +188,141 @@ function featureCandles(): string {
   ]
   return `<div class="sx-feat-candles">${bars
     .map(([h, cls]) => `<i class="${cls.trim()}" style="--h:${h}"></i>`)
-    .join('')}</div><p class="sx-feat-caption">Hidden until the next bar</p>`
-}
-
-function featureJournal(): string {
-  return `<ul class="sx-feat-journal">
-    <li><span>Long XAUUSD</span><b class="is-up">+2.0R</b></li>
-    <li><span>Short EURUSD</span><b class="is-down">−1.0R</b></li>
-    <li><span>Long NAS100</span><b class="is-up">+1.4R</b></li>
-  </ul>`
-}
-
-function featureWhy(): string {
-  return `<div class="sx-feat-why">
-    <p>Late entry</p>
-    <p>Stop too tight</p>
-    <p>Against trend</p>
-  </div>`
+    .join('')}</div><p class="sx-feat-caption" data-i18n="landing.x.hiddenBars">${te('landing.x.hiddenBars')}</p>`
 }
 
 function featureDesk(): string {
   return `<div class="sx-feat-desk">
-    <span>XAUUSD · 15m</span>
-    <strong>Replay</strong>
-    <em>Next bar</em>
+    <span>XAUUSD · 1h</span>
+    <strong data-i18n="landing.terminal.live">${te('landing.terminal.live')}</strong>
+    <em data-i18n="landing.app.nextBar">${te('landing.app.nextBar')}</em>
   </div>`
 }
 
+/** Four pictures of what the results show, by how many trades they need. */
+function tellCards(): string {
+  const green = 'var(--up)'
+  const red = 'var(--down)'
+  const grey = '#6a7392'
+  const violet = '#8f7bff'
+  const line = (d: string, color: string, width = 2.5, dashed = false) =>
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 5"' : ''}/>`
+  const dot = (x: number, y: number, radius: number, color: string) => `<circle cx="${x}" cy="${y}" r="${radius}" fill="${color}"/>`
+  const paths =
+    line('M24 48H216', grey, 1.5, true) +
+    line('M24 48L62 53 96 60 128 56 172 74', red) +
+    line('M24 48L58 40 92 45 130 28 172 20', green) +
+    dot(24, 48, 5, '#fff') +
+    dot(180, 19, 8, green) +
+    dot(180, 76, 8, red)
+  const bars =
+    line('M16 58H224', grey, 1.5) +
+    [26, -14, 32, -17, -12, 22, 36, -16, 28, -14]
+      .map(
+        (h, i) =>
+          `<rect x="${23 + i * 20}" y="${h > 0 ? 56 - h : 60}" width="13" height="${Math.abs(h)}" rx="3" fill="${h > 0 ? green : red}"/>`,
+      )
+      .join('')
+  const futures =
+    line('M16 20H224', green, 1.5, true) +
+    line('M20 64L52 70 84 60 116 66 148 54 180 60 212 50', grey, 2) +
+    line('M20 64L52 56 84 64 116 50 148 58 180 44 212 47', grey, 2) +
+    line('M20 64L52 72 84 68 116 80 148 86', red) +
+    line('M20 64L52 58 84 50 116 38 148 42 180 28 206 20', violet, 3) +
+    dot(20, 64, 5, '#fff') +
+    dot(206, 20, 6, violet)
+  const pictures: Array<[1 | 10 | 30 | 100, string]> = [
+    [1, paths],
+    [10, bars],
+    [30, futures],
+    [100, hourGrid()],
+  ]
+  return pictures
+    .map(([count, picture], i) => {
+      const key = `home.tell.${count}` as MessageKey
+      return `
+            <li class="sx-land-why__card sx-land-why__card--${(i % 3) + 1}">
+              <div class="sx-land-why__visual" aria-hidden="true"><svg viewBox="0 0 240 96">${picture}</svg></div>
+              <span class="sx-land-why__index" data-land-after="${count}"></span>
+              <h3 data-i18n="${key}">${te(key)}</h3>
+            </li>`
+    })
+    .join('')
+}
+
+/** Good and bad hours, as a grid of green and red cells. */
+function hourGrid(): string {
+  const rows = [
+    [1, -1, 2, 0, 1, -1],
+    [2, 1, 3, 1, 2, 0],
+    [3, 2, -1, 2, 3, 1],
+    [-2, 0, -1, -3, 0, -2],
+  ]
+  return rows
+    .flatMap((row, y) =>
+      row.map(
+        (v, x) =>
+          `<rect x="${27 + x * 32}" y="${7 + y * 21}" width="28" height="17" rx="4" fill="${v > 0 ? 'var(--up)' : v < 0 ? 'var(--down)' : '#6a7392'}" opacity="${v ? (0.2 + Math.abs(v) * 0.26).toFixed(2) : 0.25}"/>`,
+      ),
+    )
+    .join('')
+}
+
+function toolCards(): string {
+  const tools: Array<[string, boolean]> = [
+    ['strategies', false],
+    ['simulation', false],
+    ['drawdown', true],
+    ['challenge', false],
+    ['ai', false],
+    ['notes', true],
+  ]
+  return tools
+    .map(([id, everyPlan]) => {
+      const plan: MessageKey = everyPlan ? 'landing.x.everyPlan' : 'landing.x.ultraUp'
+      const title = `landing.x.tool.${id}` as MessageKey
+      const text = `landing.x.tool.${id}Text` as MessageKey
+      return `
+            <li class="sx-land-step">
+              <span class="sx-land-mkt__kind" data-i18n="${plan}">${te(plan)}</span>
+              <h3 data-i18n="${title}">${te(title)}</h3>
+              <p data-i18n="${text}">${te(text)}</p>
+            </li>`
+    })
+    .join('')
+}
+
+function questions(): string {
+  return [1, 2, 3, 4, 5]
+    .map((n) => {
+      const q = `landing.x.q${n}` as MessageKey
+      const a = `landing.x.a${n}` as MessageKey
+      return `<details><summary data-i18n="${q}">${te(q)}</summary><p data-i18n="${a}">${te(a)}</p></details>`
+    })
+    .join('')
+}
+
+/** Text with a number or a date in it, which `translateDom` cannot refill by key. */
+function paintLandingNumbers(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('[data-land-after]').forEach((el) => {
+    el.textContent = t('home.tellAfter', { trades: tCount('unit.trades', Number(el.dataset.landAfter)) })
+  })
+  root.querySelectorAll<HTMLElement>('[data-land-since]').forEach((el) => {
+    el.textContent = t('landing.x.since', { year: el.dataset.landSince ?? '' })
+  })
+  root.querySelectorAll<HTMLElement>('[data-land-change]').forEach((el) => {
+    const v = Number(el.dataset.landChange)
+    el.textContent = `${v < 0 ? '−' : '+'}${num(Math.abs(v), 1)}%`
+  })
+  const net = root.querySelector('[data-land-net]')
+  if (net) net.textContent = money(EXAMPLE_NET, { sign: true })
+  const wins = root.querySelector('[data-land-wins]')
+  if (wins) wins.textContent = pct((EXAMPLE_WINS / EXAMPLE_TRADES.length) * 100)
+}
+
 /**
- * Public marketing page. Static on purpose: no session store and no charting
- * library. The app window in the hero is a drawn example, labelled as one, so a
- * visitor can see the replay cursor and hidden future before they sign in.
+ * Public marketing page. No session store and no charting library: the replay
+ * window plays saved gold prices, so a visitor can try it before they sign in.
  *
  * Always dark. A signed-out visitor has not chosen a chart theme yet.
  */
@@ -245,27 +361,29 @@ export function mountLandingPage(root: HTMLElement): void {
     })
     .join('')
 
-  const marketList: Array<[string, MessageKey, MessageKey, string]> = [
-    ['XAUUSD', 'landing.mkt.gold', 'landing.mkt.metals', '+0.84%'],
-    ['EURUSD', 'landing.mkt.eurusd', 'landing.mkt.fx', '+0.12%'],
-    ['GBPUSD', 'landing.mkt.gbpusd', 'landing.mkt.fx', '−0.21%'],
-    ['USDJPY', 'landing.mkt.usdjpy', 'landing.mkt.fx', '+0.37%'],
-    ['NAS100', 'landing.mkt.nas', 'landing.mkt.index', '+1.06%'],
-    ['BTCUSD', 'landing.mkt.btc', 'landing.mkt.crypto', '+2.41%'],
+  const marketList: Array<[string, MessageKey, MessageKey, number]> = [
+    ['XAUUSD', 'landing.mkt.gold', 'landing.mkt.metals', 2011],
+    ['EURUSD', 'landing.mkt.eurusd', 'landing.mkt.fx', 2011],
+    ['GBPUSD', 'landing.mkt.gbpusd', 'landing.mkt.fx', 2011],
+    ['USDJPY', 'landing.mkt.usdjpy', 'landing.mkt.fx', 2011],
+    ['XAGUSD', 'landing.x.silver', 'landing.mkt.metals', 2011],
+    ['BTCUSD', 'landing.mkt.btc', 'landing.mkt.crypto', 2017],
   ]
   const markets = marketList
-    .map(
-      ([symbol, name, kind, chg], i) => `
+    .map(([symbol, name, kind, since], i) => {
+      const closes = MARKET_CLOSES[symbol]!
+      const change = (closes[closes.length - 1]! / closes[0]! - 1) * 100
+      return `
             <li class="sx-land-mkt" style="--mkt-i:${i}">
               <div class="sx-land-mkt__row">
                 <span class="sx-land-mkt__kind" data-i18n="${kind}">${te(kind)}</span>
-                <span class="sx-land-mkt__chg${chg.startsWith('−') ? ' is-down' : ''}">${chg}</span>
+                <span class="sx-land-mkt__chg${change < 0 ? ' is-down' : ''}" data-land-change="${change.toFixed(3)}"></span>
               </div>
               <strong>${symbol}</strong>
-              <span class="sx-land-mkt__name" data-i18n="${name}">${te(name)}</span>
-              ${miniSparkSvg(i + 3, !chg.startsWith('−'))}
-            </li>`,
-    )
+              <span class="sx-land-mkt__name"><span data-i18n="${name}">${te(name)}</span> · <span data-land-since="${since}"></span></span>
+              ${marketSpark(closes, change >= 0)}
+            </li>`
+    })
     .join('')
 
   const tickerItems = marketList
@@ -294,14 +412,14 @@ export function mountLandingPage(root: HTMLElement): void {
         ${navDrop('markets', 'landing.nav.markets', [
           ['#markets', ICON_CHART, 'landing.drop.metalsTitle', 'landing.drop.metalsDesc'],
           ['#markets', ICON_CHART, 'landing.drop.fxTitle', 'landing.drop.fxDesc'],
-          ['#markets', ICON_CHART, 'landing.drop.indicesTitle', 'landing.drop.indicesDesc'],
+          ['#markets', ICON_CHART, 'landing.x.stocks', 'landing.x.stocksText'],
           ['#markets', ICON_CHART, 'landing.drop.cryptoTitle', 'landing.drop.cryptoDesc'],
         ])}
         ${navDrop('pricing', 'landing.nav.pricing', [
           ['#pricing', ICON_TARGET, 'landing.price.beginner', 'landing.drop.beginnerDesc'],
           ['#pricing', ICON_CHART, 'landing.price.intermediate', 'landing.drop.intermediateDesc'],
           ['#pricing', ICON_STEP, 'landing.price.pro', 'landing.drop.proDesc'],
-        ], true)}
+        ])}
       </nav>
       <div class="sx-land__nav-actions">
         ${landLocaleHtml()}
@@ -339,10 +457,10 @@ export function mountLandingPage(root: HTMLElement): void {
           <div class="sx-land-deck__hud" aria-hidden="true">
             <span class="sx-land-deck__pulse"><i></i><span data-i18n="landing.terminal.live">${te('landing.terminal.live')}</span></span>
             <span class="sx-land-deck__pair" data-i18n="landing.example.symbol">${te('landing.example.symbol')}</span>
-            <span class="sx-land-deck__count" data-i18n="landing.deck.revealed">${te('landing.deck.revealed')}</span>
+            <span class="sx-land-deck__count" data-lr="count"></span>
             <span class="sx-land-deck__seal" data-i18n="landing.deck.sealed">${te('landing.deck.sealed')}</span>
           </div>
-          <div class="sx-land-deck__meter" aria-hidden="true"><i></i></div>
+          <div class="sx-land-deck__meter" aria-hidden="true"><i data-lr="meter"></i></div>
           ${appWindow()}
           <span class="sx-land-deck__tick sx-land-deck__tick--tl" aria-hidden="true"></span>
           <span class="sx-land-deck__tick sx-land-deck__tick--tr" aria-hidden="true"></span>
@@ -351,20 +469,20 @@ export function mountLandingPage(root: HTMLElement): void {
         </div>
         <div class="sx-land-float sx-land-float--net" aria-hidden="true">
           <span class="sx-land-float__label" data-i18n="landing.netResult">${te('landing.netResult')}</span>
-          <strong class="is-up">${HERO_EXAMPLE_NET}</strong>
-          <span class="sx-land-float__sub" data-i18n="landing.app.equity">${te('landing.app.equity')}</span>
+          <strong class="is-up" data-land-net></strong>
+          <span class="sx-land-float__sub" data-i18n="landing.x.curve">${te('landing.x.curve')}</span>
           ${equitySparkSvg()}
         </div>
         <div class="sx-land-float sx-land-float--win" aria-hidden="true">
-          ${winRing(HERO_EXAMPLE_WINRATE)}
+          ${winRing((EXAMPLE_WINS / EXAMPLE_TRADES.length) * 100)}
           <div>
             <span class="sx-land-float__label" data-i18n="landing.winRate">${te('landing.winRate')}</span>
-            <strong>${HERO_EXAMPLE_WINRATE}</strong>
-            <span class="sx-land-float__sub">24 <span data-i18n="landing.stat.trades">${te('landing.stat.trades')}</span></span>
+            <strong data-land-wins></strong>
+            <span class="sx-land-float__sub" data-i18n="landing.x.wins">${te('landing.x.wins')}</span>
           </div>
         </div>
       </div>
-      <p class="sx-land-stage__caption" data-i18n="landing.example.meta">${te('landing.example.meta')}</p>
+      <p class="sx-land-stage__caption" data-lr="when"></p>
     </section>
 
     <section class="sx-land-ticker" aria-label="${te('landing.ticker.title')}" data-i18n-aria-label="landing.ticker.title">
@@ -404,6 +522,24 @@ export function mountLandingPage(root: HTMLElement): void {
       <ul class="sx-land-why__grid">${whyCards}</ul>
     </section>
 
+    <section class="sx-land-why" id="results" aria-labelledby="sx-land-tell-title">
+      <div class="sx-land-head">
+        <span class="sx-land-pill" data-i18n="landing.x.tellPill">${te('landing.x.tellPill')}</span>
+        <h2 id="sx-land-tell-title" data-i18n="landing.x.tellTitle">${te('landing.x.tellTitle')}</h2>
+        <p data-i18n="landing.x.tellSub">${te('landing.x.tellSub')}</p>
+      </div>
+      <ul class="sx-land-why__grid sx-lr-four">${tellCards()}</ul>
+    </section>
+
+    <section class="sx-land-how" id="tools" aria-labelledby="sx-land-tools-title">
+      <div class="sx-land-head">
+        <span class="sx-land-pill" data-i18n="landing.x.toolsPill">${te('landing.x.toolsPill')}</span>
+        <h2 id="sx-land-tools-title" data-i18n="landing.x.toolsTitle">${te('landing.x.toolsTitle')}</h2>
+        <p data-i18n="landing.x.toolsSub">${te('landing.x.toolsSub')}</p>
+      </div>
+      <ul class="sx-land-how__list sx-lr-tools">${toolCards()}</ul>
+    </section>
+
     <section class="sx-land-markets" id="markets" aria-labelledby="sx-land-mkt-title">
       <div class="sx-land-head">
         <span class="sx-land-pill" data-i18n="landing.markets.pill">${te('landing.markets.pill')}</span>
@@ -413,21 +549,10 @@ export function mountLandingPage(root: HTMLElement): void {
       <ul class="sx-land-markets__grid">${markets}</ul>
     </section>
 
-    <section class="sx-land-final" id="start">
-      <div class="sx-land-final__glow" aria-hidden="true"></div>
-      <span class="sx-land-pill" data-i18n="landing.final.pill">${te('landing.final.pill')}</span>
-      <h2 data-i18n="landing.final.title">${te('landing.final.title')}</h2>
-      <p data-i18n="landing.final.sub">${te('landing.final.sub')}</p>
-      <a class="sx-land-btn sx-land-btn--solid sx-land-btn--lg" href="${loginPath}" data-land-login>
-        <span data-i18n="landing.cta">${te('landing.cta')}</span>
-        ${ICON_ARROW}
-      </a>
-    </section>
-
     <section class="sx-land-price" id="pricing" aria-labelledby="sx-land-price-title">
       <p class="sx-price-pill" data-i18n="landing.price.eyebrow">${te('landing.price.eyebrow')}</p>
       <h2 id="sx-land-price-title" data-i18n="landing.price.title">${te('landing.price.title')}</h2>
-      <div class="sx-price-cycle" role="group" aria-label="${te('landing.nav.pricing')}">
+      <div class="sx-price-cycle" role="group" aria-label="${te('landing.x.cycle')}" data-i18n-aria-label="landing.x.cycle">
         <button type="button" class="is-on" data-cycle="monthly" aria-pressed="true" data-i18n="landing.price.monthly">${te('landing.price.monthly')}</button>
         <button type="button" data-cycle="quarterly" aria-pressed="false" data-i18n="landing.price.quarterly">${te('landing.price.quarterly')}</button>
         <button type="button" data-cycle="yearly" aria-pressed="false" data-i18n="landing.price.yearly">${te('landing.price.yearly')}</button>
@@ -463,6 +588,8 @@ export function mountLandingPage(root: HTMLElement): void {
           <a class="sx-price-card__btn sx-price-card__btn--solid" href="${loginPath}" data-land-login data-i18n="landing.price.upgradePremium">${te('landing.price.upgradePremium')}</a>
         </li>
       </ul>
+      <details class="sx-lr-compare">
+        <summary data-i18n="landing.price.compare">${te('landing.price.compare')}</summary>
       <div class="sx-price-compare">
         <div class="sx-price-compare__bar">
           <h3 data-i18n="landing.price.compare">${te('landing.price.compare')}</h3>
@@ -474,16 +601,37 @@ export function mountLandingPage(root: HTMLElement): void {
           <div>
             <p data-i18n="landing.price.intermediate">${te('landing.price.intermediate')}</p>
             <strong>$<span data-compare-price="intermediate">${PRICING.monthly.intermediate.label}</span></strong>
-            <a href="${loginPath}" data-land-login data-i18n="landing.price.trial">${te('landing.price.trial')}</a>
+            <a href="${loginPath}" data-land-login data-i18n="landing.x.chooseUltra">${te('landing.x.chooseUltra')}</a>
           </div>
           <div>
             <p data-i18n="landing.price.pro">${te('landing.price.pro')}</p>
             <strong>$<span data-compare-price="pro">${PRICING.monthly.pro.label}</span></strong>
-            <a href="${loginPath}" data-land-login data-i18n="landing.price.trial">${te('landing.price.trial')}</a>
+            <a href="${loginPath}" data-land-login data-i18n="landing.x.choosePremium">${te('landing.x.choosePremium')}</a>
           </div>
         </div>
         ${compareTables()}
       </div>
+      </details>
+    </section>
+
+    <section class="sx-land-how" id="questions" aria-labelledby="sx-land-qa-title">
+      <div class="sx-land-head">
+        <span class="sx-land-pill" data-i18n="landing.x.qaPill">${te('landing.x.qaPill')}</span>
+        <h2 id="sx-land-qa-title" data-i18n="landing.x.qaTitle">${te('landing.x.qaTitle')}</h2>
+        <p data-i18n="landing.x.qaSub">${te('landing.x.qaSub')}</p>
+      </div>
+      <div class="sx-lr-qa">${questions()}</div>
+    </section>
+
+    <section class="sx-land-final" id="start">
+      <div class="sx-land-final__glow" aria-hidden="true"></div>
+      <span class="sx-land-pill" data-i18n="landing.final.pill">${te('landing.final.pill')}</span>
+      <h2 data-i18n="landing.final.title">${te('landing.final.title')}</h2>
+      <p data-i18n="landing.final.sub">${te('landing.final.sub')}</p>
+      <a class="sx-land-btn sx-land-btn--solid sx-land-btn--lg" href="${loginPath}" data-land-login>
+        <span data-i18n="landing.cta">${te('landing.cta')}</span>
+        ${ICON_ARROW}
+      </a>
     </section>
   </main>
 
@@ -507,16 +655,16 @@ export function mountLandingPage(root: HTMLElement): void {
 </div>`
 
   translateDom(root)
+  paintLandingNumbers(root)
+  const stop = onLocaleChange(() => {
+    if (root.querySelector('.sx-land')) paintLandingNumbers(root)
+    else stop()
+  })
   wireLandingNav(root)
+  mountLandingReplay(root)
 }
 
 function wireLandingNav(root: HTMLElement): void {
-  const land = root.querySelector('.sx-land')
-  if (!land) return
-  const showPricing = (on: boolean) => {
-    land.classList.toggle('is-pricing', on)
-    if (on) window.scrollTo(0, 0)
-  }
   const closeLocale = () => {
     const wrap = root.querySelector<HTMLElement>('[data-land-locale]')
     if (!wrap) return
@@ -633,17 +781,9 @@ function wireLandingNav(root: HTMLElement): void {
       void import('../feedback/contactModal').then((m) => m.openContactModal(kind))
     })
   })
-  root.querySelectorAll('[data-land-pricing]').forEach((link) => {
-    link.addEventListener('click', (event) => {
-      event.preventDefault()
-      closeDrops()
-      showPricing(true)
-    })
-  })
   root.querySelectorAll<HTMLAnchorElement>('[data-land-home]').forEach((link) => {
     link.addEventListener('click', (event) => {
       closeDrops()
-      showPricing(false)
       const href = link.getAttribute('href')
       if (!href?.startsWith('#')) return
       const target = root.querySelector(href)
@@ -722,8 +862,6 @@ const ICON_TARGET = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"
 const ICON_STEP = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5v14l9-7-9-7z"/><path d="M18 5v14"/></svg>`
 const ICON_CHART = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>`
 
-type Bar = { o: number; h: number; l: number; c: number }
-
 function seeded(seed: number): () => number {
   let s = seed
   return () => {
@@ -732,76 +870,9 @@ function seeded(seed: number): () => number {
   }
 }
 
-/** A gently rising 15m gold tape, shifted so the bar under the cursor closes at the example price. */
-function exampleTape(count: number, cursor: number): Bar[] {
-  const rand = seeded(42)
-  const bars: Bar[] = []
-  let price = 2360
-  for (let i = 0; i < count; i++) {
-    const o = price
-    const c = o + (rand() - 0.46) * 7.5 + 0.35
-    const h = Math.max(o, c) + rand() * 2.6
-    const l = Math.min(o, c) - rand() * 2.6
-    bars.push({ o, h, l, c })
-    price = c
-  }
-  const target = Number(HERO_EXAMPLE_PRICE.replace(/,/g, ''))
-  const shift = target - bars[cursor]!.c
-  return bars.map((b) => ({ o: b.o + shift, h: b.h + shift, l: b.l + shift, c: b.c + shift }))
-}
-
 function appWindow(): string {
-  const W = 1000
-  const H = 330
-  const plotW = 920
-  const count = 62
-  const cursor = 45
-  const entryAt = 34
-  const bars = exampleTape(count, cursor)
-  const hi = Math.max(...bars.map((b) => b.h))
-  const lo = Math.min(...bars.map((b) => b.l))
-  const pad = (hi - lo) * 0.12
-  const top = hi + pad
-  const bottom = lo - pad
-  const y = (p: number) => ((top - p) / (top - bottom)) * H
-  const step = plotW / count
-  const x = (i: number) => step * i + step / 2
-
-  const candles = bars
-    .map((b, i) => {
-      const up = b.c >= b.o
-      const cls = `sx-app__candle ${up ? 'is-up' : 'is-down'}${i > cursor ? ' is-future' : ''}`
-      const bodyTop = y(Math.max(b.o, b.c))
-      const bodyH = Math.max(1.5, Math.abs(y(b.o) - y(b.c)))
-      const cx = x(i)
-      return `<g class="${cls}" style="--i:${i}"><line x1="${cx}" y1="${y(b.h)}" x2="${cx}" y2="${y(b.l)}"/><rect x="${cx - step * 0.32}" y="${bodyTop}" width="${step * 0.64}" height="${bodyH}" rx="1"/></g>`
-    })
-    .join('')
-
-  const entry = bars[entryAt]!.c
-  const risk = 6.5
-  const stop = entry - risk
-  const target = entry + risk * 2
-  const zoneX = x(entryAt)
-  const zoneW = x(cursor) - zoneX
-  const position = `
-    <rect class="sx-app__zone sx-app__zone--tp" x="${zoneX}" y="${y(target)}" width="${zoneW}" height="${y(entry) - y(target)}"/>
-    <rect class="sx-app__zone sx-app__zone--sl" x="${zoneX}" y="${y(entry)}" width="${zoneW}" height="${y(stop) - y(entry)}"/>
-    <line class="sx-app__entry" x1="${zoneX}" y1="${y(entry)}" x2="${zoneX + zoneW}" y2="${y(entry)}"/>`
-
-  const ticks = [0, 1, 2, 3, 4]
-    .map((k) => {
-      const p = top - ((top - bottom) * (k + 0.5)) / 5
-      return `<line class="sx-app__grid" x1="0" y1="${y(p)}" x2="${plotW}" y2="${y(p)}"/><text class="sx-app__axis" x="${plotW + 12}" y="${y(p) + 4}">${p.toFixed(2)}</text>`
-    })
-    .join('')
-
-  const cursorX = x(cursor) + step / 2
-  const last = bars[cursor]!.c
-  const futureW = plotW - cursorX
-
   return `
-  <figure class="sx-app" id="sx-landing-example" aria-label="${te('landing.example.aria')}" data-i18n-aria-label="landing.example.aria">
+  <figure class="sx-app" aria-label="${te('landing.example.aria')}" data-i18n-aria-label="landing.example.aria">
     <div class="sx-app__chrome">
       <span class="sx-app__brand">${MARK}<span class="sx-land__word">Tradeneu</span></span>
       <span class="sx-app__chip" data-i18n="landing.app.journal">${te('landing.app.journal')}</span>
@@ -811,58 +882,23 @@ function appWindow(): string {
     </div>
     <div class="sx-app__toolbar">
       <span class="sx-app__sym" data-i18n="landing.example.symbol">${te('landing.example.symbol')}</span>
-      <span class="sx-app__px">${HERO_EXAMPLE_PRICE}</span>
-      <span class="sx-app__chg">+0.84%</span>
+      <span class="sx-app__px" data-lr="price"></span>
+      <span class="sx-app__chg" data-lr="change"></span>
       <span class="sx-app__sep" aria-hidden="true"></span>
       <span class="sx-app__tool">1m</span>
-      <span class="sx-app__tool is-on">15m</span>
-      <span class="sx-app__tool">1h</span>
+      <span class="sx-app__tool">15m</span>
+      <span class="sx-app__tool is-on">1h</span>
       <span class="sx-app__tool">4h</span>
       <span class="sx-app__sep" aria-hidden="true"></span>
       <span class="sx-app__tool" data-i18n="landing.app.indicators">${te('landing.app.indicators')}</span>
-      <span class="sx-app__step">${ICON_STEP}<span data-i18n="landing.app.nextBar">${te('landing.app.nextBar')}</span></span>
+      ${replayStepsHtml(ICON_STEP)}
     </div>
-    <div class="sx-app__plot" role="img" aria-label="${te('landing.example.equityAria')}" data-i18n-aria-label="landing.example.equityAria">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <pattern id="sx-app-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(120,150,255,0.10)" stroke-width="3"/>
-          </pattern>
-          <linearGradient id="sx-app-cursor" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#6ea8ff" stop-opacity="0"/>
-            <stop offset="0.5" stop-color="#6ea8ff" stop-opacity="1"/>
-            <stop offset="1" stop-color="#6ea8ff" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        ${ticks}
-        ${position}
-        ${candles}
-        <rect class="sx-app__future" x="${cursorX}" y="0" width="${futureW}" height="${H}" fill="url(#sx-app-hatch)"/>
-        <line class="sx-app__cursor" x1="${cursorX}" y1="0" x2="${cursorX}" y2="${H}" stroke="url(#sx-app-cursor)"/>
-        <line class="sx-app__last" x1="0" y1="${y(last)}" x2="${plotW}" y2="${y(last)}"/>
-        <rect class="sx-app__last-tag" x="${plotW + 4}" y="${y(last) - 10}" width="72" height="20" rx="4"/>
-        <text class="sx-app__last-txt" x="${plotW + 12}" y="${y(last) + 4}">${last.toFixed(2)}</text>
-      </svg>
-      <span class="sx-app__tag sx-app__tag--pos" style="left:${(zoneX / W) * 100}%;top:${(y(target) / H) * 100}%" data-i18n="landing.app.long">${te('landing.app.long')}</span>
-      <span class="sx-app__tag sx-app__tag--cursor" style="left:${(cursorX / W) * 100}%" data-i18n="landing.terminal.cursor">${te('landing.terminal.cursor')}</span>
-      <span class="sx-app__tag sx-app__tag--hidden" style="left:${((cursorX + futureW / 2) / W) * 100}%" data-i18n="landing.terminal.hidden">${te('landing.terminal.hidden')}</span>
-    </div>
-    <div class="sx-app__order">
-      <span class="sx-app__buy" data-i18n="landing.app.buy">${te('landing.app.buy')}</span>
-      <span class="sx-app__sell" data-i18n="landing.app.sell">${te('landing.app.sell')}</span>
-      <span class="sx-app__qty"><span data-i18n="landing.app.qty">${te('landing.app.qty')}</span><b>0.50</b></span>
-      <dl class="sx-app__acct">
-        <div><dt data-i18n="landing.app.balance">${te('landing.app.balance')}</dt><dd>$50,000.00</dd></div>
-        <div><dt data-i18n="landing.app.realized">${te('landing.app.realized')}</dt><dd class="is-up">+$2,140.00</dd></div>
-        <div><dt data-i18n="landing.app.unrealized">${te('landing.app.unrealized')}</dt><dd class="is-up">+$312.40</dd></div>
-        <div><dt data-i18n="landing.stat.drawdown">${te('landing.stat.drawdown')}</dt><dd class="is-down">−1.8R</dd></div>
-      </dl>
-    </div>
+    ${replayPlotHtml()}
   </figure>`
 }
 
 function equitySparkSvg(): string {
-  const pts = HERO_EXAMPLE_CURVE
+  const pts = exampleCurve()
   const max = Math.max(...pts)
   const min = Math.min(...pts)
   const w = 180
@@ -876,32 +912,23 @@ function equitySparkSvg(): string {
   </svg>`
 }
 
-function winRing(rate: string): string {
-  const pct = Math.max(0, Math.min(100, Number.parseFloat(rate) || 0))
+function winRing(share: number): string {
   const r = 20
   const c = 2 * Math.PI * r
   return `<svg class="sx-land-float__ring" viewBox="0 0 48 48">
     <defs><linearGradient id="sx-ring-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#a26bff"/></linearGradient></defs>
     <circle cx="24" cy="24" r="${r}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="5"/>
-    <circle cx="24" cy="24" r="${r}" fill="none" stroke="url(#sx-ring-g)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 24 24)"/>
+    <circle cx="24" cy="24" r="${r}" fill="none" stroke="url(#sx-ring-g)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${((c * share) / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 24 24)"/>
   </svg>`
 }
 
-function miniSparkSvg(seed: number, up: boolean): string {
-  const rand = seeded(seed * 97)
-  const n = 24
-  let v = 0
-  const pts: number[] = []
-  for (let i = 0; i < n; i++) {
-    v += (rand() - 0.5) * 2 + (up ? 0.35 : -0.35)
-    pts.push(v)
-  }
-  const max = Math.max(...pts)
-  const min = Math.min(...pts)
-  const w = 120
-  const h = 32
-  const d = pts
-    .map((p, i) => `${i ? 'L' : 'M'}${((i / (n - 1)) * w).toFixed(1)} ${(h - 2 - ((p - min) / (max - min || 1)) * (h - 4)).toFixed(1)}`)
+function marketSpark(closes: readonly number[], up: boolean): string {
+  const max = Math.max(...closes)
+  const min = Math.min(...closes)
+  const w = 300
+  const h = 44
+  const d = closes
+    .map((p, i) => `${i ? 'L' : 'M'}${((i / (closes.length - 1)) * w).toFixed(1)} ${(h - 3 - ((p - min) / (max - min || 1)) * (h - 6)).toFixed(1)}`)
     .join(' ')
   return `<svg class="sx-land-mkt__spark${up ? '' : ' is-down'}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`
 }
@@ -931,8 +958,8 @@ function whyVisualHidden(): string {
 function whyVisualLog(): string {
   const rows: Array<[string, MessageKey, string, boolean]> = [
     ['XAUUSD', 'landing.side.long', '+2.0R', true],
-    ['EURUSD', 'landing.side.short', '−1.0R', false],
-    ['NAS100', 'landing.side.long', '+1.4R', true],
+    ['XAUUSD', 'landing.side.short', '−1.0R', false],
+    ['XAUUSD', 'landing.side.long', '+2.0R', true],
   ]
   return `<ul class="sx-why-log">${rows
     .map(
@@ -943,12 +970,5 @@ function whyVisualLog(): string {
 }
 
 function whyVisualInsight(): string {
-  const rows: Array<[MessageKey, number]> = [
-    ['landing.insight.late', 72],
-    ['landing.insight.stop', 48],
-    ['landing.insight.trend', 30],
-  ]
-  return `<ul class="sx-why-bars">${rows
-    .map(([label, w]) => `<li><span data-i18n="${label}">${te(label)}</span><i style="--w:${w}%"></i></li>`)
-    .join('')}</ul>`
+  return `<svg viewBox="0 0 240 96">${hourGrid()}</svg>`
 }
