@@ -59,6 +59,25 @@ export function appendTelemetryEvent(dataDir, row) {
   }
 }
 
+/** Drops one account's activity rows, for account deletion. */
+export function deleteTelemetryForEmail(dataDir, email) {
+  const file = eventsFilePath(dataDir)
+  const key = String(email || '').trim().toLowerCase()
+  if (!key || !fs.existsSync(file)) return
+  const lines = fs.readFileSync(file, 'utf8').split('\n')
+  const kept = lines.filter((line) => {
+    if (!line.trim()) return false
+    try {
+      return JSON.parse(line).email !== key
+    } catch {
+      return true
+    }
+  })
+  const tmp = `${file}.tmp`
+  fs.writeFileSync(tmp, kept.length ? `${kept.join('\n')}\n` : '', 'utf8')
+  fs.renameSync(tmp, file)
+}
+
 function readTailLines(filePath, maxBytes) {
   if (!fs.existsSync(filePath)) return []
   const stat = fs.statSync(filePath)

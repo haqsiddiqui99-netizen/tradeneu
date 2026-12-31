@@ -25,6 +25,7 @@ import {
 import { recordAuthLogin } from '../telemetry/telemetryRoutes.mjs'
 import { isAdminEmail } from './adminAccess.mjs'
 import { clientIp, newDeviceId, recordDeviceLogin } from './deviceRegistry.mjs'
+import { claimAccountForGoogle } from './userStore.mjs'
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -60,14 +61,53 @@ function redirectUri(req) {
   return `${requestBaseUrl(req)}/api/auth/google/callback`
 }
 
+const googleUsersPath = (dataDir) => path.join(dataDir, 'google-users.json')
+
+function readGoogleUsers(dataDir) {
+  const file = googleUsersPath(dataDir)
+  if (!fs.existsSync(file)) return []
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return Array.isArray(parsed) ? parsed : []
+}
+
+/** @returns {{ email: string, name: string, customName?: string, createdAt?: number } | null} */
+export function findGoogleUser(dataDir, email) {
+  try {
+    return readGoogleUsers(dataDir).find((r) => r && r.email === email) ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the address belongs to someone who signs in with Google. Plans and invoices are stored by
+ * address, so nobody else may take it. Throws when the list cannot be read, rather than say no.
+ */
+export function isGoogleAddress(dataDir, email) {
+  const key = String(email ?? '').trim().toLowerCase()
+  return Boolean(key) && readGoogleUsers(dataDir).some((r) => r?.email === key)
+}
+
+/** Keeps a name chosen in this app, so the next Google sign-in does not replace it. */
+export function renameGoogleUser(dataDir, email, name) {
+  const rows = readGoogleUsers(dataDir)
+  const row = rows.find((r) => r && r.email === email)
+  if (!row) return false
+  row.customName = name
+  fs.writeFileSync(googleUsersPath(dataDir), JSON.stringify(rows, null, 2))
+  return true
+}
+
+export function deleteGoogleUser(dataDir, email) {
+  const rows = readGoogleUsers(dataDir)
+  const next = rows.filter((r) => r?.email !== email)
+  if (next.length !== rows.length) fs.writeFileSync(googleUsersPath(dataDir), JSON.stringify(next, null, 2))
+}
+
 function appendUsersFile(dataDir, user) {
   try {
-    const file = path.join(dataDir, 'google-users.json')
-    let rows = []
-    if (fs.existsSync(file)) {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-      if (Array.isArray(parsed)) rows = parsed
-    }
+    const file = googleUsersPath(dataDir)
+    const rows = readGoogleUsers(dataDir)
     const idx = rows.findIndex((r) => r && r.email === user.email)
     const row = {
       email: user.email,
@@ -77,6 +117,7 @@ function appendUsersFile(dataDir, user) {
       provider: 'google',
       lastLoginAt: Date.now(),
       createdAt: idx >= 0 ? rows[idx].createdAt ?? Date.now() : Date.now(),
+      ...(rows[idx]?.customName ? { customName: rows[idx].customName } : {}),
     }
     if (idx >= 0) rows[idx] = row
     else rows.push(row)
@@ -234,12 +275,14 @@ export function mountGoogleAuthRoutes(app, { dataDir }) {
 
       const user = {
         email: profile.email,
-        name: profile.name,
+        name: findGoogleUser(dataDir, profile.email)?.customName || profile.name,
         picture: profile.picture,
         sub: profile.sub,
         provider: 'google',
         loggedInAt: Date.now(),
       }
+      // First, and a failure stops the sign-in: a stranger's password must not outlive it.
+      await claimAccountForGoogle(dataDir, user.email)
       appendUsersFile(dataDir, user)
       recordAuthLogin(dataDir, user, 'google')
       user.did = newDeviceId()

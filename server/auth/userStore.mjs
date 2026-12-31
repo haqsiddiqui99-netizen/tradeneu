@@ -9,7 +9,7 @@ import {
   withUserByEmail,
 } from './userPersistence.mjs'
 
-/** @typedef {{ id: string, name: string, email: string, username: string, mobile: string, country: string, passwordHash: string, passwordSalt: string, createdAt: number, lastLoginAt: number }} StoredUser */
+/** @typedef {{ id: string, name: string, email: string, username: string, mobile: string, country: string, passwordHash: string, passwordSalt: string, createdAt: number, lastLoginAt: number, emailProvenAt?: number }} StoredUser */
 
 export { authStorageStatus, usersFilePath } from './userPersistence.mjs'
 
@@ -234,6 +234,9 @@ export async function authenticateUser(dataDir, identifier, password) {
 
   const outcome = await withUserByEmail(dataDir, e, async (user) => {
     if (!user) return notFound
+    if (!user.passwordHash) {
+      return { ok: false, error: 'This account signs in with Google. Use the Google button to sign in.', status: 403 }
+    }
     if (!verifyPassword(password, user.passwordSalt, user.passwordHash)) {
       return { ok: false, error: 'Incorrect password.', status: 401 }
     }
@@ -243,6 +246,37 @@ export async function authenticateUser(dataDir, identifier, password) {
 
   if (!outcome.ok) return outcome
   return { ok: true, user: outcome.result }
+}
+
+/**
+ * Google has just shown who owns this address. Sign-up never checks that, so a password made
+ * before now may be a stranger's: it stops working and every device is signed out. Happens once;
+ * a password the owner sets afterwards is left alone. No record means nothing to do.
+ */
+export async function claimAccountForGoogle(dataDir, email) {
+  const outcome = await withUserByEmail(dataDir, normalizeEmail(email), async (user) => {
+    if (!user || user.emailProvenAt) return { ok: true, result: false }
+    user.emailProvenAt = Date.now()
+    user.passwordHash = ''
+    user.passwordSalt = ''
+    user.devices = []
+    return { ok: true, result: true, user }
+  })
+  if (!outcome.ok) throw new Error(outcome.error || 'claim_failed')
+  return outcome.result
+}
+
+/** First password on an account whose old one was switched off by `claimAccountForGoogle`. */
+export async function setFirstPassword(dataDir, email, nextPassword) {
+  const next = String(nextPassword || '')
+  if (next.length < 8) return { ok: false, error: 'New password must be at least 8 characters.', status: 400 }
+  const outcome = await withUserByEmail(dataDir, normalizeEmail(email), async (user) => {
+    if (!user) return { ok: false, error: 'No account found.', status: 404 }
+    if (user.passwordHash) return { ok: false, error: 'Enter your current password.', status: 400 }
+    Object.assign(user, createPasswordCreds(next))
+    return { ok: true, result: true, user }
+  })
+  return outcome.ok ? { ok: true } : outcome
 }
 
 /**
@@ -306,7 +340,7 @@ export async function getAccountProfile(dataDir, email) {
   const row = outcome.result
   return {
     ok: true,
-    profile: { name: row.name || '', username: row.username || '', email: row.email },
+    profile: { name: row.name || '', username: row.username || '', email: row.email, createdAt: row.createdAt ?? 0 },
   }
 }
 
@@ -342,7 +376,7 @@ export async function updateAccountProfile(dataDir, email, input) {
   const row = outcome.result
   return {
     ok: true,
-    profile: { name: row.name, username: row.username, email: row.email },
+    profile: { name: row.name, username: row.username, email: row.email, createdAt: row.createdAt ?? 0 },
   }
 }
 
@@ -377,7 +411,9 @@ export async function changeUserEmail(dataDir, currentEmail, password, nextEmail
     return { ok: false, error: 'Password is incorrect.', status: 401 }
   }
 
-  const moved = { ...current, email: to }
+  // Nobody has shown that the new address is theirs yet.
+  const { emailProvenAt: _oldProof, ...rest } = current
+  const moved = { ...rest, email: to }
   await moveUserEmail(dataDir, from, moved)
   return { ok: true, user: moved }
 }

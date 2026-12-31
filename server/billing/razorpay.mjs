@@ -236,6 +236,18 @@ export function noteOrderState(dataDir, orderId, state) {
   writeOrders(dataDir, map)
 }
 
+/** Hands one account's orders to another key. */
+export function moveOrders(dataDir, from, to) {
+  const map = readOrders(dataDir)
+  let moved = false
+  for (const row of Object.values(map)) {
+    if (row?.email !== from) continue
+    row.email = to
+    moved = true
+  }
+  if (moved) writeOrders(dataDir, map)
+}
+
 /** One account's orders, newest first. */
 export function listOrdersForEmail(dataDir, email) {
   const key = String(email || '').trim().toLowerCase()

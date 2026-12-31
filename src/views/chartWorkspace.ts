@@ -19,6 +19,7 @@ import {
 import {
   readDefaultChartInterval,
   readDefaultCommission,
+  readConfirmCloseTrade,
   readDefaultStrategyId,
 } from '../home/dashboardUserPrefs'
 import { readFullSessionTicks, writeFullSessionTicks } from '../chart/chartTickPrefs'
@@ -4180,39 +4181,40 @@ export function mountChartWorkspace(
     const partialCloseDialogEl = host.querySelector(
       '[data-rw-partial-close-dialog]',
     ) as HTMLDialogElement | null
+    const closeByHand = (id: string, quantity: number) => {
+      const ctrl = state.replay
+      if (!ctrl) return
+      const b = lastBar(ctrl.slice())
+      if (!b) return
+      const { bid, ask } = bidAskFromBar(b)
+      const pos = replayAccount.getPositions().find((item) => item.id === id)
+      if (!pos) return
+      const closed = replayAccount.closePartialPosition(
+        id,
+        quantity,
+        pos.direction === 'long' ? bid : ask,
+        { exitTime: Number(b.time), exitReason: 'manual' },
+      )
+      if (!closed) return
+      schedulePersistReplay()
+      syncTradingUi(b)
+      showReplayToast(
+        quantity >= pos.qty
+          ? 'Position closed'
+          : `${Number(quantity.toFixed(2))} lots closed · ${Number((pos.qty - quantity).toFixed(2))} lots remaining`,
+      )
+    }
     const partialCloseDialog = partialCloseDialogEl
-      ? mountPartialCloseDialog(partialCloseDialogEl, {
-          formatMoney,
-          onConfirm: (id, quantity) => {
-            const ctrl = state.replay
-            if (!ctrl) return
-            const b = lastBar(ctrl.slice())
-            if (!b) return
-            const { bid, ask } = bidAskFromBar(b)
-            const pos = replayAccount.getPositions().find((item) => item.id === id)
-            if (!pos) return
-            const closed = replayAccount.closePartialPosition(
-              id,
-              quantity,
-              pos.direction === 'long' ? bid : ask,
-              { exitTime: Number(b.time), exitReason: 'manual' },
-            )
-            if (!closed) return
-            schedulePersistReplay()
-            syncTradingUi(b)
-            showReplayToast(
-              quantity >= pos.qty
-                ? 'Position closed'
-                : `${Number(quantity.toFixed(2))} lots closed · ${Number((pos.qty - quantity).toFixed(2))} lots remaining`,
-            )
-          },
-        })
+      ? mountPartialCloseDialog(partialCloseDialogEl, { formatMoney, onConfirm: closeByHand })
       : null
     if (partialCloseDialog) cleanupFns.push(() => partialCloseDialog.destroy())
 
+    /** Asks how much to close, or closes the whole trade at once when the trader turned the question off. */
     const openPartialClose = (id: string) => {
       const pos = replayAccount.getPositions().find((item) => item.id === id)
-      if (pos) partialCloseDialog?.open(pos)
+      if (!pos) return
+      if (readConfirmCloseTrade()) partialCloseDialog?.open(pos)
+      else closeByHand(id, pos.qty)
     }
 
     const jumpReplayToTime = (timeSec: number) => {

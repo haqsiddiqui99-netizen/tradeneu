@@ -460,6 +460,79 @@ function idempotencyPath(dataDir) {
   return path.join(billingDir(dataDir), IDEMPOTENCY_FILE)
 }
 
+/** Rewrites the account key on payments and on the duplicate-payment list. */
+function rekeyPayments(dataDir, from, to, extra = {}) {
+  const file = transactionsPath(dataDir)
+  if (fs.existsSync(file)) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim())
+    const next = lines.map((line) => {
+      try {
+        const row = JSON.parse(line)
+        if (String(row?.email || '').trim().toLowerCase() !== from) return line
+        return JSON.stringify({ ...row, email: to, ...extra })
+      } catch {
+        return line
+      }
+    })
+    if (next.some((line, i) => line !== lines[i])) {
+      const tmp = `${file}.tmp`
+      fs.writeFileSync(tmp, `${next.join('\n')}\n`, 'utf8')
+      fs.renameSync(tmp, file)
+    }
+  }
+  const seen = readJsonFile(idempotencyPath(dataDir), {})
+  const keys = Object.keys(seen).filter((k) => k.startsWith(`${from}:`))
+  if (!keys.length) return
+  for (const k of keys) {
+    seen[`${to}${k.slice(from.length)}`] = seen[k]
+    delete seen[k]
+  }
+  writeJsonFile(idempotencyPath(dataDir), seen)
+}
+
+/** Moves plan, payments and addresses to the account's new email address. */
+export function moveBilling(dataDir, oldEmail, newEmail) {
+  const from = String(oldEmail || '').trim().toLowerCase()
+  const to = String(newEmail || '').trim().toLowerCase()
+  if (!from || !to || from === to) return
+  const subs = readSubscriptionsMap(dataDir)
+  if (subs[from]) {
+    // Something may be left under the new address from an earlier change. The longer paid time wins.
+    if (!subs[to] || paidUntilOf(subs[from]) >= paidUntilOf(subs[to])) subs[to] = { ...subs[from], email: to }
+    delete subs[from]
+    writeSubscriptionsMap(dataDir, subs)
+  }
+  const addresses = readAddressesMap(dataDir)
+  if (addresses[from]) {
+    addresses[to] = addresses[from]
+    delete addresses[from]
+    writeAddressesMap(dataDir, addresses)
+  }
+  rekeyPayments(dataDir, from, to)
+}
+
+/**
+ * Ends a deleted account's plan and forgets its addresses. Payments have to be kept for the
+ * books, but under a key nobody can sign in with, so a later owner of the address never sees them.
+ * @returns {string} the key the payments are kept under
+ */
+export function detachBilling(dataDir, email) {
+  const key = String(email || '').trim().toLowerCase()
+  const kept = `deleted-${crypto.randomBytes(8).toString('hex')}`
+  const subs = readSubscriptionsMap(dataDir)
+  if (subs[key]) {
+    delete subs[key]
+    writeSubscriptionsMap(dataDir, subs)
+  }
+  const addresses = readAddressesMap(dataDir)
+  if (addresses[key]) {
+    delete addresses[key]
+    writeAddressesMap(dataDir, addresses)
+  }
+  rekeyPayments(dataDir, key, kept, { formerEmail: key })
+  return kept
+}
+
 function invoiceNumberFrom(id, ts) {
   const d = new Date(ts)
   const y = d.getFullYear()

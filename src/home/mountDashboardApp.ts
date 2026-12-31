@@ -66,7 +66,7 @@ import {
   type TradeJournalDialogEntry,
   type TradeJournalListRow,
 } from '../replay/tradeJournalDialog'
-import { clearAllAuthSessions, getAuthUser, GUEST_AUTH_EMAIL } from '../auth/authSession'
+import { clearAllAuthSessions, forgetAccount, getAuthUser, GUEST_AUTH_EMAIL } from '../auth/authSession'
 import { mountAiChatPanel } from '../ai/aiChatPanel'
 import { primarySessionSymbol } from '../sessionTypes'
 import { fetchMlHealth } from '../ml/mlApi'
@@ -960,7 +960,6 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     if (appRoot) setAiChatOpen(appRoot, false)
     accountPage?.dispose()
     accountPage = mountAccountPage(viewSettingsPanel, {
-      embedded: true,
       initialTab,
       onTabChange: (tab) => navigate({ view: 'settings', tab }),
       readLocale: readDashLocale,
@@ -970,23 +969,23 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       },
       localeOptions: DASH_LOCALES,
       readTier: readAccountTier,
-      onPay: openPayPage,
-      onTierChange: () => {
+      sessionLimit: sessionLimitForTier,
+      onTierChange: (tier) => {
+        writeAccountTier(tier)
         applyAccountTierUi()
         syncSidebarProfile()
-        // Remount: entitlements are baked into the panel markup at build time.
-        if (viewSettingsPanel && !viewSettingsPanel.hidden) {
-          clearSettingsPanel()
-          showSettingsPage('subscription')
-        }
       },
       getSessionStats: getProfileSessionStats,
       getAuthUser: () => getAuthUser(),
-      onOpenSubscription: openUpgradePlansModal,
-      onDisplayNameChange: () => syncSidebarProfile(),
-      onAvatarChange: () => syncSidebarProfile(),
+      onSeePlans: openUpgradePlansModal,
+      onOpenBilling: () => navigate({ view: 'billing' }),
+      onProfileChange: () => syncSidebarProfile(),
       onSessionsChange: () => syncRecentSessionsUi(),
       ensureSessionSlot,
+      onAccountDeleted: () => {
+        forgetAccount()
+        window.location.assign(resolveAppPath('login'))
+      },
     })
   }
 

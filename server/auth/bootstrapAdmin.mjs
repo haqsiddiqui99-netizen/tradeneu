@@ -38,7 +38,10 @@ export async function bootstrapAdminUsers(dataDir) {
     const normalized = normalizeEmail(email)
     const existing = await getUserByEmail(dataDir, normalized)
     if (existing && !forceReset) {
-      if (!verifyPassword(password, existing.passwordSalt, existing.passwordHash)) {
+      if (verifyPassword(password, existing.passwordSalt, existing.passwordHash)) {
+        // The server's owner set this password, so a Google sign-in must not switch it off.
+        if (!existing.emailProvenAt) await saveUser(dataDir, { ...existing, emailProvenAt: Date.now() })
+      } else {
         console.warn(
           `[auth] Admin bootstrap: ${normalized} already exists with a different password — sign in or set ADMIN_BOOTSTRAP_RESET=1 once to reset`,
         )
@@ -54,6 +57,7 @@ export async function bootstrapAdminUsers(dataDir) {
           passwordHash,
           passwordSalt,
           name: existing.name || name,
+          emailProvenAt: now,
           lastLoginAt: now,
         }
       : {
@@ -65,6 +69,7 @@ export async function bootstrapAdminUsers(dataDir) {
           passwordHash,
           passwordSalt,
           createdAt: now,
+          emailProvenAt: now,
           lastLoginAt: now,
         }
 

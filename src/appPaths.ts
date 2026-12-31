@@ -40,6 +40,7 @@ export const SETTINGS_TAB_SEGMENTS = [
   'backtesting',
   'costs',
   'usage',
+  'backup',
   'deleted',
 ] as const
 export type SettingsTabSegment = (typeof SETTINGS_TAB_SEGMENTS)[number]

@@ -105,6 +105,16 @@ export function storeCustomStrategy(strategy: StrategyDefinition): { strategy: S
   return { strategy: next, stored: writeRaw(all) }
 }
 
+/** Adds strategies from a backup that are not here yet. Returns the added ids, or null when the browser is full. */
+export function addCustomStrategies(rows: unknown[]): string[] | null {
+  const all = readRaw()
+  const fresh = rows
+    .filter(isValidStrategy)
+    .filter((s) => /^[\w-]{1,80}$/.test(s.id) && !all.some((have) => have.id === s.id || isSameStrategy(have, s)))
+  if (!fresh.length) return []
+  return writeRaw([...all, ...fresh]) ? fresh.map((s) => s.id) : null
+}
+
 export function saveCustomStrategy(strategy: StrategyDefinition): StrategyDefinition {
   return storeCustomStrategy(strategy).strategy
 }

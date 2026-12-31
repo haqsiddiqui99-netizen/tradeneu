@@ -13,13 +13,18 @@ import {
   authenticateUser,
   changeUserEmail,
   changeUserPassword,
+  findUserByEmail,
   getAccountProfile,
   publicUser,
   registerUser,
   resolveLoginEmail,
+  setFirstPassword,
   updateAccountProfile,
 } from './userStore.mjs'
-import { googleConfigured } from './googleOAuth.mjs'
+import { findGoogleUser, googleConfigured, isGoogleAddress, renameGoogleUser } from './googleOAuth.mjs'
+import { deleteAccount } from './accountRemoval.mjs'
+import { moveBilling } from '../billing/billingStore.mjs'
+import { moveOrders } from '../billing/razorpay.mjs'
 import { recordAuthLogin } from '../telemetry/telemetryRoutes.mjs'
 import { isAdminEmail } from './adminAccess.mjs'
 import {
@@ -28,9 +33,13 @@ import {
   newDeviceId,
   recordDeviceLogin,
   revokeDevice,
+  revokeOtherDevices,
   touchDevice,
 } from './deviceRegistry.mjs'
 import { passwordAttemptsBlocked, recordPasswordResult } from './passwordAttempts.mjs'
+
+/** How long a Google sign-in counts as proof for setting a first password. */
+const FRESH_SIGN_IN_MS = 15 * 60 * 1000
 
 function isSecureRequest(req) {
   const proto = req.get('x-forwarded-proto') || req.protocol || 'http'
@@ -110,6 +119,13 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
 
   app.post('/api/auth/register', async (req, res) => {
     try {
+      if (isGoogleAddress(dataDir, req.body?.email)) {
+        res.status(409).json({
+          ok: false,
+          error: 'This email already signs in with Google. Use the Google button to sign in.',
+        })
+        return
+      }
       const result = await registerUser(dataDir, req.body ?? {})
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
@@ -192,6 +208,22 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     }
   })
 
+  app.delete('/api/auth/devices', async (req, res) => {
+    const session = requireAccountSession(req, res, 'manage your devices', { google: true })
+    if (!session) return
+    try {
+      const outcome = await revokeOtherDevices(dataDir, session.email, session.did)
+      if (!outcome.ok) {
+        res.status(outcome.status ?? 400).json({ ok: false, error: outcome.error })
+        return
+      }
+      res.json({ ok: true, signedOut: outcome.result })
+    } catch (e) {
+      console.error('[auth] revoke other devices error:', e?.message || e)
+      res.status(500).json({ ok: false, error: 'Could not sign out your other devices. Try again.' })
+    }
+  })
+
   app.delete('/api/auth/devices/:id', async (req, res) => {
     const session = readSessionFromRequest(req)
     if (!session?.email) {
@@ -214,6 +246,12 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     }
   })
 
+  /** Whether a Google user also has a password here: 'none' has no record to put one on. */
+  async function googlePasswordState(email) {
+    const user = await findUserByEmail(dataDir, email)
+    return !user ? 'none' : user.passwordHash ? 'set' : 'off'
+  }
+
   app.post('/api/auth/change-password', async (req, res) => {
     try {
       const session = readSessionFromRequest(req)
@@ -228,7 +266,15 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
       const currentPassword = req.body?.currentPassword
       const newPassword = req.body?.newPassword
       if (passwordAttemptsBlocked(req, res, session.email)) return
-      const result = await changeUserPassword(dataDir, session.email, currentPassword, newPassword)
+      const first = session.provider === 'google' && (await googlePasswordState(session.email)) === 'off'
+      // With no old password to ask for, a fresh Google sign-in is the proof. An open browser is not.
+      if (first && Date.now() - (session.loggedInAt || 0) > FRESH_SIGN_IN_MS) {
+        res.status(403).json({ ok: false, error: 'Sign in with Google again first, then set your password.' })
+        return
+      }
+      const result = first
+        ? await setFirstPassword(dataDir, session.email, newPassword)
+        : await changeUserPassword(dataDir, session.email, currentPassword, newPassword)
       recordPasswordResult(req, session.email, result)
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
@@ -245,7 +291,7 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
    * Rejects anyone the Account tab's account-level actions cannot serve.
    * @returns {{ email: string } | null} null once a response has been sent
    */
-  function requireAccountSession(req, res, verb) {
+  function requireAccountSession(req, res, verb, { google = false } = {}) {
     const session = readSessionFromRequest(req)
     if (!session?.email) {
       res.status(401).json({ ok: false, error: `Sign in to ${verb}.` })
@@ -255,7 +301,7 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
       res.status(400).json({ ok: false, error: 'Guest accounts are stored in this browser only.' })
       return null
     }
-    if ((session.provider || 'local') !== 'local') {
+    if (!google && (session.provider || 'local') !== 'local') {
       res.status(400).json({
         ok: false,
         error: 'This account signs in through Google. Manage these details there.',
@@ -267,9 +313,23 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
 
   app.get('/api/auth/profile', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
-    const session = requireAccountSession(req, res, 'see your profile')
+    const session = requireAccountSession(req, res, 'see your profile', { google: true })
     if (!session) return
     try {
+      if (session.provider === 'google') {
+        const row = findGoogleUser(dataDir, session.email)
+        res.json({
+          ok: true,
+          profile: {
+            name: session.name || '',
+            username: '',
+            email: session.email,
+            createdAt: row?.createdAt ?? 0,
+            password: await googlePasswordState(session.email),
+          },
+        })
+        return
+      }
       const result = await getAccountProfile(dataDir, session.email)
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
@@ -283,9 +343,21 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
   })
 
   app.post('/api/auth/profile', async (req, res) => {
-    const session = requireAccountSession(req, res, 'update your profile')
+    const session = requireAccountSession(req, res, 'update your profile', { google: true })
     if (!session) return
     try {
+      if (session.provider === 'google') {
+        const name = String(req.body?.name ?? '').trim()
+        if (name.length < 2 || name.length > 80) {
+          res.status(400).json({ ok: false, error: 'Enter your full name (2–80 characters).' })
+          return
+        }
+        renameGoogleUser(dataDir, session.email, name)
+        setSessionCookie(res, { ...session, name }, { secure: isSecureRequest(req) })
+        const row = findGoogleUser(dataDir, session.email)
+        res.json({ ok: true, profile: { name, username: '', email: session.email, createdAt: row?.createdAt ?? 0 } })
+        return
+      }
       const result = await updateAccountProfile(dataDir, session.email, req.body ?? {})
       if (!result.ok) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
@@ -306,6 +378,10 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     if (!session) return
     try {
       if (passwordAttemptsBlocked(req, res, session.email)) return
+      if (isGoogleAddress(dataDir, req.body?.newEmail)) {
+        res.status(409).json({ ok: false, error: 'An account with this email already exists.' })
+        return
+      }
       const result = await changeUserEmail(
         dataDir,
         session.email,
@@ -317,6 +393,9 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
         res.status(result.status ?? 400).json({ ok: false, error: result.error })
         return
       }
+      // Plan and invoices are stored by email, so they move along.
+      moveBilling(dataDir, session.email, result.user.email)
+      moveOrders(dataDir, session.email, result.user.email)
       // The old cookie still names the old address, which no longer resolves
       // to a stored account — re-issue before replying or the next request
       // signs them out.
@@ -327,6 +406,33 @@ export function mountLocalAuthRoutes(app, { dataDir }) {
     } catch (e) {
       console.error('[auth] change-email error:', e?.message || e)
       res.status(500).json({ ok: false, error: 'Could not change your email. Try again.' })
+    }
+  })
+
+  app.post('/api/auth/delete-account', async (req, res) => {
+    const session = requireAccountSession(req, res, 'delete your account', { google: true })
+    if (!session) return
+    try {
+      if (isAdminEmail(session.email)) {
+        res.status(403).json({ ok: false, error: 'An admin account cannot be deleted here.' })
+        return
+      }
+      if (req.body?.confirm !== 'DELETE') {
+        res.status(400).json({ ok: false, error: 'Type DELETE to confirm.' })
+        return
+      }
+      if (passwordAttemptsBlocked(req, res, session.email)) return
+      const result = await deleteAccount(dataDir, session.email, req.body?.password)
+      recordPasswordResult(req, session.email, result)
+      if (!result.ok) {
+        res.status(result.status ?? 400).json({ ok: false, error: result.error, needsPassword: result.needsPassword })
+        return
+      }
+      clearSessionCookie(res, { secure: isSecureRequest(req) })
+      res.json({ ok: true })
+    } catch (e) {
+      console.error('[auth] delete-account error:', e?.message || e)
+      res.status(500).json({ ok: false, error: 'Could not delete your account. Try again.' })
     }
   })
 }

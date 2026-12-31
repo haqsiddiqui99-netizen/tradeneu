@@ -8,10 +8,14 @@ const LS_SESSIONS = 'suplexity-sessions-v1'
 const LS_DELETED_SESSIONS = 'suplexity-deleted-sessions-v1'
 const LS_LAST_SESSION_ID = 'suplexity-last-session-id'
 const LS_SESSION_OWNER = 'suplexity-sessions-owner-v1'
+/** The owner's account id, which stays the same when the account gets a new email. */
+const LS_SESSION_OWNER_ID = 'suplexity-sessions-owner-id-v1'
 
 /** Recycle bin retention. Whichever limit is hit first wins. */
 const DELETED_RETENTION_DAYS = 30
 const DELETED_MAX_ENTRIES = 50
+/** When the owner last downloaded a backup of these sessions (sessionBackup.ts). */
+export const LS_LAST_BACKUP = 'suplexity-last-backup-at'
 /** Legacy single-draft key — migrated once into the session list. */
 const LS_LEGACY_DRAFT = 'suplexity-last-session-draft'
 
@@ -47,7 +51,7 @@ export type SessionBacktestSnapshot = {
   ranAt: number
 }
 
-function isValidPayload(p: Partial<SessionCreatedPayload>): p is SessionCreatedPayload {
+export function isValidPayload(p: Partial<SessionCreatedPayload>): p is SessionCreatedPayload {
   return (
     typeof p.name === 'string' &&
     typeof p.balance === 'string' &&
@@ -77,11 +81,13 @@ function readRawSessions(): StoredSession[] {
   }
 }
 
-function writeRawSessions(sessions: StoredSession[]): void {
+/** False when the browser refused to keep them (full, or private mode). */
+function writeRawSessions(sessions: StoredSession[]): boolean {
   try {
     localStorage.setItem(LS_SESSIONS, JSON.stringify(sessions))
+    return true
   } catch {
-    /* quota / private mode */
+    return false
   }
 }
 
@@ -293,6 +299,14 @@ export function restoreSession(id: string): StoredSession | null {
   return restored
 }
 
+/** Adds sessions from a backup next to the ones here. False when the browser has no room; then nothing changes. */
+export function addSessions(rows: StoredSession[]): boolean {
+  if (!writeRawSessions(sortSessions([...rows, ...listSessions()]))) return false
+  const ids = new Set(rows.map((s) => s.id))
+  writeRawDeleted(readRawDeleted().filter((s) => !ids.has(s.id)))
+  return true
+}
+
 /** Permanently removes one session from the recycle bin. */
 export function purgeDeletedSession(id: string): boolean {
   const deleted = readRawDeleted()
@@ -381,6 +395,7 @@ export function clearAllSessions(): void {
   writeRawDeleted([])
   setLastSessionId(null)
   try {
+    localStorage.removeItem(LS_LAST_BACKUP)
     localStorage.removeItem(LS_LEGACY_DRAFT)
   } catch {
     /* noop */
@@ -389,17 +404,26 @@ export function clearAllSessions(): void {
 
 /**
  * Bind local session storage to an account. Clears sessions when switching users
- * or when `reset` is true (new account registration).
+ * or when `reset` is true (new account registration). The same account id under a new
+ * email is still the same user.
  */
-export function assignSessionsToUser(email: string, opts?: { reset?: boolean }): void {
+export function assignSessionsToUser(email: string, opts?: { id?: string; reset?: boolean }): void {
   const normalized = normalizeOwnerEmail(email)
   if (!normalized) return
   const owner = getSessionOwnerEmail()
-  if (opts?.reset || (owner && owner !== normalized)) {
+  let sameId = false
+  try {
+    sameId = !!opts?.id && localStorage.getItem(LS_SESSION_OWNER_ID) === opts.id
+  } catch {
+    /* noop */
+  }
+  if (opts?.reset || (owner && owner !== normalized && !sameId)) {
     clearAllSessions()
   }
   try {
     localStorage.setItem(LS_SESSION_OWNER, normalized)
+    if (opts?.id) localStorage.setItem(LS_SESSION_OWNER_ID, opts.id)
+    else localStorage.removeItem(LS_SESSION_OWNER_ID)
   } catch {
     /* noop */
   }

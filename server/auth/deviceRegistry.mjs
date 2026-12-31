@@ -147,11 +147,22 @@ export async function revokeDevice(dataDir, email, deviceId) {
   })
 }
 
+/** Signs out every device but one. The kept device may be missing from the list; then it stays missing. */
+export async function revokeOtherDevices(dataDir, email, keepDeviceId) {
+  return withUserByEmail(dataDir, email, async (user) => {
+    if (!user) return { ok: false, error: 'No account found.', status: 404 }
+    const devices = devicesOf(user).filter(Boolean)
+    user.devices = devices.filter((d) => d.id === keepDeviceId)
+    return { ok: true, result: devices.length - user.devices.length, user }
+  })
+}
+
 /**
  * Whether a session token's device is still authorised.
  *
  * Tokens minted before device tracking existed carry no device id; those stay
- * valid so an upgrade does not sign everybody out. Storage errors also return
+ * valid so an upgrade does not sign everybody out, unless Google has since
+ * shown who owns the address. Storage errors also return
  * true, because a read failure must not lock people out of their own account.
  *
  * Google-only accounts have no user record to list devices on, so they stay
@@ -159,10 +170,12 @@ export async function revokeDevice(dataDir, email, deviceId) {
  */
 export async function sessionDeviceActive(dataDir, session) {
   const deviceId = session?.did
-  if (!deviceId) return true
+  const local = (session?.provider || 'local') === 'local'
+  if (!deviceId && !local) return true
   try {
     const outcome = await withUserByEmail(dataDir, session.email, async (user) => {
-      if (!user) return { ok: true, result: (session.provider || 'local') !== 'local' }
+      if (!deviceId) return { ok: true, result: !(user?.emailProvenAt > (session.loggedInAt ?? 0)) }
+      if (!user) return { ok: true, result: !local }
       // No list at all predates device tracking; an empty one means every device was signed out.
       if (!Array.isArray(user.devices)) return { ok: true, result: true }
       return { ok: true, result: user.devices.some((d) => d && d.id === deviceId) }

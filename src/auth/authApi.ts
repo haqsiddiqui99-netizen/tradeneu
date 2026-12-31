@@ -170,6 +170,10 @@ export type AuthProfile = {
   name: string
   username: string
   email: string
+  /** 0 when the server does not know. */
+  createdAt?: number
+  /** Google users only: 'off' means an older password was switched off, 'none' that there never was one. */
+  password?: 'none' | 'off' | 'set'
 }
 
 export type AuthProfileResult =
@@ -317,6 +321,36 @@ export async function revokeAuthDevice(id: string): Promise<RevokeDeviceResult> 
   } catch {
     return { ok: false, error: 'Cannot reach the account server. Try again.' }
   }
+}
+
+type SimpleResult = { ok: true } | { ok: false; error: string }
+
+async function sendSimple(url: string, method: 'POST' | 'DELETE', body?: unknown): Promise<SimpleResult> {
+  try {
+    const res = await fetch(url, {
+      method,
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const { json, text } = await readResponsePayload(res)
+    if (!json || typeof json !== 'object') return { ok: false, error: formatNonJsonError(res, text) }
+    const reply = json as { ok?: boolean; error?: string }
+    if (res.ok && reply.ok) return { ok: true }
+    return { ok: false, error: reply.error || `Request failed (${res.status}).` }
+  } catch {
+    return { ok: false, error: 'Cannot reach the account server. Try again.' }
+  }
+}
+
+/** Signs out every device except this one. */
+export function signOutOtherDevices(): Promise<SimpleResult> {
+  return sendSimple('/api/auth/devices', 'DELETE')
+}
+
+/** Deletes the account for good. Accounts with a password need it. */
+export function deleteAccount(password: string): Promise<SimpleResult> {
+  return sendSimple('/api/auth/delete-account', 'POST', { confirm: 'DELETE', password })
 }
 
 export async function fetchAuthServerStatus(): Promise<AuthServerStatus> {

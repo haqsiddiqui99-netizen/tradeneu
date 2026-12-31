@@ -146,6 +146,21 @@ export async function moveUserEmail(dataDir, oldEmail, user) {
   }
 }
 
+/** Removes an account for good, also from the pre-split users.json, which would bring it back. */
+export async function deleteUserRecord(dataDir, email) {
+  const e = normalizeEmailKey(email)
+  if (!e) return
+  const legacy = usersFilePath(dataDir)
+  if (fs.existsSync(legacy)) {
+    const parsed = JSON.parse(fs.readFileSync(legacy, 'utf8'))
+    if (Array.isArray(parsed)) {
+      const next = parsed.filter((u) => !u || normalizeEmailKey(u.email) !== e)
+      if (next.length !== parsed.length) fs.writeFileSync(legacy, JSON.stringify(next, null, 2), 'utf8')
+    }
+  }
+  fs.rmSync(userFilePath(dataDir, e), { force: true })
+}
+
 /** @returns {Promise<import('./userStore.mjs').StoredUser | null>} */
 export async function getUserByMobile(dataDir, mobileDigits) {
   const m = String(mobileDigits || '').replace(/\D/g, '')

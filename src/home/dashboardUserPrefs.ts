@@ -228,11 +228,13 @@ export function readDefaultStrategyId(): string | null {
   return null
 }
 
+/** An empty id goes back to "No strategy". */
 export function writeDefaultStrategyId(id: string): void {
   const trimmed = id.trim()
-  if (!resolveStrategy(trimmed)) return
+  if (trimmed && !resolveStrategy(trimmed)) return
   try {
-    localStorage.setItem(LS_DEFAULT_STRATEGY, trimmed)
+    if (!trimmed) localStorage.removeItem(LS_DEFAULT_STRATEGY)
+    else localStorage.setItem(LS_DEFAULT_STRATEGY, trimmed)
   } catch {
     /* noop */
   }

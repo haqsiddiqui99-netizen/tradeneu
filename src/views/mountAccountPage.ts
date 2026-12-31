@@ -1,41 +1,31 @@
+import '../home/sessionsPage.css'
 import './accountPage.css'
-import { defaultBacktestSlippage } from '../backtest/backtestChartUi'
-import { resolveAppPath } from '../appPaths'
-import {
-  changeBillingCycle,
-  fetchMyBilling,
-  saveBillingAddress,
-  type BillingAddress,
-  type MyBilling,
-} from '../billing/billingApi'
-import {
-  BILLING_CYCLES,
-  CYCLE_LABELS,
-  FEATURE_GROUPS,
-  isBillingCycle,
-  PLAN_BLURBS,
-  PLAN_HIGHLIGHTS,
-  PLAN_NAMES,
-  PRICING,
-  type AccountTier,
-  type BillingCycle,
-  type FeatureRow,
-} from './planCatalog'
-import type { CheckoutPlan } from './subscriptionCheckout'
+import { resolveAppPath, type SettingsTabSegment } from '../appPaths'
 import {
   changeAuthEmail,
   changePassword,
+  deleteAccount,
   fetchAuthDevices,
   fetchAuthProfile,
   revokeAuthDevice,
+  signOutOtherDevices,
   updateAuthProfile,
   type AuthDevice,
 } from '../auth/authApi'
-import type { AuthUser } from '../auth/authSession'
-import { GUEST_AUTH_EMAIL } from '../auth/authSession'
-import { dashLocaleMenuLabel } from '../home/dashboardLocales'
-import { te, type MessageKey } from '../i18n'
+import { GUEST_AUTH_EMAIL, resolveAuthSession, type AuthUser } from '../auth/authSession'
+import { defaultBacktestSlippage } from '../backtest/backtestChartUi'
+import { entitledPlanFromSubscription, fetchMyBilling, type MyBilling } from '../billing/billingApi'
+import { downloadBackup, lastBackupAt, restoreBackup } from '../data/sessionBackup'
 import {
+  deletedSessionRetentionDays,
+  listDeletedSessions,
+  listSessions,
+  purgeAllDeletedSessions,
+  purgeDeletedSession,
+  restoreSession,
+} from '../data/sessionStore'
+import {
+  DEFAULT_DISPLAY_NAME,
   readConfirmCloseTrade,
   readDefaultChartInterval,
   readDefaultCommission,
@@ -59,15 +49,17 @@ import {
   writeUserAvatar,
   writeUserTimezone,
 } from '../home/dashboardUserPrefs'
+import { esc, num } from '../home/homeFormat'
+import { activeLocaleTag, onLocaleChange, t, tCount, te, type MessageKey } from '../i18n'
 import { listAllStrategies, strategySelectLabel } from '../strategy/strategyCatalog'
-import {
-  deletedSessionRetentionDays,
-  listDeletedSessions,
-  purgeAllDeletedSessions,
-  purgeDeletedSession,
-  restoreSession,
-  type DeletedSession,
-} from '../data/sessionStore'
+import { CYCLE_DAYS, day, DAY_MS, featureRows, planName, runningPlan } from './billingShared'
+import { PRICING, type AccountTier } from './planCatalog'
+
+/**
+ * Profile settings: who you are, security, plan, what new sessions start with, and backups.
+ * Settings are saved together with the Save bar; actions like a new password or a backup have
+ * their own button.
+ */
 
 export type ProfileSessionStats = {
   total: number
@@ -78,1924 +70,1101 @@ export type ProfileSessionStats = {
   memberSinceMs: number | null
 }
 
-export type AccountTabKey =
-  | 'account'
-  | 'security'
-  | 'devices'
-  | 'subscription'
-  | 'backtesting'
-  | 'costs'
-  | 'usage'
-  | 'deleted'
+export type AccountTabKey = SettingsTabSegment
 
 export type MountAccountPageOptions = {
-  onBack?: () => void
-  embedded?: boolean
   initialTab?: AccountTabKey
-  /** Fired when the user picks a tab, so the host can mirror it in the URL. */
-  onTabChange?: (tab: AccountTabKey) => void
+  /** Fired when the user picks a section, so the host can mirror it in the URL. */
+  onTabChange: (tab: AccountTabKey) => void
   readLocale: () => string
   writeLocale: (code: string) => void
   localeOptions: ReadonlyArray<{ code: string; name: string }>
-  readTier?: () => AccountTier
-  /** Opens the payment page for a plan. */
-  onPay?: (plan: CheckoutPlan, cycle: BillingCycle) => void
-  /** Fired when the server reports another plan, so the host can refresh tier-gated UI. */
-  onTierChange?: (tier: AccountTier) => void
-  getSessionStats?: () => ProfileSessionStats
-  getAuthUser?: () => AuthUser | null
-  onOpenSubscription?: () => void
-  onDisplayNameChange?: (name: string) => void
-  onAvatarChange?: () => void
-  /** Fired when a session is restored from the recycle bin. */
-  onSessionsChange?: () => void
+  readTier: () => AccountTier
+  /** How many sessions a plan allows; Infinity when there is no limit. */
+  sessionLimit: (tier: AccountTier) => number
+  /** Called when the server reports another plan than the one this browser remembers. */
+  onTierChange: (tier: AccountTier) => void
+  getSessionStats: () => ProfileSessionStats
+  getAuthUser: () => AuthUser | null
+  onSeePlans: () => void
+  onOpenBilling: () => void
+  /** The display name or the photo changed. */
+  onProfileChange: () => void
+  /** Sessions came back from the bin or from a backup. */
+  onSessionsChange: () => void
   /** Resolves false (after offering an upgrade) when the plan has no free session slot. */
-  ensureSessionSlot?: () => Promise<boolean>
-  showAdminLink?: boolean
-  adminHref?: string
-}
-
-function tabIcon(body: string): string {
-  return `<svg class="sx-acct__tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
-}
-
-const TABS: ReadonlyArray<{ key: AccountTabKey; labelKey: MessageKey; icon: string }> = [
-  {
-    key: 'account',
-    labelKey: 'acct.tab.account',
-    icon: tabIcon('<circle cx="12" cy="8" r="3.25"/><path d="M5.6 19.25c.85-2.85 3.15-4.25 6.4-4.25s5.55 1.4 6.4 4.25"/>'),
-  },
-  {
-    key: 'security',
-    labelKey: 'acct.tab.security',
-    icon: tabIcon('<path d="M12 3.25 19 6.1v5.15c0 4.15-2.75 7.05-7 8.6-4.25-1.55-7-4.45-7-8.6V6.1L12 3.25z"/><path d="m9.1 12.05 1.9 1.9 3.9-4"/>'),
-  },
-  {
-    key: 'devices',
-    labelKey: 'acct.tab.devices',
-    icon: tabIcon('<rect x="3" y="5" width="12.5" height="9" rx="1.6"/><path d="M2.6 17.4h13.2"/><rect x="17" y="8.2" width="4" height="7.2" rx="1"/>'),
-  },
-  {
-    key: 'subscription',
-    labelKey: 'acct.tab.subscription',
-    icon: tabIcon('<rect x="3" y="6" width="18" height="12" rx="2.2"/><path d="M3 10.2h18"/><path d="M6.2 14.2h3.4"/>'),
-  },
-  {
-    key: 'backtesting',
-    labelKey: 'acct.tab.backtesting',
-    icon: tabIcon('<path d="M8 3.5v2.8M8 14.2V18"/><rect x="6.15" y="6.3" width="3.7" height="7.9" rx="0.7"/><path d="M16 6.2v2.2M16 16.2V20.5"/><rect x="14.15" y="8.4" width="3.7" height="7.8" rx="0.7"/>'),
-  },
-  {
-    key: 'costs',
-    labelKey: 'acct.tab.costs',
-    icon: tabIcon('<path d="M7 8h9.5"/><path d="m13.8 5.2 2.7 2.8-2.7 2.8"/><path d="M17 16H7.5"/><path d="m10.2 13.2-2.7 2.8 2.7 2.8"/>'),
-  },
-  {
-    key: 'usage',
-    labelKey: 'acct.tab.usage',
-    icon: tabIcon('<circle cx="12" cy="12" r="8"/><path d="M7.4 12.4h2.1l1.35-2.7 2.15 5.1 1.35-2.4h2.25"/>'),
-  },
-  {
-    key: 'deleted',
-    labelKey: 'acct.tab.deleted',
-    icon: tabIcon('<path d="M4.5 8h15"/><path d="M6 8v9.6c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5V8"/><path d="M9.2 4.6h5.6l.8 3.4H8.4l.8-3.4z"/><path d="M10 12.2h4"/>'),
-  },
-]
-
-const DEVICE_ICONS: Record<AuthDevice['kind'], string> = {
-  desktop: 'fa-solid fa-desktop',
-  tablet: 'fa-solid fa-tablet-screen-button',
-  phone: 'fa-solid fa-mobile-screen',
-}
-
-/** Reference rows for the auto slippage estimate, mirroring defaultBacktestSlippage. */
-const SLIPPAGE_REFERENCE = [
-  { label: 'FX pairs', sample: 'EURUSD' },
-  { label: 'Gold', sample: 'XAUUSD' },
-  { label: 'Silver', sample: 'XAGUSD' },
-  { label: 'Crude oil', sample: 'CL' },
-  { label: 'Bitcoin', sample: 'BTCUSD' },
-  { label: 'Everything else', sample: 'AAPL' },
-]
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function escapeAttr(s: string): string {
-  return escapeHtml(s).replace(/'/g, '&#39;')
-}
-
-function formatMemberSince(ms: number): string {
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
-  } catch {
-    return '—'
-  }
-}
-
-function formatDateTime(ms: number): string {
-  if (!ms) return '—'
-  try {
-    return new Date(ms).toLocaleString(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    })
-  } catch {
-    return '—'
-  }
-}
-
-function formatRelative(ms: number): string {
-  if (!ms) return 'unknown'
-  const diff = Date.now() - ms
-  if (diff < 60_000) return 'just now'
-  const mins = Math.round(diff / 60_000)
-  if (mins < 60) return `${mins} min ago`
-  const hours = Math.round(mins / 60)
-  if (hours < 24) return `${hours} hr ago`
-  const days = Math.round(hours / 24)
-  return days === 1 ? 'yesterday' : `${days} days ago`
-}
-
-function initialsFrom(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() ?? '')
-      .join('') || 'TN'
-  )
-}
-
-const eyeIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>`
-
-function passwordChecks(pw: string) {
-  return {
-    length: pw.length >= 8,
-    upper: /[A-Z]/.test(pw),
-    lower: /[a-z]/.test(pw),
-    number: /\d/.test(pw),
-    special: /[^A-Za-z0-9]/.test(pw),
-  }
-}
-
-function passwordStrengthLabel(pw: string): { score: number; label: string } {
-  if (!pw) return { score: 0, label: '' }
-  const c = passwordChecks(pw)
-  const score = [c.length, c.upper, c.lower, c.number, c.special].filter(Boolean).length
-  if (score <= 2) return { score, label: 'Weak' }
-  if (score <= 4) return { score, label: 'Medium' }
-  return { score, label: 'Strong' }
-}
-
-function compressAvatarFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Choose an image file (PNG, JPG, or WebP).'))
-      return
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      reject(new Error('Image must be under 4 MB.'))
-      return
-    }
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error('Could not read that image.'))
-    reader.onload = () => {
-      const img = new Image()
-      img.onerror = () => reject(new Error('Could not load that image.'))
-      img.onload = () => {
-        const max = 256
-        const scale = Math.min(1, max / Math.max(img.width, img.height))
-        const w = Math.max(1, Math.round(img.width * scale))
-        const h = Math.max(1, Math.round(img.height * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          reject(new Error('Could not process image.'))
-          return
-        }
-        ctx.drawImage(img, 0, 0, w, h)
-        resolve(canvas.toDataURL('image/jpeg', 0.82))
-      }
-      img.src = String(reader.result || '')
-    }
-    reader.readAsDataURL(file)
-  })
-}
-
-/** Comparison cells carry ✓/× glyphs that deserve colour rather than raw text. */
-function compareCell(value: string): string {
-  if (value === '✓') return '<span class="sx-acct-cmp__yes" aria-label="Included">✓</span>'
-  if (value === '×') return '<span class="sx-acct-cmp__no" aria-label="Not included">×</span>'
-  if (value === '—') return '<span class="sx-acct-cmp__no" aria-label="Not applicable">—</span>'
-  return `<span class="sx-acct-cmp__val">${escapeHtml(value)}</span>`
-}
-
-/** Full feature matrix, with the column the user is actually on called out. */
-function comparisonHtml(tier: AccountTier): string {
-  const columns: ReadonlyArray<{ key: AccountTier; pick: (row: FeatureRow) => string }> = [
-    { key: 'free', pick: (r) => r.free },
-    { key: 'intermediate', pick: (r) => r.mid },
-    { key: 'pro', pick: (r) => r.pro },
-  ]
-  const head = columns
-    .map(
-      (c) =>
-        `<th scope="col"${c.key === tier ? ' class="is-current"' : ''}>${escapeHtml(PLAN_NAMES[c.key])}${
-          c.key === tier ? '<span class="sx-acct-cmp__tag">You</span>' : ''
-        }</th>`,
-    )
-    .join('')
-  return FEATURE_GROUPS.map(
-    (group, i) => `
-      <details class="sx-acct-accordion"${i === 0 ? ' open' : ''}>
-        <summary class="sx-acct-accordion__summary">
-          <span>${escapeHtml(group.title)}</span>
-          <i class="fa-solid fa-chevron-down sx-acct-accordion__chev" aria-hidden="true"></i>
-        </summary>
-        <div class="sx-acct-accordion__body">
-          <table class="sx-acct-table sx-acct-cmp">
-            <thead><tr><th scope="col">Feature</th>${head}</tr></thead>
-            <tbody>${group.rows
-              .map(
-                (row) =>
-                  `<tr><th scope="row">${escapeHtml(row.label)}</th>${columns
-                    .map((c) => `<td${c.key === tier ? ' class="is-current"' : ''}>${compareCell(c.pick(row))}</td>`)
-                    .join('')}</tr>`,
-              )
-              .join('')}</tbody>
-          </table>
-        </div>
-      </details>`,
-  ).join('')
-}
-
-function formatDate(ms: number): string {
-  if (!ms) return '—'
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { dateStyle: 'medium' })
-  } catch {
-    return '—'
-  }
-}
-
-function formatAmount(n: number): string {
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(n)
-  } catch {
-    return `$${n.toFixed(2)}`
-  }
-}
-
-function avatarMarkup(initials: string, avatarUrl: string | null): string {
-  if (avatarUrl) return `<img src="${escapeAttr(avatarUrl)}" alt="" />`
-  return `<span data-sx-acct-avatar-fallback>${escapeHtml(initials)}</span>`
+  ensureSessionSlot: () => Promise<boolean>
+  /** The account no longer exists: clear this browser and leave. */
+  onAccountDeleted: () => void
 }
 
 export type AccountPageHandle = {
   dispose: () => void
-  /**
-   * Switch tabs from the host (Back/Forward, deep link) without firing
-   * `onTabChange`, so restoring a URL cannot push a new history entry.
-   */
+  /** Opens a section without firing `onTabChange`. */
   showTab: (tab: AccountTabKey) => void
 }
 
-const acctChevronDown = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`
-const acctChevronUp = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>`
+const SECTIONS = ['account', 'security', 'subscription', 'backtesting', 'backup'] as const
+type Section = (typeof SECTIONS)[number]
 
-/** Custom list for a native select, matching the language menu on this page. */
-function acctPick(labelId: string, selectHtml: string): string {
-  return `<div class="sx-acct-pick" data-sx-acct-pick>
-    ${selectHtml}
-    <button type="button" class="sx-acct-pick__trigger" data-sx-acct-pick-trigger aria-labelledby="${labelId}" aria-haspopup="listbox" aria-expanded="false">
-      <span data-sx-acct-pick-value></span>
-      ${acctChevronDown}
-    </button>
-    <div class="sx-acct-pick__menu" data-sx-acct-pick-menu hidden role="listbox" aria-labelledby="${labelId}"></div>
-  </div>`
+/** Every address the old page had still opens the section its content moved to. */
+const SECTION_OF: Record<AccountTabKey, Section> = {
+  account: 'account',
+  security: 'security',
+  devices: 'security',
+  subscription: 'subscription',
+  usage: 'subscription',
+  backtesting: 'backtesting',
+  costs: 'backtesting',
+  backup: 'backup',
+  deleted: 'backup',
 }
 
-/** Number field with the app stepper instead of the browser's up/down arrows. */
-function acctStepper(label: string, inputHtml: string): string {
-  return `<div class="sx-acct-stepper">
-    ${inputHtml}
-    <span class="sx-acct-stepper__btns">
-      <button type="button" data-sx-acct-step="up" aria-label="Increase ${label}" tabindex="-1">${acctChevronUp}</button>
-      <button type="button" data-sx-acct-step="down" aria-label="Decrease ${label}" tabindex="-1">${acctChevronDown}</button>
-    </span>
-  </div>`
+type Settings = {
+  name: string
+  user: string
+  tz: string
+  lang: string
+  bal: string
+  tf: string
+  strat: string
+  ask: boolean
+  com: string
+  slip: 'auto' | 'fixed'
+  fix: string
 }
+type Field = keyof Settings
+
+const NAV: Record<Section, { label: MessageKey; short: MessageKey; fields: Field[]; icon: string }> = {
+  account: {
+    label: 'acct.tab.account',
+    short: 'acct.tab.account',
+    fields: ['name', 'user', 'tz', 'lang'],
+    icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.5-6 8-6s8 2 8 6',
+  },
+  security: {
+    label: 'pf.nav.security',
+    short: 'pf.short.security',
+    fields: [],
+    icon: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  },
+  subscription: { label: 'pf.nav.plan', short: 'pf.plan', fields: [], icon: 'M3 6h18v12H3zM3 10h18M7 15h3' },
+  backtesting: {
+    label: 'pf.nav.backtest',
+    short: 'pf.backtest',
+    fields: ['bal', 'tf', 'strat', 'ask', 'com', 'slip', 'fix'],
+    icon: 'M7 3v4M7 15v5M5 7h4v8H5zM17 4v5M17 16v4M15 9h4v7h-4z',
+  },
+  backup: { label: 'pf.nav.backup', short: 'pf.short.backup', fields: [], icon: 'M12 3v11M7.5 10l4.5 4.5 4.5-4.5M4 20h16' },
+}
+
+const FIELD_NAMES: Record<Field, MessageKey> = {
+  name: 'acct.profile.displayName',
+  user: 'acct.profile.username',
+  tz: 'acct.regional.timezone',
+  lang: 'acct.regional.language',
+  bal: 'pf.bal',
+  tf: 'pf.tf',
+  strat: 'nav.strategy',
+  ask: 'pf.ask',
+  com: 'pf.com',
+  slip: 'pf.slip',
+  fix: 'pf.slip',
+}
+
+const QUICK_BALANCES = [10_000, 50_000, 100_000]
+const PC_ICON = 'M4 5h16v11H4zM2 20h20'
+const PHONE_ICON = 'M7 2h10v20H7zM11 18h2'
+const SLIP_ROWS: [MessageKey, string][] = [
+  ['pf.mk.fx', 'EURUSD'],
+  ['pf.mk.gold', 'XAUUSD'],
+  ['pf.mk.silver', 'XAGUSD'],
+  ['pf.mk.oil', 'CL'],
+  ['pf.mk.btc', 'BTCUSD'],
+  ['pf.mk.rest', 'AAPL'],
+]
+const NOTE_MS = 7_000
+const PHOTO_MAX_BYTES = 4 * 1024 * 1024
+const PHOTO_SIZE = 256
+
+const svg = (d: string, cls = '') =>
+  `<svg${cls ? ` class="${cls}"` : ''} aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"></path></svg>`
+
+/** The picture as a small JPEG data URL. Rejects when the file is too big or not a picture. */
+async function shrinkPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/') || file.size > PHOTO_MAX_BYTES) throw new Error('photo')
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const scale = Math.min(1, PHOTO_SIZE / Math.max(img.naturalWidth, img.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('photo')
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.82)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** The server answers in English; these are the answers a trader can do something about. */
+function serverError(error: string): string {
+  const known: [RegExp, MessageKey][] = [
+    [/username is already taken/i, 'pf.e.taken'],
+    [/password (is )?incorrect|password is incorrect/i, 'pf.e.pass'],
+    [/email already exists|already your email/i, 'pf.e.mail'],
+    [/too many attempts/i, 'pf.e.many'],
+    [/google again/i, 'pf.google.again'],
+    [/must be different/i, 'pf.e.samePass'],
+  ]
+  return t(known.find(([re]) => re.test(error))?.[1] ?? 'pf.e.other')
+}
+
+const inRange = (v: string, lo: number, hi: number) => v.trim() !== '' && Number(v) >= lo && Number(v) <= hi
+
+function ago(ts: number): string {
+  const format = new Intl.RelativeTimeFormat(activeLocaleTag(), { numeric: 'auto' })
+  const minutes = Math.max(0, Math.round((Date.now() - ts) / 60_000))
+  if (minutes < 60) return format.format(-minutes, 'minute')
+  if (minutes < 24 * 60) return format.format(-Math.round(minutes / 60), 'hour')
+  return format.format(-Math.round(minutes / 1440), 'day')
+}
+
+/** Dollars, with cents only when there are any. */
+const money = (v: number) =>
+  new Intl.NumberFormat(activeLocaleTag(), {
+    style: 'currency',
+    currency: 'USD',
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(v)
+
+const month = (ts: number) =>
+  new Intl.DateTimeFormat(activeLocaleTag(), { month: 'long', year: 'numeric' }).format(new Date(ts))
 
 export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOptions): AccountPageHandle {
-  root.replaceChildren()
-
-  const tier = opts.readTier?.() ?? 'free'
-  const stats = opts.getSessionStats?.()
-  const authUser = opts.getAuthUser?.() ?? null
-  const displayName = readDisplayName()
-  const email = authUser?.email ?? '—'
-  const isGuest = !authUser || authUser.provider === 'guest' || authUser.email === GUEST_AUTH_EMAIL
-  const initials = initialsFrom(displayName)
-  const avatarUrl = readUserAvatar()
-  const memberSinceLabel = stats?.memberSinceMs ? formatMemberSince(stats.memberSinceMs) : '—'
-
-  const strategies = listAllStrategies()
-  const defaultStrategyId = readDefaultStrategyId()
-  const defaultInterval = readDefaultChartInterval()
-  const slippageMode = readSlippageMode()
-
-  const shell = document.createElement('div')
-  shell.className = opts.embedded ? 'sx-acct sx-acct--embedded' : 'sx-acct'
-  shell.innerHTML = `
-    <header class="sx-acct__head">
-      ${opts.onBack ? `<button type="button" class="sx-acct__back" data-sx-acct-back aria-label="${te('acct.backAria')}" data-i18n-aria-label="acct.backAria"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span data-i18n="acct.back">${te('acct.back')}</span></button>` : ''}
-      <div class="sx-acct__head-copy">
-        <h1 class="sx-acct__title"><span data-i18n="acct.title">${te('acct.title')}</span></h1>
-      </div>
-      ${opts.showAdminLink && opts.adminHref ? `<div class="sx-acct__head-actions"><a class="sx-acct-btn" href="${escapeAttr(opts.adminHref)}">Admin</a></div>` : ''}
-    </header>
-
-    <nav class="sx-acct__tabs" role="tablist" aria-label="${te('acct.tabsAria')}" data-i18n-aria-label="acct.tabsAria">
-      ${TABS.map(
-        (tab) => `<button
-        type="button"
-        class="sx-acct__tab"
-        role="tab"
-        id="sx-acct-tab-${tab.key}"
-        aria-controls="sx-acct-panel-${tab.key}"
-        aria-selected="false"
-        tabindex="-1"
-        data-sx-acct-tab="${tab.key}"
-      >${tab.icon}<span data-i18n="${tab.labelKey}">${te(tab.labelKey)}</span></button>`,
-      ).join('')}
-    </nav>
-
-    <div class="sx-acct__body">
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-account" aria-labelledby="sx-acct-tab-account" data-sx-acct-panel="account" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span sx-acct-card--account">
-            <div class="sx-acct-account">
-              <div class="sx-acct-identity">
-                <div class="sx-acct-avatar-wrap">
-                  <div class="sx-acct-avatar" data-sx-acct-dp-preview>${avatarMarkup(initials, avatarUrl)}</div>
-                  <button type="button" class="sx-acct-avatar-edit" data-sx-acct-dp-change aria-label="Change photo" title="Change photo"><i class="fa-solid fa-camera" aria-hidden="true"></i></button>
-                </div>
-                <button type="button" class="sx-acct-linkbtn" data-sx-acct-dp-remove ${avatarUrl ? '' : 'hidden'}>Remove photo</button>
-              </div>
-              <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-sx-acct-dp-file />
-              <div class="sx-acct-fields sx-acct-fields--3">
-                <div class="sx-acct-field">
-                  <label class="sx-acct-label" for="sx-acct-displayname" data-i18n="acct.profile.displayName">${te('acct.profile.displayName')}</label>
-                  <input id="sx-acct-displayname" class="sx-acct-input" type="text" maxlength="48" value="${escapeAttr(displayName)}" autocomplete="nickname" data-sx-acct-username />
-                </div>
-                <div class="sx-acct-field">
-                  <label class="sx-acct-label" for="sx-acct-handle" data-i18n="acct.profile.username">${te('acct.profile.username')}</label>
-                  <input id="sx-acct-handle" class="sx-acct-input" type="text" maxlength="32" spellcheck="false" autocapitalize="none" autocomplete="username" placeholder="${isGuest ? te('acct.profile.claimUsername') : te('acct.loading')}" data-i18n-placeholder="${isGuest ? 'acct.profile.claimUsername' : 'acct.loading'}" ${isGuest ? 'disabled' : ''} data-sx-acct-handle />
-                </div>
-                <div class="sx-acct-field">
-                  <div class="sx-acct-label-row">
-                    <label class="sx-acct-label" for="sx-acct-email">Email</label>
-                    ${isGuest ? '' : `<button type="button" class="sx-acct-linkbtn" data-sx-acct-email-open>Change</button>`}
-                  </div>
-                  <input id="sx-acct-email" class="sx-acct-input" type="email" value="${escapeAttr(email)}" readonly data-sx-acct-email-current />
-                </div>
-              </div>
-            </div>
-            <p class="sx-acct-hint" data-sx-acct-handle-hint hidden></p>
-            ${
-              isGuest
-                ? ''
-                : `<div class="sx-acct-fields sx-acct-fields--2" data-sx-acct-email-form hidden>
-                <div class="sx-acct-field">
-                  <label class="sx-acct-label" for="sx-acct-email-new">New email</label>
-                  <input id="sx-acct-email-new" class="sx-acct-input" type="email" autocomplete="email" data-sx-acct-email-new />
-                </div>
-                <div class="sx-acct-field">
-                  <label class="sx-acct-label" for="sx-acct-email-pass">Current password</label>
-                  <div class="sx-acct-input-row">
-                    <input id="sx-acct-email-pass" class="sx-acct-input" type="password" autocomplete="current-password" data-sx-acct-email-pass />
-                    <button type="button" class="sx-acct-icon-btn" data-sx-acct-pass-toggle="email" aria-label="Show password" title="Show password">${eyeIcon}</button>
-                  </div>
-                </div>
-                <div class="sx-acct-actions">
-                  <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-email-save>Update email</button>
-                  <button type="button" class="sx-acct-btn" data-sx-acct-email-cancel>Cancel</button>
-                </div>
-              </div>`
-            }
-            <p class="sx-acct-saved" data-sx-acct-email-msg aria-live="polite"></p>
-            <div class="sx-acct-account-foot">
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" id="sx-acct-timezone-label" for="sx-acct-timezone" data-i18n="acct.regional.timezone">${te('acct.regional.timezone')}</label>
-                ${acctPick(
-                  'sx-acct-timezone-label',
-                  `<select id="sx-acct-timezone" class="sx-acct-select" data-sx-acct-timezone hidden>
-                  ${SETTINGS_TIMEZONE_OPTIONS.map((z) => `<option value="${z.id}">${escapeHtml(z.label)}</option>`).join('')}
-                </select>`,
-                )}
-              </div>
-              <div class="sx-acct-field">
-                <span class="sx-acct-label" id="sx-acct-locale-label" data-i18n="acct.regional.language">${te('acct.regional.language')}</span>
-                <div class="sx-acct-locale" data-sx-acct-locale-picker>
-                  <button type="button" class="sx-acct-locale__trigger" id="sx-acct-locale-trigger" aria-labelledby="sx-acct-locale-label" aria-haspopup="listbox" aria-expanded="false">
-                    <span data-sx-acct-locale-value>English (EN)</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-                  </button>
-                  <div class="sx-acct-locale__menu" id="sx-acct-locale-menu" hidden role="listbox" aria-labelledby="sx-acct-locale-label"></div>
-                </div>
-              </div>
-              <div class="sx-acct-savebar">
-                <p class="sx-acct-saved" data-sx-acct-account-saved aria-live="polite"></p>
-                <div class="sx-acct-savebar__actions">
-                  ${isGuest ? `<a class="sx-acct-btn" href="${resolveAppPath('login')}" data-i18n="acct.createAccount">${te('acct.createAccount')}</a>` : ''}
-                  <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-save-account data-i18n="acct.saveChanges">${te('acct.saveChanges')}</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-security" aria-labelledby="sx-acct-tab-security" data-sx-acct-panel="security" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Password</h2>
-            </div>
-            ${
-              isGuest
-                ? `<div class="sx-acct-guest">
-              <ul class="sx-acct-checklist">
-                <li><i class="fa-solid fa-check" aria-hidden="true"></i> Sync strategies across devices</li>
-                <li><i class="fa-solid fa-check" aria-hidden="true"></i> Keep session history after browser clears</li>
-                <li><i class="fa-solid fa-check" aria-hidden="true"></i> Enable password + billing controls</li>
-              </ul>
-              <div class="sx-acct-actions" style="margin-top:0">
-                <a class="sx-acct-btn sx-acct-btn--primary" href="${resolveAppPath('login')}">Sign in or create account</a>
-              </div>
-            </div>`
-                : `<div class="sx-acct-fields">
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-pass-current">Current password</label>
-                <div class="sx-acct-input-row">
-                  <input id="sx-acct-pass-current" class="sx-acct-input" type="password" autocomplete="current-password" data-sx-acct-pass-current />
-                  <button type="button" class="sx-acct-icon-btn" data-sx-acct-pass-toggle="current" aria-label="Show password" title="Show password">${eyeIcon}</button>
-                </div>
-              </div>
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-pass-new">New password</label>
-                <div class="sx-acct-input-row">
-                  <input id="sx-acct-pass-new" class="sx-acct-input" type="password" autocomplete="new-password" minlength="8" data-sx-acct-pass-new />
-                  <button type="button" class="sx-acct-icon-btn" data-sx-acct-pass-toggle="new" aria-label="Show password" title="Show password">${eyeIcon}</button>
-                </div>
-                <div class="sx-acct-strength" data-sx-acct-strength hidden>
-                  <div class="sx-acct-strength__bar" aria-hidden="true"><span data-sx-acct-strength-fill></span></div>
-                  <p class="sx-acct-strength__label"><span data-sx-acct-strength-label></span></p>
-                  <ul class="sx-acct-strength__rules" aria-label="Password requirements">
-                    <li data-sx-acct-pass-rule="length">At least 8 characters</li>
-                    <li data-sx-acct-pass-rule="upper">One uppercase letter</li>
-                    <li data-sx-acct-pass-rule="lower">One lowercase letter</li>
-                    <li data-sx-acct-pass-rule="number">One number</li>
-                    <li data-sx-acct-pass-rule="special">One special character</li>
-                  </ul>
-                </div>
-              </div>
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-pass-confirm">Confirm password</label>
-                <div class="sx-acct-input-row">
-                  <input id="sx-acct-pass-confirm" class="sx-acct-input" type="password" autocomplete="new-password" minlength="8" data-sx-acct-pass-confirm />
-                  <button type="button" class="sx-acct-icon-btn" data-sx-acct-pass-toggle="confirm" aria-label="Show password" title="Show password">${eyeIcon}</button>
-                </div>
-              </div>
-            </div>
-            <div class="sx-acct-actions">
-              <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-pass-save>Update password</button>
-            </div>
-            <p class="sx-acct-saved" data-sx-acct-pass-msg aria-live="polite"></p>`
-            }
-          </div>
-
-          <div class="sx-acct-card">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Where your data lives</h2>
-            </div>
-            <ul class="sx-acct-checklist">
-              <li><i class="fa-solid fa-check" aria-hidden="true"></i> Market data is fetched locally and never leaves your machine</li>
-              <li><i class="fa-solid fa-check" aria-hidden="true"></i> Clearing site data removes saved sessions permanently</li>
-              <li class="${isGuest ? '' : 'is-muted'}"><i class="fa-solid ${isGuest ? 'fa-minus' : 'fa-check'}" aria-hidden="true"></i> ${isGuest ? 'Sign in to keep history across browsers' : 'Signed in — history survives a browser reset'}</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-devices" aria-labelledby="sx-acct-tab-devices" data-sx-acct-panel="devices" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Signed-in devices</h2>
-            </div>
-            <div data-sx-acct-devices></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-subscription" aria-labelledby="sx-acct-tab-subscription" data-sx-acct-panel="subscription" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span" data-sx-acct-plans>
-            <div class="sx-acct-card__head sx-acct-card__head--row">
-              <div>
-                <h2 class="sx-acct-card__title">Plans</h2>
-              </div>
-              <div class="sx-acct-cycle" role="group" aria-label="Billing cycle">
-                ${BILLING_CYCLES.map(
-                  (c) =>
-                    `<button type="button" class="sx-acct-cycle__btn${c === 'monthly' ? ' is-active' : ''}" data-sx-acct-cycle="${c}">${CYCLE_LABELS[c]}</button>`,
-                ).join('')}
-              </div>
-              <div class="sx-acct-manage" data-sx-acct-manage-picker>
-                <button type="button" class="sx-acct-btn" id="sx-acct-manage-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="sx-acct-manage-menu" data-sx-acct-manage-toggle>
-                  <i class="fa-regular fa-credit-card" aria-hidden="true"></i>
-                  Manage Subscription
-                  <i class="fa-solid fa-chevron-down sx-acct-manage__chev" aria-hidden="true"></i>
-                </button>
-                <div class="sx-acct-manage__menu" id="sx-acct-manage-menu" hidden role="menu" aria-label="Manage Subscription">
-                  <button type="button" role="menuitem" class="sx-acct-manage__item" data-sx-acct-manage-item="billing">
-                    <i class="fa-solid fa-rotate" aria-hidden="true"></i>
-                    <span><strong>Billing option</strong><em>Change your billing cycle</em></span>
-                  </button>
-                  <button type="button" role="menuitem" class="sx-acct-manage__item" data-sx-acct-manage-item="history">
-                    <i class="fa-regular fa-clock" aria-hidden="true"></i>
-                    <span><strong>Payment history</strong><em>Invoices and receipts</em></span>
-                  </button>
-                  <button type="button" role="menuitem" class="sx-acct-manage__item" data-sx-acct-manage-item="address">
-                    <i class="fa-regular fa-map" aria-hidden="true"></i>
-                    <span><strong>Billing &amp; shipping address</strong><em>Update your contact details</em></span>
-                  </button>
-                  <button type="button" role="menuitem" class="sx-acct-manage__item sx-acct-manage__item--danger" data-sx-acct-manage-item="cancel">
-                    <i class="fa-regular fa-circle-xmark" aria-hidden="true"></i>
-                    <span><strong>Cancel subscription</strong><em>See when your plan ends</em></span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div class="sx-acct-manage-panel" data-sx-acct-manage-panel hidden>
-              <div class="sx-acct-manage-panel__bar">
-                <h3 class="sx-acct-manage-panel__title" data-sx-acct-manage-panel-title>Manage Subscription</h3>
-                <button type="button" class="sx-acct-manage-panel__close" data-sx-acct-manage-panel-close aria-label="Close">
-                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-                </button>
-              </div>
-              <div class="sx-acct-manage-panel__body" data-sx-acct-manage-panel-body></div>
-            </div>
-
-            <div class="sx-acct-plans">
-              <article class="sx-acct-plan${tier === 'free' ? ' is-current' : ''}">
-                <header class="sx-acct-plan__head">
-                  <h3 class="sx-acct-plan__name">${PLAN_NAMES.free}</h3>
-                  ${tier === 'free' ? '<span class="sx-acct-pill sx-acct-pill--ok">Current</span>' : ''}
-                </header>
-                <p class="sx-acct-plan__price"><strong>Free</strong><span class="sx-acct-plan__unit">forever</span></p>
-                <p class="sx-acct-plan__desc">${PLAN_BLURBS.free}</p>
-                <ul class="sx-acct-plan__features">
-                  ${PLAN_HIGHLIGHTS.free.map((f) => `<li><i class="fa-solid fa-check" aria-hidden="true"></i>${escapeHtml(f)}</li>`).join('')}
-                </ul>
-                ${
-                  tier === 'free'
-                    ? '<button type="button" class="sx-acct-btn" disabled>Included with your account</button>'
-                    : '<button type="button" class="sx-acct-btn" data-sx-acct-switch-basic>Switch to Basic</button>'
-                }
-              </article>
-
-              <article class="sx-acct-plan${tier === 'intermediate' ? ' is-current' : ''}">
-                <header class="sx-acct-plan__head">
-                  <h3 class="sx-acct-plan__name">${PLAN_NAMES.intermediate}</h3>
-                  ${
-                    tier === 'intermediate'
-                      ? '<span class="sx-acct-pill sx-acct-pill--ok">Current</span>'
-                      : `<span class="sx-acct-plan__save" data-sx-acct-save="intermediate">${PRICING.monthly.intermediate.save}</span>`
-                  }
-                </header>
-                <p class="sx-acct-plan__price">
-                  <strong data-sx-acct-price="intermediate">${PRICING.monthly.intermediate.label}</strong>
-                  <span class="sx-acct-plan__unit">$<span data-sx-acct-period="intermediate">${PRICING.monthly.intermediate.period}</span></span>
-                </p>
-                <p class="sx-acct-plan__meta">
-                  <s data-sx-acct-was="intermediate">${PRICING.monthly.intermediate.original}</s>
-                  <span data-sx-acct-billed="intermediate">${PRICING.monthly.intermediate.billed}</span>
-                </p>
-                <p class="sx-acct-plan__desc">${PLAN_BLURBS.intermediate}</p>
-                <ul class="sx-acct-plan__features">
-                  ${PLAN_HIGHLIGHTS.intermediate.map((f) => `<li><i class="fa-solid fa-check" aria-hidden="true"></i>${escapeHtml(f)}</li>`).join('')}
-                </ul>
-                ${
-                  tier === 'intermediate'
-                    ? '<button type="button" class="sx-acct-btn" data-sx-acct-manage-plan>Manage plan</button>'
-                    : tier === 'pro'
-                      ? '<button type="button" class="sx-acct-btn" disabled>Included in Premium Plan</button>'
-                      : '<button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-upgrade="intermediate">Upgrade to Ultra</button>'
-                }
-              </article>
-
-              <article class="sx-acct-plan sx-acct-plan--best${tier === 'pro' ? ' is-current' : ''}">
-                <header class="sx-acct-plan__head">
-                  <h3 class="sx-acct-plan__name">${PLAN_NAMES.pro}</h3>
-                  ${
-                    tier === 'pro'
-                      ? '<span class="sx-acct-pill sx-acct-pill--ok">Current</span>'
-                      : `<span class="sx-acct-plan__save" data-sx-acct-save="pro">${PRICING.monthly.pro.save}</span>`
-                  }
-                </header>
-                <p class="sx-acct-plan__price">
-                  <strong data-sx-acct-price="pro">${PRICING.monthly.pro.label}</strong>
-                  <span class="sx-acct-plan__unit">$<span data-sx-acct-period="pro">${PRICING.monthly.pro.period}</span></span>
-                </p>
-                <p class="sx-acct-plan__meta">
-                  <s data-sx-acct-was="pro">${PRICING.monthly.pro.original}</s>
-                  <span data-sx-acct-billed="pro">${PRICING.monthly.pro.billed}</span>
-                </p>
-                <p class="sx-acct-plan__desc">${PLAN_BLURBS.pro}</p>
-                <ul class="sx-acct-plan__features">
-                  ${PLAN_HIGHLIGHTS.pro.map((f) => `<li><i class="fa-solid fa-check" aria-hidden="true"></i>${escapeHtml(f)}</li>`).join('')}
-                </ul>
-                ${
-                  tier === 'pro'
-                    ? '<button type="button" class="sx-acct-btn" data-sx-acct-manage-plan>Manage plan</button>'
-                    : '<button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-upgrade="pro">Upgrade to Premium</button>'
-                }
-              </article>
-            </div>
-          </div>
-
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Compare plans</h2>
-            </div>
-            ${comparisonHtml(tier)}
-          </div>
-
-          <div class="sx-acct-card sx-acct-card--span" data-sx-acct-billing-card>
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Billing &amp; invoices</h2>
-            </div>
-            <div data-sx-acct-billing><p class="sx-acct-hint">Loading billing history…</p></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-backtesting" aria-labelledby="sx-acct-tab-backtesting" data-sx-acct-panel="backtesting" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">New session defaults</h2>
-            </div>
-            <div class="sx-acct-fields sx-acct-fields--3">
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-balance">Default account balance</label>
-                ${acctStepper(
-                  'default account balance',
-                  `<input id="sx-acct-balance" class="sx-acct-input" type="number" min="1000" max="10000000" step="1000" value="${readDefaultSessionBalance()}" data-sx-acct-balance />`,
-                )}
-              </div>
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" id="sx-acct-interval-label" for="sx-acct-interval">Default timeframe</label>
-                ${acctPick(
-                  'sx-acct-interval-label',
-                  `<select id="sx-acct-interval" class="sx-acct-select" data-sx-acct-interval hidden>
-                  ${SETTINGS_INTERVAL_OPTIONS.map((p) => `<option value="${p}"${p === defaultInterval ? ' selected' : ''}>${p}</option>`).join('')}
-                </select>`,
-                )}
-              </div>
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" id="sx-acct-strategy-label" for="sx-acct-strategy">Default strategy</label>
-                ${acctPick(
-                  'sx-acct-strategy-label',
-                  `<select id="sx-acct-strategy" class="sx-acct-select" data-sx-acct-strategy hidden>
-                  <option value="">No strategy preselected</option>
-                  ${strategies
-                    .map(
-                      (s) =>
-                        `<option value="${escapeAttr(s.id)}"${s.id === defaultStrategyId ? ' selected' : ''}>${escapeHtml(strategySelectLabel(s))}</option>`,
-                    )
-                    .join('')}
-                </select>`,
-                )}
-              </div>
-            </div>
-            <label class="sx-acct-toggle" for="sx-acct-confirm-close">
-              <input id="sx-acct-confirm-close" type="checkbox" data-sx-acct-confirm-close ${readConfirmCloseTrade() ? 'checked' : ''} />
-              <span>
-                <strong>Confirm before closing trades</strong>
-              </span>
-            </label>
-            <div class="sx-acct-actions">
-              <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-save-backtesting>Save defaults</button>
-            </div>
-            <p class="sx-acct-saved" data-sx-acct-backtesting-saved aria-live="polite"></p>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-costs" aria-labelledby="sx-acct-tab-costs" data-sx-acct-panel="costs" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Trading costs</h2>
-            </div>
-            <div class="sx-acct-fields">
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" for="sx-acct-commission">Commission per trade (USD)</label>
-                ${acctStepper(
-                  'commission',
-                  `<input id="sx-acct-commission" class="sx-acct-input" type="number" min="0" max="1000" step="0.5" value="${readDefaultCommission()}" data-sx-acct-commission />`,
-                )}
-              </div>
-              <div class="sx-acct-field">
-                <label class="sx-acct-label" id="sx-acct-slippage-label" for="sx-acct-slippage-mode">Spread / slippage</label>
-                ${acctPick(
-                  'sx-acct-slippage-label',
-                  `<select id="sx-acct-slippage-mode" class="sx-acct-select" data-sx-acct-slippage-mode hidden>
-                  <option value="auto"${slippageMode === 'auto' ? ' selected' : ''}>Automatic per symbol</option>
-                  <option value="fixed"${slippageMode === 'fixed' ? ' selected' : ''}>Fixed for all symbols</option>
-                </select>`,
-                )}
-              </div>
-              <div class="sx-acct-field" data-sx-acct-slippage-fixed-field ${slippageMode === 'fixed' ? '' : 'hidden'}>
-                <label class="sx-acct-label" for="sx-acct-slippage-fixed">Fixed slippage (price units)</label>
-                ${acctStepper(
-                  'fixed slippage',
-                  `<input id="sx-acct-slippage-fixed" class="sx-acct-input" type="number" min="0" max="100" step="0.0001" value="${readFixedSlippage()}" data-sx-acct-slippage-fixed />`,
-                )}
-              </div>
-            </div>
-            <div class="sx-acct-actions">
-              <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-save-costs>Save costs</button>
-            </div>
-            <p class="sx-acct-saved" data-sx-acct-costs-saved aria-live="polite"></p>
-          </div>
-
-          <div class="sx-acct-card">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Automatic slippage</h2>
-            </div>
-            <table class="sx-acct-table">
-              <thead><tr><th scope="col">Instrument</th><th scope="col">Example</th><th scope="col">Slippage</th></tr></thead>
-              <tbody>
-                ${SLIPPAGE_REFERENCE.map(
-                  (r) =>
-                    `<tr><td>${escapeHtml(r.label)}</td><td>${escapeHtml(r.sample)}</td><td>${defaultBacktestSlippage(r.sample)}</td></tr>`,
-                ).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-usage" aria-labelledby="sx-acct-tab-usage" data-sx-acct-panel="usage" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Sessions</h2>
-            </div>
-            <dl class="sx-acct-stats">
-              <div><dt>Total sessions</dt><dd>${stats?.total ?? 0}</dd></div>
-              <div><dt>Backtest sessions</dt><dd>${stats?.backtest ?? 0}</dd></div>
-              <div><dt>Prop sessions</dt><dd>${stats?.prop ?? 0}</dd></div>
-              <div><dt>With backtest run</dt><dd>${stats?.withBacktest ?? 0}</dd></div>
-              <div><dt>With paper journal</dt><dd>${stats?.withJournal ?? 0}</dd></div>
-              <div><dt>Member since</dt><dd>${escapeHtml(memberSinceLabel)}</dd></div>
-            </dl>
-          </div>
-        </div>
-      </section>
-
-      <section class="sx-acct__panel" role="tabpanel" id="sx-acct-panel-deleted" aria-labelledby="sx-acct-tab-deleted" data-sx-acct-panel="deleted" hidden tabindex="0">
-        <div class="sx-acct__grid">
-          <div class="sx-acct-card sx-acct-card--span">
-            <div class="sx-acct-card__head">
-              <h2 class="sx-acct-card__title">Recycle bin</h2>
-            </div>
-            <div data-sx-acct-deleted></div>
-          </div>
-        </div>
-      </section>
-    </div>
-  `
-  root.appendChild(shell)
-
-  const q = <T extends HTMLElement>(sel: string) => shell.querySelector<T>(sel)
-
-  /* ——— Tabs ——— */
-  const tabButtons = Array.from(shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-tab]'))
-  const panels = Array.from(shell.querySelectorAll<HTMLElement>('[data-sx-acct-panel]'))
-
-  function selectTab(key: AccountTabKey, focus = false) {
-    tabButtons.forEach((btn) => {
-      const active = btn.dataset.sxAcctTab === key
-      btn.setAttribute('aria-selected', active ? 'true' : 'false')
-      btn.tabIndex = active ? 0 : -1
-      if (active && focus) btn.focus()
-    })
-    panels.forEach((p) => {
-      p.hidden = p.dataset.sxAcctPanel !== key
-    })
-    if (key === 'devices') void loadDevices()
-    if (key === 'subscription') void loadBilling()
-    if (key === 'deleted') renderDeleted()
-  }
-
-  /** Tab picked by the user — unlike `selectTab`, this reports back to the host. */
-  function goToTab(key: AccountTabKey, focus = false) {
-    selectTab(key, focus)
-    opts.onTabChange?.(key)
-  }
-
-  tabButtons.forEach((btn) => {
-    btn.addEventListener('click', () => goToTab(btn.dataset.sxAcctTab as AccountTabKey))
-    btn.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
-      e.preventDefault()
-      const i = tabButtons.indexOf(btn)
-      const next = (i + (e.key === 'ArrowRight' ? 1 : tabButtons.length - 1)) % tabButtons.length
-      goToTab(tabButtons[next]!.dataset.sxAcctTab as AccountTabKey, true)
-    })
-  })
-
-  /* ——— Status lines. Each panel owns one, so they are keyed by element rather
-     than sharing a single timer. Only success auto-clears: an error the user
-     did not get to read is worse than one that lingers. ——— */
-  const savedTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
-
-  function setStatus(el: HTMLElement | null, text: string, tone: 'ok' | 'busy' | 'error' = 'ok') {
-    if (!el) return
-    el.textContent = text
-    el.classList.toggle('is-error', tone === 'error')
-    el.classList.toggle('is-busy', tone === 'busy')
-    const existing = savedTimers.get(el)
-    if (existing) clearTimeout(existing)
-    savedTimers.delete(el)
-    if (tone !== 'ok') return
-    savedTimers.set(
-      el,
-      setTimeout(() => {
-        el.textContent = ''
-        savedTimers.delete(el)
-      }, 2200),
-    )
-  }
-
-  const flashSaved = (el: HTMLElement | null, text = 'Saved') => setStatus(el, text)
-
-  const accountSaved = q<HTMLElement>('[data-sx-acct-account-saved]')
-  const backtestingSaved = q<HTMLElement>('[data-sx-acct-backtesting-saved]')
-  const costsSaved = q<HTMLElement>('[data-sx-acct-costs-saved]')
-  const passMsg = q<HTMLElement>('[data-sx-acct-pass-msg]')
-
-  /* ——— Back / plan ——— */
-  const onBack = () => opts.onBack?.()
-  q('[data-sx-acct-back]')?.addEventListener('click', onBack)
-
-  shell.querySelectorAll('[data-sx-acct-manage-plan]').forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      const trigger = shell.querySelector<HTMLButtonElement>('#sx-acct-manage-trigger')
-      const menu = shell.querySelector<HTMLElement>('#sx-acct-manage-menu')
-      if (!trigger || !menu) return
-      menu.hidden = false
-      trigger.setAttribute('aria-expanded', 'true')
-      trigger.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    })
-  })
-  shell.querySelector('[data-sx-acct-switch-basic]')?.addEventListener('click', () => openCancelPanel())
-
-  /* ——— Subscription tab: pricing switcher, checkout and invoices ——— */
-  let cycle: BillingCycle = 'monthly'
-
-  function applyCycle(next: BillingCycle) {
-    cycle = next
-    shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-cycle]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.getAttribute('data-sx-acct-cycle') === next)
-    })
-    ;(['intermediate', 'pro'] as const).forEach((plan) => {
-      const price = PRICING[next][plan]
-      const put = (field: string, text: string) => {
-        const el = shell.querySelector(`[data-sx-acct-${field}="${plan}"]`)
-        if (el) el.textContent = text
-      }
-      put('price', price.label)
-      put('period', price.period)
-      put('was', price.original)
-      put('billed', price.billed)
-      put('save', price.save)
-    })
-  }
-
-  shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-cycle]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = btn.getAttribute('data-sx-acct-cycle')
-      if (!isBillingCycle(next)) return
-      const sub = latestBilling?.subscription ?? null
-      const billingOpen = shell.querySelector('[data-sx-acct-manage-panel]:not([hidden]) [data-sx-acct-panel-cycle]')
-      if (billingOpen && sub && isBillingCycle(sub.cycle)) {
-        applyCycle(sub.cycle)
-        return
-      }
-      applyCycle(next)
-    })
-  })
-  applyCycle('monthly')
-
-  /* ——— Manage Subscription dropdown: opens in place rather than navigating
-     to the standalone subscription page. ——— */
-  const managePicker = q<HTMLElement>('[data-sx-acct-manage-picker]')
-  const manageTrigger = q<HTMLButtonElement>('#sx-acct-manage-trigger')
-  const manageMenu = q<HTMLElement>('#sx-acct-manage-menu')
-
-  function closeManageMenu() {
-    if (!manageMenu) return
-    manageMenu.hidden = true
-    manageTrigger?.setAttribute('aria-expanded', 'false')
-  }
-
-  manageTrigger?.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!manageMenu) return
-    if (manageMenu.hidden) {
-      manageMenu.hidden = false
-      manageTrigger.setAttribute('aria-expanded', 'true')
-    } else {
-      closeManageMenu()
-    }
-  })
-
-  const managePanel = q<HTMLElement>('[data-sx-acct-manage-panel]')
-  const managePanelTitle = q<HTMLElement>('[data-sx-acct-manage-panel-title]')
-  const managePanelBody = q<HTMLElement>('[data-sx-acct-manage-panel-body]')
-
-  function closeManagePanel() {
-    if (managePanel) managePanel.hidden = true
-  }
-
-  function openManagePanel(title: string, html: string) {
-    if (!managePanel || !managePanelTitle || !managePanelBody) return
-    managePanelTitle.textContent = title
-    managePanelBody.innerHTML = html
-    managePanel.hidden = false
-    managePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }
-
-  q('[data-sx-acct-manage-panel-close]')?.addEventListener('click', closeManagePanel)
-
-  manageMenu?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-manage-item]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const kind = btn.getAttribute('data-sx-acct-manage-item')
-      closeManageMenu()
-      if (kind === 'billing') openBillingCyclePanel()
-      else if (kind === 'history') openHistoryPanel()
-      else if (kind === 'address') openAddressPanel()
-      else if (kind === 'cancel') openCancelPanel()
-    })
-  })
-
-  const onDocumentClickManage = (e: MouseEvent) => {
-    if (managePicker && !managePicker.contains(e.target as Node)) closeManageMenu()
-  }
-  document.addEventListener('click', onDocumentClickManage)
-
-  shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-upgrade]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const plan = btn.getAttribute('data-sx-acct-upgrade')
-      if (plan === 'intermediate' || plan === 'pro') opts.onPay?.(plan, cycle)
-    })
-  })
-
-  const billingHost = q<HTMLElement>('[data-sx-acct-billing]')
-  let billingRequested = false
-  let latestBilling: MyBilling | null = null
-
-  function setPlanStat(field: string, text: string) {
-    const el = q<HTMLElement>(`[data-sx-acct-plan-${field}]`)
-    if (el) el.textContent = text
-  }
-
-  function applyBilling(data: MyBilling | null) {
-    latestBilling = data
-    const sub = data?.subscription ?? null
-    const noSub = tier === 'free' ? 'No subscription' : 'Not recorded'
-    if (sub && isBillingCycle(sub.cycle)) applyCycle(sub.cycle)
-    setPlanStat('cycle', sub ? CYCLE_LABELS[sub.cycle] : tier === 'free' ? '—' : 'Monthly')
-    setPlanStat('renews', sub ? formatDate(sub.currentPeriodEnd) : '—')
-    setPlanStat('status', sub ? (sub.status === 'canceled' ? 'Ended' : 'Active') : noSub)
-
-    if (!billingHost) return
-
-    const summary = sub
-      ? `<dl class="sx-acct-stats sx-acct-stats--tight" style="margin-bottom:16px">
-          <div><dt>Subscription</dt><dd>${escapeHtml(PLAN_NAMES[sub.plan])}</dd></div>
-          <div><dt>Billing cycle</dt><dd>${CYCLE_LABELS[sub.cycle]}</dd></div>
-          <div><dt>Monthly value</dt><dd>${escapeHtml(formatAmount(sub.mrr))}</dd></div>
-          <div><dt>${sub.status === 'canceled' ? 'Ended' : 'Paid until'}</dt><dd>${escapeHtml(formatDate(sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd))}</dd></div>
-        </dl>`
-      : ''
-
-    const rows = data?.transactions ?? []
-    const history = rows.length
-      ? `<div class="sx-acct-tablewrap">
-          <table class="sx-acct-table">
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Plan</th>
-                <th scope="col">Cycle</th>
-                <th scope="col">Method</th>
-                <th scope="col">Status</th>
-                <th scope="col">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows
-                .map(
-                  (t) => `<tr>
-                    <td>${escapeHtml(formatDate(t.ts))}</td>
-                    <td>${escapeHtml(PLAN_NAMES[t.plan])}</td>
-                    <td>${CYCLE_LABELS[t.cycle]}</td>
-                    <td>${escapeHtml(t.method)}</td>
-                    <td>${escapeHtml(t.status)}</td>
-                    <td>${escapeHtml(formatAmount(t.total))}</td>
-                  </tr>`,
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>`
-      : `<div class="sx-acct-empty">
-          <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
-          <strong>No payments yet</strong>
-          <span>Invoices show up here as soon as your first upgrade goes through.</span>
-        </div>`
-
-    billingHost.innerHTML = `${summary}${history}`
-  }
-
-  async function loadBilling(force = false) {
-    if (billingRequested && !force) return
-    billingRequested = true
-    if (isGuest) {
-      setPlanStat('cycle', '—')
-      setPlanStat('renews', '—')
-      setPlanStat('status', 'Guest mode')
-      if (billingHost) {
-        billingHost.innerHTML = `<div class="sx-acct-empty">
-          <i class="fa-regular fa-user" aria-hidden="true"></i>
-          <strong>Guest mode has no billing</strong>
-          <span>Create an account to subscribe and keep your invoices.</span>
-        </div>`
-      }
-      return
-    }
-    applyBilling(await fetchMyBilling())
-  }
-
-  async function refreshBilling() {
-    billingRequested = false
-    await loadBilling(true)
-  }
-
-  /* ——— Manage Subscription panels: billing cycle, address,
-     cancel. Each renders into the shared panel and wires its own controls
-     right after, since innerHTML swaps discard any previous listeners. ——— */
-  function upgradeHintPanel(title: string): string {
-    return `<p class="sx-acct-hint">You're on the Basic plan, so there's nothing to manage yet.</p>
-      <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-scroll-plans>${escapeHtml(title)}</button>`
-  }
-
-  function wirePanelScrollToPlans() {
-    managePanelBody?.querySelector('[data-sx-acct-panel-scroll-plans]')?.addEventListener('click', () => {
-      closeManagePanel()
-      q('[data-sx-acct-plans]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-  }
-
-  function openBillingCyclePanel() {
-    const sub = latestBilling?.subscription ?? null
-    if (sub && isBillingCycle(sub.cycle)) applyCycle(sub.cycle)
-    if (!sub || sub.status !== 'active') {
-      openManagePanel('Billing option', upgradeHintPanel('View plans'))
-      wirePanelScrollToPlans()
-      return
-    }
-    const others = BILLING_CYCLES.filter((c) => c !== sub.cycle)
-    const cycleRank = (c: BillingCycle) => (c === 'yearly' ? 2 : c === 'quarterly' ? 1 : 0)
-    const hasUpgrade = others.some((c) => cycleRank(c) > cycleRank(sub.cycle))
-    const lead = hasUpgrade
-      ? `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A longer cycle is paid today through checkout and added after the days you already paid for. A shorter cycle is used the next time you pay.`
-      : `You're on the ${CYCLE_LABELS[sub.cycle]} cycle for ${PLAN_NAMES[sub.plan]}. A shorter cycle is used the next time you pay. The days you already paid for do not change.`
-    const html = `
-      <p class="sx-acct-manage-panel__lead">${escapeHtml(lead)}</p>
-      <div class="sx-acct-manage-panel__actions">
-        ${others
-          .map((c) => {
-            const upgrade = cycleRank(c) > cycleRank(sub.cycle)
-            const price = PRICING[c][sub.plan].amount
-            const label = upgrade
-              ? `Switch to ${CYCLE_LABELS[c]} · $${price}`
-              : `Switch to ${CYCLE_LABELS[c]}`
-            return `<button type="button" class="sx-acct-btn${upgrade ? ' sx-acct-btn--primary' : ''}" data-sx-acct-panel-cycle="${c}">${escapeHtml(label)}</button>`
-          })
-          .join('')}
-      </div>
-      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>`
-    openManagePanel('Billing option', html)
-    const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-    managePanelBody?.querySelectorAll<HTMLButtonElement>('[data-sx-acct-panel-cycle]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.getAttribute('data-sx-acct-panel-cycle')
-        if (!isBillingCycle(next)) return
-        if (cycleRank(next) > cycleRank(sub.cycle)) {
-          closeManagePanel()
-          opts.onPay?.(sub.plan, next)
-          return
-        }
-        btn.disabled = true
-        if (msg) msg.textContent = 'Updating…'
-        void changeBillingCycle(next).then((result) => {
-          if (!result.ok) {
-            btn.disabled = false
-            if (msg) {
-              msg.textContent =
-                result.error === 'payment_required'
-                  ? 'That cycle has to be paid through checkout.'
-                  : 'Could not update your billing cycle. Try again.'
-            }
-            return
-          }
-          applyCycle(next)
-          void refreshBilling().then(() => openBillingCyclePanel())
-        })
-      })
-    })
-  }
-
-  function openAddressPanel() {
-    if (isGuest) {
-      openManagePanel('Billing & shipping address', '<p class="sx-acct-hint">Create an account to save a billing address.</p>')
-      return
-    }
-    const addr = latestBilling?.address
-    const field = (label: string, key: keyof BillingAddress, value: string, required = true) =>
-      `<label class="sx-acct-manage-panel__field">${escapeHtml(label)}<input type="text" data-sx-acct-panel-addr="${key}" value="${escapeAttr(value)}" ${required ? 'required' : ''} /></label>`
-    const html = `
-      ${field('Full name', 'fullName', addr?.fullName ?? '')}
-      ${field('Address line 1', 'line1', addr?.line1 ?? '')}
-      ${field('Address line 2', 'line2', addr?.line2 ?? '', false)}
-      <div class="sx-acct-manage-panel__row">
-        ${field('City', 'city', addr?.city ?? '')}
-        ${field('State / region', 'region', addr?.region ?? '', false)}
-      </div>
-      <div class="sx-acct-manage-panel__row">
-        ${field('Postal code', 'postalCode', addr?.postalCode ?? '')}
-        ${field('Country', 'country', addr?.country ?? '')}
-      </div>
-      <p class="sx-acct-manage-panel__status" data-sx-acct-panel-msg></p>
-      <button type="button" class="sx-acct-btn sx-acct-btn--primary" data-sx-acct-panel-save-address>Save address</button>`
-    openManagePanel('Billing & shipping address', html)
-    const msg = managePanelBody?.querySelector<HTMLElement>('[data-sx-acct-panel-msg]')
-    managePanelBody?.querySelector('[data-sx-acct-panel-save-address]')?.addEventListener('click', () => {
-      const read = (key: keyof BillingAddress) =>
-        managePanelBody?.querySelector<HTMLInputElement>(`[data-sx-acct-panel-addr="${key}"]`)?.value.trim() ?? ''
-      const payload = {
-        fullName: read('fullName'),
-        line1: read('line1'),
-        line2: read('line2'),
-        city: read('city'),
-        region: read('region'),
-        postalCode: read('postalCode'),
-        country: read('country'),
-      }
-      if (!payload.fullName || !payload.line1 || !payload.city || !payload.postalCode || !payload.country) {
-        if (msg) msg.textContent = 'Fill in name, address, city, postal code, and country.'
-        return
-      }
-      if (msg) msg.textContent = 'Saving…'
-      void saveBillingAddress(payload).then((result) => {
-        if (!result.ok) {
-          if (msg) msg.textContent = 'Could not save your address. Try again.'
-          return
-        }
-        if (latestBilling) latestBilling = { ...latestBilling, address: result.address }
-        if (msg) msg.textContent = 'Address saved.'
-      })
-    })
-  }
-
-  function openHistoryPanel() {
-    const rows = latestBilling?.transactions ?? []
-    const html = rows.length
-      ? `<div class="sx-acct-tablewrap">
-          <table class="sx-acct-table">
-            <thead><tr><th scope="col">Date</th><th scope="col">Plan</th><th scope="col">Total</th><th scope="col">Invoice</th></tr></thead>
-            <tbody>
-              ${rows
-                .map(
-                  (t) => `<tr>
-                    <td>${escapeHtml(formatDate(t.ts))}</td>
-                    <td>${escapeHtml(PLAN_NAMES[t.plan])}</td>
-                    <td>${escapeHtml(formatAmount(t.total))}</td>
-                    <td><a href="/api/billing/invoices/${encodeURIComponent(t.id)}">PDF</a></td>
-                  </tr>`,
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>`
-      : `<div class="sx-acct-empty">
-          <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
-          <strong>No payments yet</strong>
-          <span>Invoices show up here as soon as your first upgrade goes through.</span>
-        </div>`
-    openManagePanel('Payment history', html)
-  }
-
-  function openCancelPanel() {
-    const sub = latestBilling?.subscription ?? null
-    if (sub?.status === 'canceled') {
-      openManagePanel(
-        'Cancel subscription',
-        `<p class="sx-acct-hint">Your ${escapeHtml(PLAN_NAMES[sub.plan])} subscription ended${sub.canceledAt ? ` on ${escapeHtml(formatDate(sub.canceledAt))}` : ''}. Pick a plan below to subscribe again.</p>`,
-      )
-      return
-    }
-    if (!sub || (sub.status !== 'active' && sub.status !== 'paused')) {
-      openManagePanel('Cancel subscription', upgradeHintPanel('View plans'))
-      wirePanelScrollToPlans()
-      return
-    }
-    const ends = sub.status === 'paused' && sub.accessUntil ? sub.accessUntil : sub.currentPeriodEnd
-    openManagePanel(
-      'Cancel subscription',
-      `<p class="sx-acct-manage-panel__lead">There is nothing to cancel. We never charge you automatically. You keep ${escapeHtml(PLAN_NAMES[sub.plan])} until ${escapeHtml(formatDate(ends))}, then the account moves to Basic unless you pay again.</p>`,
-    )
-  }
-
-  /* ——— Avatar ——— */
-  const dpPreview = q<HTMLElement>('[data-sx-acct-dp-preview]')
-  const dpFile = q<HTMLInputElement>('[data-sx-acct-dp-file]')
-  const dpRemove = q<HTMLButtonElement>('[data-sx-acct-dp-remove]')
-
-  function applyAvatar(url: string | null) {
-    const name = q<HTMLInputElement>('[data-sx-acct-username]')?.value ?? displayName
-    if (dpPreview) dpPreview.innerHTML = avatarMarkup(initialsFrom(name), url)
-    if (dpRemove) dpRemove.hidden = !url
-  }
-
-  q('[data-sx-acct-dp-change]')?.addEventListener('click', () => dpFile?.click())
-
-  dpFile?.addEventListener('change', () => {
-    const file = dpFile.files?.[0]
-    if (!file) return
-    void compressAvatarFile(file)
-      .then((dataUrl) => {
-        writeUserAvatar(dataUrl)
-        applyAvatar(dataUrl)
-        opts.onAvatarChange?.()
-        flashSaved(accountSaved, 'Photo updated')
-      })
-      .catch((err: unknown) => {
-        setStatus(accountSaved, err instanceof Error ? err.message : 'Could not update photo.', 'error')
-      })
-      .finally(() => {
-        dpFile.value = ''
-      })
-  })
-
-  dpRemove?.addEventListener('click', () => {
-    writeUserAvatar(null)
-    applyAvatar(null)
-    opts.onAvatarChange?.()
-    flashSaved(accountSaved, 'Photo removed')
-  })
-
-  /* ——— Account tab: name, username, timezone and language all commit together
-     on "Save changes", so nothing on this tab applies until you ask for it. ——— */
-  const usernameInput = q<HTMLInputElement>('[data-sx-acct-username]')
-  const nameDisplay = q<HTMLElement>('[data-sx-acct-name-display]')
-  const handleInput = q<HTMLInputElement>('[data-sx-acct-handle]')
-  const handleHint = q<HTMLElement>('[data-sx-acct-handle-hint]')
-  const timezoneSelect = q<HTMLSelectElement>('[data-sx-acct-timezone]')
-  if (timezoneSelect) timezoneSelect.value = readUserTimezone()
-
-  let pendingLocale = opts.readLocale()
-  /** Username as the server last confirmed it, so we can skip a no-op write. */
-  let savedHandle = ''
-
-  const HANDLE_HELP =
-    'Lowercase letters, numbers, and hyphens. You can sign in with this instead of your email.'
-
-  function setHandleHint(text: string, tone: 'help' | 'ok' | 'error' = 'help') {
-    if (!handleHint) return
-    if (tone !== 'error' || !text) {
-      handleHint.hidden = true
-      handleHint.textContent = ''
-      handleHint.classList.remove('is-error', 'is-ok')
-      return
-    }
-    handleHint.hidden = false
-    handleHint.textContent = text
-    handleHint.classList.add('is-error')
-    handleHint.classList.remove('is-ok')
-  }
-
-  if (!isGuest && handleInput) {
-    void fetchAuthProfile().then((result) => {
-      if (!result.ok) {
-        handleInput.placeholder = ''
-        setHandleHint(result.error, 'error')
-        return
-      }
-      savedHandle = result.profile.username
-      handleInput.value = savedHandle
-      handleInput.placeholder = ''
-      setHandleHint('You are using your current username.', 'ok')
-    })
-    handleInput.addEventListener('input', () => {
-      const typed = handleInput.value.trim().toLowerCase()
-      if (!savedHandle || typed === savedHandle) setHandleHint('You are using your current username.', 'ok')
-      else setHandleHint(HANDLE_HELP)
-    })
-  }
-
-  const onSaveAccount = () => {
-    const next = usernameInput?.value.trim().slice(0, 48) || readDisplayName()
-    writeDisplayName(next)
-    if (usernameInput) usernameInput.value = next
-    if (nameDisplay) nameDisplay.textContent = next
-    shell.querySelectorAll('[data-sx-acct-avatar-fallback]').forEach((el) => {
-      el.textContent = initialsFrom(next)
-    })
-    opts.onDisplayNameChange?.(next)
-
-    if (timezoneSelect) writeUserTimezone(timezoneSelect.value)
-    if (pendingLocale !== opts.readLocale()) opts.writeLocale(pendingLocale)
-
-    // The username is the only part of this tab the server owns, so it is the
-    // only part that can fail. Everything above has already been applied.
-    const handle = handleInput?.value.trim().toLowerCase() ?? ''
-    if (isGuest || !handleInput || !handle || handle === savedHandle) {
-      flashSaved(accountSaved, 'Changes saved')
-      return
-    }
-    setStatus(accountSaved, 'Saving…', 'busy')
-    void updateAuthProfile({ name: next, username: handle }).then((result) => {
-      if (!result.ok) {
-        handleInput.value = savedHandle
-        setHandleHint(result.error, 'error')
-        setStatus(accountSaved, 'Everything else saved — username unchanged', 'error')
-        return
-      }
-      savedHandle = result.profile.username
-      handleInput.value = savedHandle
-      setHandleHint('You are using your current username.', 'ok')
-      flashSaved(accountSaved, 'Changes saved')
-    })
-  }
-  q('[data-sx-acct-save-account]')?.addEventListener('click', onSaveAccount)
-  const saveOnEnter = (e: KeyboardEvent) => {
-    if (e.key !== 'Enter') return
-    e.preventDefault()
-    onSaveAccount()
-  }
-  usernameInput?.addEventListener('keydown', saveOnEnter)
-  handleInput?.addEventListener('keydown', saveOnEnter)
-
-  /* ——— Change email. Separate from "Save changes" because it needs the
-     password and re-issues the session. ——— */
-  const emailForm = q<HTMLElement>('[data-sx-acct-email-form]')
-  const emailCurrent = q<HTMLInputElement>('[data-sx-acct-email-current]')
-  const emailNew = q<HTMLInputElement>('[data-sx-acct-email-new]')
-  const emailPass = q<HTMLInputElement>('[data-sx-acct-email-pass]')
-  const emailMsg = q<HTMLElement>('[data-sx-acct-email-msg]')
-  const emailOpen = q<HTMLButtonElement>('[data-sx-acct-email-open]')
-  const emailSave = q<HTMLButtonElement>('[data-sx-acct-email-save]')
-
-  function closeEmailForm() {
-    if (emailForm) emailForm.hidden = true
-    if (emailOpen) emailOpen.hidden = false
-    if (emailNew) emailNew.value = ''
-    if (emailPass) emailPass.value = ''
-  }
-
-  emailOpen?.addEventListener('click', () => {
-    if (emailForm) emailForm.hidden = false
-    emailOpen.hidden = true
-    if (emailMsg) emailMsg.textContent = ''
-    emailNew?.focus()
-  })
-  q('[data-sx-acct-email-cancel]')?.addEventListener('click', () => {
-    closeEmailForm()
-    if (emailMsg) emailMsg.textContent = ''
-  })
-
-  const onChangeEmail = () => {
-    if (!emailNew || !emailPass || !emailSave) return
-    const next = emailNew.value.trim()
-    const password = emailPass.value
-    if (!next || !password) {
-      setStatus(emailMsg, 'Enter the new address and your password.', 'error')
-      return
-    }
-    emailSave.disabled = true
-    setStatus(emailMsg, 'Updating…', 'busy')
-    void changeAuthEmail(password, next)
-      .then((result) => {
-        if (!result.ok) {
-          setStatus(emailMsg, result.error, 'error')
-          return
-        }
-        if (emailCurrent) emailCurrent.value = result.email
-        const headerEmail = shell.querySelector('.sx-acct__email')
-        if (headerEmail) headerEmail.textContent = result.email
-        closeEmailForm()
-        flashSaved(emailMsg, 'Email updated')
-      })
-      .finally(() => {
-        emailSave.disabled = false
-      })
-  }
-  emailSave?.addEventListener('click', onChangeEmail)
-  emailPass?.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return
-    e.preventDefault()
-    onChangeEmail()
-  })
-
-  const localePicker = q<HTMLElement>('[data-sx-acct-locale-picker]')
-  const localeTrigger = q<HTMLButtonElement>('#sx-acct-locale-trigger')
-  const localeMenu = q<HTMLElement>('#sx-acct-locale-menu')
-  const localeValue = q<HTMLElement>('[data-sx-acct-locale-value]')
-
-  function localeLabel(code: string): string {
-    const match = opts.localeOptions.find((l) => l.code === code)
-    return match ? dashLocaleMenuLabel(match.code, match.name) : code.toUpperCase()
-  }
-
-  const floatedMenus = new Map<HTMLElement, { home: HTMLElement; trigger: HTMLElement }>()
-
-  function paintFloatMenu(menu: HTMLElement) {
-    const style = getComputedStyle(shell)
-    for (const name of ['--panel', '--raise', '--raise2', '--line', '--line2', '--tx', '--dim', '--accent'] as const) {
-      const value = style.getPropertyValue(name)
-      if (value) menu.style.setProperty(name, value)
-    }
-    menu.style.fontFamily = style.fontFamily
-  }
-
-  function placeFloatMenu(menu: HTMLElement, trigger: HTMLElement): boolean {
-    const rect = trigger.getBoundingClientRect()
-    if (rect.bottom < 8 || rect.top > window.innerHeight - 8) return false
-    const gap = 6
-    const max = 280
-    menu.hidden = false
-    menu.style.left = `${rect.left}px`
-    menu.style.width = `${rect.width}px`
-    const needed = Math.min(menu.scrollHeight, max)
-    const spaceBelow = window.innerHeight - rect.bottom - gap - 12
-    const spaceAbove = rect.top - gap - 12
-    if (spaceBelow >= Math.min(needed, 160) || spaceBelow >= spaceAbove) {
-      menu.style.top = `${rect.bottom + gap}px`
-      menu.style.maxHeight = `${Math.max(140, Math.min(max, spaceBelow))}px`
-    } else {
-      const height = Math.max(140, Math.min(max, spaceAbove))
-      menu.style.maxHeight = `${height}px`
-      menu.style.top = `${Math.max(8, rect.top - gap - height)}px`
-    }
-    return true
-  }
-
-  function dockFloatMenu(menu: HTMLElement) {
-    const state = floatedMenus.get(menu)
-    floatedMenus.delete(menu)
-    menu.hidden = true
-    menu.classList.remove('sx-acct-menu--float')
-    menu.style.left = ''
-    menu.style.top = ''
-    menu.style.width = ''
-    menu.style.maxHeight = ''
-    if (state && menu.parentElement !== state.home) state.home.appendChild(menu)
-  }
-
-  function floatMenu(home: HTMLElement, trigger: HTMLElement, menu: HTMLElement) {
-    floatedMenus.set(menu, { home, trigger })
-    if (menu.parentElement !== document.body) document.body.appendChild(menu)
-    menu.classList.add('sx-acct-menu--float')
-    paintFloatMenu(menu)
-    if (!placeFloatMenu(menu, trigger)) dockFloatMenu(menu)
-  }
-
-  function closeLocaleMenu() {
-    if (!localeMenu) return
-    dockFloatMenu(localeMenu)
-    localeTrigger?.setAttribute('aria-expanded', 'false')
-  }
-
-  if (localeMenu) {
-    localeMenu.innerHTML = opts.localeOptions
-      .map((l) => {
-        const active = l.code === opts.readLocale()
-        return `<button type="button" class="sx-acct-locale__option${active ? ' sx-acct-locale__option--active' : ''}" role="option" data-locale-code="${l.code}" aria-selected="${active ? 'true' : 'false'}">${dashLocaleMenuLabel(l.code, l.name)}</button>`
-      })
-      .join('')
-  }
-  if (localeValue) localeValue.textContent = localeLabel(opts.readLocale())
-
-  localeTrigger?.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAcctPicks()
-    if (!localeMenu) return
-    if (!floatedMenus.has(localeMenu) && localePicker) {
-      floatMenu(localePicker, localeTrigger, localeMenu)
-      localeTrigger.setAttribute('aria-expanded', localeMenu.hidden ? 'false' : 'true')
-    } else {
-      closeLocaleMenu()
-    }
-  })
-
-  localeMenu?.querySelectorAll<HTMLButtonElement>('.sx-acct-locale__option').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.preventDefault()
-      const code = btn.dataset.localeCode
-      if (!code) return
-      pendingLocale = code
-      if (localeValue) localeValue.textContent = localeLabel(code)
-      localeMenu.querySelectorAll<HTMLButtonElement>('.sx-acct-locale__option').forEach((o) => {
-        const active = o.dataset.localeCode === code
-        o.classList.toggle('sx-acct-locale__option--active', active)
-        o.setAttribute('aria-selected', active ? 'true' : 'false')
-      })
-      closeLocaleMenu()
-    })
-  })
-
-  function pickMenu(pick: HTMLElement): HTMLElement | null {
-    const inside = pick.querySelector<HTMLElement>('[data-sx-acct-pick-menu]')
-    if (inside) return inside
-    for (const [menu, state] of floatedMenus) {
-      if (state.home === pick) return menu
-    }
-    return null
-  }
-
-  function closeAcctPicks(keep?: Node | null) {
-    shell.querySelectorAll<HTMLElement>('[data-sx-acct-pick]').forEach((pick) => {
-      const menu = pickMenu(pick)
-      if (keep && (pick.contains(keep) || (menu?.contains(keep) ?? false))) return
-      const trigger = pick.querySelector<HTMLButtonElement>('[data-sx-acct-pick-trigger]')
-      if (menu) dockFloatMenu(menu)
-      trigger?.setAttribute('aria-expanded', 'false')
-    })
-  }
-
-  function syncAcctPick(pick: HTMLElement) {
-    const select = pick.querySelector('select')
-    const valueEl = pick.querySelector<HTMLElement>('[data-sx-acct-pick-value]')
-    const menu = pickMenu(pick)
-    if (!select || !valueEl || !menu) return
-    const selected = select.selectedOptions[0]
-    valueEl.textContent = selected?.textContent ?? ''
-    menu.innerHTML = [...select.options]
-      .map((opt, index) => {
-        const active = index === select.selectedIndex
-        return `<button type="button" class="sx-acct-pick__option${active ? ' is-active' : ''}" role="option" data-sx-acct-pick-option="${index}" aria-selected="${active ? 'true' : 'false'}">${escapeHtml(opt.textContent ?? '')}</button>`
-      })
-      .join('')
-  }
-
-  shell.querySelectorAll<HTMLElement>('[data-sx-acct-pick]').forEach((pick) => {
-    syncAcctPick(pick)
-    const select = pick.querySelector('select')
-    const trigger = pick.querySelector<HTMLButtonElement>('[data-sx-acct-pick-trigger]')
-    const menu = pick.querySelector<HTMLElement>('[data-sx-acct-pick-menu]')
-    trigger?.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      closeLocaleMenu()
-      const willOpen = !menu || !floatedMenus.has(menu)
-      closeAcctPicks()
-      if (willOpen && menu && trigger) {
-        floatMenu(pick, trigger, menu)
-        trigger.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true')
-      }
-    })
-    menu?.addEventListener('click', (e) => {
-      const option = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-sx-acct-pick-option]')
-      if (!option || !select) return
-      e.preventDefault()
-      e.stopPropagation()
-      const index = Number(option.getAttribute('data-sx-acct-pick-option'))
-      if (!Number.isInteger(index) || !select.options[index]) return
-      select.selectedIndex = index
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      syncAcctPick(pick)
-      closeAcctPicks()
-    })
-  })
-
-  shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-step]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const input = btn.closest('.sx-acct-stepper')?.querySelector<HTMLInputElement>('input')
-      if (!input) return
-      if (btn.getAttribute('data-sx-acct-step') === 'up') input.stepUp()
-      else input.stepDown()
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-  })
-
-  const onDocumentClick = (e: MouseEvent) => {
-    const target = e.target as Node
-    const inLocale = (localePicker?.contains(target) ?? false) || (localeMenu?.contains(target) ?? false)
-    if (!inLocale) closeLocaleMenu()
-    closeAcctPicks(target)
-  }
-  const onFloatLayout = () => {
-    for (const [menu, state] of [...floatedMenus]) {
-      if (!placeFloatMenu(menu, state.trigger)) dockFloatMenu(menu)
+  const auth = opts.getAuthUser()
+  const isGuest = !auth?.email?.trim() || auth.provider === 'guest' || auth.email.trim() === GUEST_AUTH_EMAIL
+  const isGoogle = !isGuest && auth?.provider === 'google'
+  const hasPassword = !isGuest && !isGoogle
+  /** A Google user may have a password here too, from signing up with one first. */
+  let googlePassword: 'none' | 'off' | 'set' = 'none'
+  const mustConfirm = () => hasPassword || googlePassword === 'set'
+
+  let active = true
+  let email = auth?.email ?? ''
+  let section: Section = SECTION_OF[opts.initialTab ?? 'account']
+  let memberSince = 0
+  /** The username is only shown and saved once the server has sent it. */
+  let profileState: 'loading' | 'ready' | 'failed' = isGuest ? 'ready' : 'loading'
+  let billing: MyBilling | null = null
+  let billingState: 'loading' | 'ready' | 'failed' = 'loading'
+  let devices: AuthDevice[] = []
+  let deviceState: 'loading' | 'ready' | 'failed' = 'loading'
+
+  let base = readSettings()
+  let now: Settings = { ...base }
+  const blank = { mail: '', mailPass: '', p0: '', p1: '', p2: '', bye: '', byePass: '' }
+  let form = { ...blank }
+  let mailOpen = false
+  let byeOpen = false
+  let showPass = false
+  /** The action that asks for a second click. */
+  let asking = ''
+  let busy = false
+  let noteTimer = 0
+
+  root.innerHTML = `<div class="hb ss pf" data-pf-body></div>
+    <div class="hb pf-bar-host" data-pf-bar></div>
+    <div class="hb ss-toast-host pf-note-host" role="status" data-pf-note></div>
+    <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-pf-photo>
+    <input type="file" accept="application/json,.json" hidden data-pf-file>`
+  const body = root.querySelector<HTMLElement>('[data-pf-body]')!
+  const bar = root.querySelector<HTMLElement>('[data-pf-bar]')!
+  const noteHost = root.querySelector<HTMLElement>('[data-pf-note]')!
+  const photoInput = root.querySelector<HTMLInputElement>('[data-pf-photo]')!
+  const fileInput = root.querySelector<HTMLInputElement>('[data-pf-file]')!
+
+  function readSettings(): Settings {
+    const name = readDisplayName()
+    return {
+      name: name === DEFAULT_DISPLAY_NAME && auth?.name ? auth.name : name,
+      user: '',
+      tz: readUserTimezone(),
+      lang: opts.readLocale(),
+      bal: String(readDefaultSessionBalance()),
+      tf: readDefaultChartInterval(),
+      strat: readDefaultStrategyId() ?? '',
+      ask: readConfirmCloseTrade(),
+      com: String(readDefaultCommission()),
+      slip: readSlippageMode(),
+      fix: String(readFixedSlippage()),
     }
   }
-  document.addEventListener('click', onDocumentClick)
-  document.addEventListener('keydown', onAcctPickKey)
-  window.addEventListener('scroll', onFloatLayout, true)
-  window.addEventListener('resize', onFloatLayout)
 
-  function onAcctPickKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape') return
-    closeLocaleMenu()
-    closeAcctPicks()
+  /* ── What changed, and what is wrong ─────────────────────────────────── */
+
+  function changedFields(): Field[] {
+    return (Object.keys(base) as Field[]).filter((k) => now[k] !== base[k] && !(k === 'fix' && now.slip === 'auto'))
   }
 
-  /* ——— Backtesting defaults ——— */
-  q('[data-sx-acct-save-backtesting]')?.addEventListener('click', () => {
-    const balance = q<HTMLInputElement>('[data-sx-acct-balance]')
-    const interval = q<HTMLSelectElement>('[data-sx-acct-interval]')
-    const strategy = q<HTMLSelectElement>('[data-sx-acct-strategy]')
-    const confirmClose = q<HTMLInputElement>('[data-sx-acct-confirm-close]')
-    if (balance) writeDefaultSessionBalance(Number(balance.value))
-    if (interval) writeDefaultChartInterval(interval.value)
-    if (strategy?.value) writeDefaultStrategyId(strategy.value)
-    if (confirmClose) writeConfirmCloseTrade(confirmClose.checked)
-    flashSaved(backtestingSaved, 'Defaults saved')
-  })
-
-  /* ——— Spreads & commissions ——— */
-  const slippageModeSelect = q<HTMLSelectElement>('[data-sx-acct-slippage-mode]')
-  const slippageFixedField = q<HTMLElement>('[data-sx-acct-slippage-fixed-field]')
-
-  slippageModeSelect?.addEventListener('change', () => {
-    if (slippageFixedField) slippageFixedField.hidden = slippageModeSelect.value !== 'fixed'
-  })
-
-  q('[data-sx-acct-save-costs]')?.addEventListener('click', () => {
-    const commission = q<HTMLInputElement>('[data-sx-acct-commission]')
-    const fixed = q<HTMLInputElement>('[data-sx-acct-slippage-fixed]')
-    if (commission) writeDefaultCommission(Number(commission.value))
-    if (slippageModeSelect) writeSlippageMode(slippageModeSelect.value === 'fixed' ? 'fixed' : 'auto')
-    if (fixed) writeFixedSlippage(Number(fixed.value))
-    flashSaved(costsSaved, 'Costs saved')
-  })
-
-  /* ——— Devices ———
-     The list lives on the account, not in this browser, so it has to be
-     fetched. Loaded the first time the tab is opened rather than on mount. ——— */
-  const devicesHost = q<HTMLElement>('[data-sx-acct-devices]')
-  let devicesLoaded = false
-
-  function renderDevicesMessage(icon: string, title: string, detail: string) {
-    if (!devicesHost) return
-    devicesHost.innerHTML = `<div class="sx-acct-empty"><i class="${icon}" aria-hidden="true"></i><strong>${escapeHtml(title)}</strong><span>${escapeHtml(detail)}</span></div>`
-  }
-
-  function renderDevices(devices: AuthDevice[]) {
-    if (!devicesHost) return
-    if (!devices.length) {
-      renderDevicesMessage('fa-solid fa-desktop', 'No devices recorded yet', 'Sign in again and this browser will appear here.')
-      return
+  function problems(): Partial<Record<Field, string>> {
+    const out: Partial<Record<Field, string>> = {}
+    const range = (lo: number, hi: number) => t('pf.e.range', { min: num(lo), max: num(hi) })
+    if (now.name.trim().length < 2) out.name = t('pf.e.name')
+    if (hasPassword && profileState === 'ready') {
+      if (now.user.length < 3) out.user = t('pf.e.userShort')
+      else if (!/^[a-z0-9-]+$/.test(now.user)) out.user = t('pf.e.userChars')
+      else if (/^-|-$|--/.test(now.user)) out.user = t('pf.e.userHyphen')
     }
-    devicesHost.innerHTML = `<div class="sx-acct-rows">${devices
-      .map(
-        (d) => `<div class="sx-acct-row${d.current ? ' sx-acct-row--current' : ''}">
-        <div class="sx-acct-row__ico"><i class="${DEVICE_ICONS[d.kind] ?? DEVICE_ICONS.desktop}" aria-hidden="true"></i></div>
-        <div class="sx-acct-row__copy">
-          <p class="sx-acct-row__title">${escapeHtml(d.browser)} on ${escapeHtml(d.os)}${d.current ? '<span class="sx-acct-pill sx-acct-pill--ok">This device</span>' : ''}</p>
-          <p class="sx-acct-row__meta">Last active ${escapeHtml(formatRelative(d.lastSeenAt))} · First seen ${escapeHtml(formatDateTime(d.firstSeenAt))}${d.ip ? ` · ${escapeHtml(d.ip)}` : ''}</p>
-        </div>
-        <div class="sx-acct-row__actions">
-          <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-revoke="${escapeAttr(d.id)}">${d.current ? 'Sign out' : 'Sign out device'}</button>
-        </div>
-      </div>`,
-      )
+    if (!inRange(now.bal, 1_000, 10_000_000)) out.bal = range(1_000, 10_000_000)
+    if (!inRange(now.com, 0, 1_000)) out.com = range(0, 1_000)
+    if (now.slip === 'fixed' && !inRange(now.fix, 0, 100)) out.fix = range(0, 100)
+    return out
+  }
+
+  const passwordRules = (): [MessageKey, boolean][] => [
+    ['pf.r.len', form.p1.length >= 8],
+    ['pf.r.upper', /[A-Z]/.test(form.p1)],
+    ['pf.r.lower', /[a-z]/.test(form.p1)],
+    ['pf.r.num', /\d/.test(form.p1)],
+    ['pf.r.sign', /[^A-Za-z0-9]/.test(form.p1)],
+    ['pf.r.same', form.p1 !== '' && form.p1 === form.p2],
+  ]
+  /** Buttons that wait for a complete form. */
+  const blocked = {
+    saveMail: () => !/^\S+@\S+\.\S+$/.test(form.mail) || !form.mailPass,
+    savePass: () => (mustConfirm() && !form.p0) || passwordRules().some(([, ok]) => !ok),
+    bye: () => form.bye.trim() !== 'DELETE' || (mustConfirm() && !form.byePass),
+  }
+
+  /* ── Pieces ──────────────────────────────────────────────────────────── */
+
+  const card = (id: AccountTabKey | 'region' | 'leave' | 'join', title: string, lead: string, inner: string, side = '') =>
+    `<section class="hb-card pf-card" data-pf-card="${id}" aria-labelledby="pf-${id}"><div class="pf-card__head"><h2 class="hb-h2 hb-h2--sm" id="pf-${id}">${title}</h2>${side}</div><p class="hb-mute pf-lead">${lead}</p>${inner}</section>`
+
+  const row = (title: string, hint: string, control: string, cls = '') =>
+    `<div class="pf-row ${cls}"><div><strong>${title}</strong><span class="hb-mute hb-small">${hint}</span></div><div class="pf-row__in">${control}</div></div>`
+
+  const button = (action: string, label: string, cls = '', extra = '') =>
+    `<button type="button" class="hb-btn ${cls}" data-pf="${esc(action)}" ${extra}>${label}</button>`
+
+  /** Two clicks for anything that cannot be undone. */
+  const twice = (action: string, first: MessageKey, second: MessageKey, cls = 'hb-btn') =>
+    `<button type="button" class="${cls}${asking === action ? ' pf-danger' : ''}" data-pf="ask:${esc(action)}">${te(asking === action ? second : first)}</button>`
+
+  const live = (name: string, html: string, tag = 'span', cls = '') =>
+    `<${tag} class="${cls}" data-pf-live="${name}">${html}</${tag}>`
+
+  const errorSlot = (field: Field) => `<span class="pf-error" role="status" data-pf-error="${field}"></span>`
+
+  const settingInput = (field: Field, attrs: string) =>
+    `<input class="pf-input" data-pf-set="${field}" value="${esc(String(now[field]))}" ${attrs}>`
+
+  const formInput = (field: keyof typeof blank, label: MessageKey, attrs: string) =>
+    `<label>${te(label)}<input class="pf-input" data-pf-form="${field}" value="${esc(form[field])}" ${attrs}></label>`
+
+  const pick = (field: Field, label: MessageKey, options: [string, string][]) =>
+    `<select class="pf-input" data-pf-set="${field}" aria-label="${te(label)}">${options
+      .map(([v, name]) => `<option value="${esc(v)}"${now[field] === v ? ' selected' : ''}>${esc(name)}</option>`)
+      .join('')}</select>`
+
+  const seg = (field: Field, label: MessageKey, items: [string, string][], isOn: (v: string) => boolean) =>
+    `<div class="hb-seg pf-seg" role="group" aria-label="${te(label)}">${items
+      .map(([v, name]) => `<button type="button" data-pf="set:${field}:${v}" aria-pressed="${isOn(v)}">${esc(name)}</button>`)
       .join('')}</div>`
 
-    devicesHost.querySelectorAll<HTMLButtonElement>('[data-sx-acct-revoke]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-sx-acct-revoke')
-        if (!id) return
-        const device = devices.find((d) => d.id === id)
-        const label = device ? `${device.browser} on ${device.os}` : 'this device'
-        if (!window.confirm(`Sign out ${label}? That browser will need to sign in again.`)) return
-        btn.disabled = true
-        btn.textContent = 'Signing out…'
-        void revokeAuthDevice(id).then((result) => {
-          if (!result.ok) {
-            btn.disabled = false
-            btn.textContent = 'Sign out device'
-            renderDevicesMessage('fa-solid fa-triangle-exclamation', 'Could not sign that device out', result.error)
-            return
-          }
-          // Revoking your own device invalidates this page's session, so send
-          // the user to login rather than leaving a dead UI behind.
-          if (result.signedOutSelf) {
-            window.location.assign(resolveAppPath('login'))
-            return
-          }
-          void loadDevices(true)
+  const meter = (share: number) =>
+    `<div class="ss-bar" aria-hidden="true"><i style="width:${Math.round(Math.min(1, Math.max(0, share)) * 100)}%"></i></div>`
+
+  const loading = () => `<p class="hb-mute">${te('acct.loading')}</p>`
+  const failed = (what: string) =>
+    `<div class="pf-row"><div>${te('pf.loadFail')}</div><div class="pf-row__in">${button(`reload:${what}`, te('billing.retry'))}</div></div>`
+
+  /* ── Top ─────────────────────────────────────────────────────────────── */
+
+  const shownName = () => now.name.trim() || t('acct.guest')
+
+  function avatarHtml(): string {
+    const photo = readUserAvatar() || (auth?.picture?.startsWith('https://') ? auth.picture : '')
+    if (photo) return `<img src="${esc(photo)}" alt="">`
+    const letters = shownName().split(/[\s_]+/).filter(Boolean).slice(0, 2)
+    return esc(letters.map((w) => [...w][0]!.toLocaleUpperCase()).join('') || 'TN')
+  }
+
+  function whoLine(): string {
+    if (isGuest) return te('pf.guestLine')
+    return esc([base.user ? `@${base.user}` : '', email].filter(Boolean).join(', '))
+  }
+
+  function backupTip(): { title: string; text: string } | null {
+    const sessions = listSessions()
+    if (!sessions.length) return null
+    const last = lastBackupAt()
+    if (!last) return { title: te('pf.tip.none'), text: te('pf.tip.noneText') }
+    // Opening a session changes it a little, so give the day of the backup itself some room.
+    const stale = sessions.some((s) => s.updatedAt > last + 60_000)
+    return stale
+      ? { title: te('pf.tip.old'), text: te('pf.backup.last', { date: day(last) }) }
+      : { title: te('pf.tip.ok'), text: te('pf.tip.okText') }
+  }
+
+  function sessionsUsed(): string {
+    const total = opts.getSessionStats().total
+    const limit = opts.sessionLimit(opts.readTier())
+    return Number.isFinite(limit) && !isGuest ? t('pf.of', { n: num(total), max: num(limit) }) : num(total)
+  }
+
+  function heroHtml(): string {
+    const stats = opts.getSessionStats()
+    const running = billing ? runningPlan(billing) : null
+    const facts: [string, string][] = [[te('pf.plan'), isGuest ? te('acct.guest') : esc(planName(opts.readTier()))]]
+    if (running) facts.push([te('pf.paidUntil'), esc(day(running.until))])
+    facts.push([te('nav.sessions'), esc(sessionsUsed())], [te('pf.withTrades'), num(stats.withJournal)])
+    if (facts.length < 4) facts.push([te('pf.backtest'), num(stats.backtest)])
+    const since = memberSince
+      ? te('pf.since', { date: month(memberSince) })
+      : stats.memberSinceMs
+        ? te('pf.firstSession', { date: month(stats.memberSinceMs) })
+        : ''
+    const tip = backupTip()
+    return `<section class="pf-hero" aria-labelledby="pf-who"><div class="pf-hero__top">
+      <div class="pf-photo"><button type="button" class="pf-avatar" data-pf="photo" aria-label="${te('pf.photo')}">${live('avatar', avatarHtml())}<i aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.4"></circle></svg></i></button>
+      ${readUserAvatar() ? `<button type="button" class="pf-photo__off" data-pf="photoOff">${te('pf.photoOff')}</button>` : ''}</div>
+      <div class="pf-hero__who"><h2 id="pf-who" data-pf-live="name">${esc(shownName())}</h2><p>${whoLine()}</p>${since ? `<p>${since}</p>` : ''}</div>
+      ${tip ? `<div class="pf-hero__tip"><div><strong>${tip.title}</strong><span>${tip.text}</span></div><button type="button" data-pf="download">${te('pf.download')}</button></div>` : ''}
+    </div><dl class="pf-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>`
+  }
+
+  const sections = () => SECTIONS.filter((s) => !isGuest || s !== 'security')
+
+  function navHtml(): string {
+    const changed = changedFields()
+    return sections()
+      .map((id) => {
+        const { label, short, fields, icon } = NAV[id]
+        const guestUsage = isGuest && id === 'subscription'
+        const dirty = fields.some((f) => changed.includes(f))
+        return `<button type="button" data-pf="go:${id}" aria-current="${id === section}">${svg(icon)}<span class="pf-long">${te(guestUsage ? 'acct.tab.usage' : label)}</span><span class="pf-short">${te(guestUsage ? 'pf.short.usage' : short)}</span>${
+          dirty ? `<i class="pf-dot" aria-hidden="true"></i><span class="pf-hidden">, ${te('pf.notSaved')}</span>` : ''
+        }</button>`
+      })
+      .join('')
+  }
+
+  /* ── Account ─────────────────────────────────────────────────────────── */
+
+  function clockText(): string {
+    const time = new Intl.DateTimeFormat(activeLocaleTag(), {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(now.tz === 'local' ? {} : { timeZone: now.tz }),
+    }).format(new Date())
+    return te('pf.tz.hint', { time })
+  }
+
+  function accountHtml(): string {
+    const userRow = !hasPassword
+      ? ''
+      : row(
+          te('acct.profile.username'),
+          te('pf.user.hint'),
+          profileState === 'ready'
+            ? settingInput('user', `type="text" maxlength="32" spellcheck="false" autocapitalize="none" autocomplete="username" aria-label="${te('acct.profile.username')}"`) + errorSlot('user')
+            : profileState === 'loading'
+              ? loading()
+              : `<span>${te('pf.loadFail')}</span>${button('reload:profile', te('billing.retry'))}`,
+          'pf-row--stack',
+        )
+    const mailRow = isGuest
+      ? ''
+      : row(
+          te('billing.a.email'),
+          te(isGoogle ? 'pf.email.google' : 'pf.email.hint'),
+          `<div class="pf-inline"><span class="pf-break">${esc(email)}</span>${hasPassword ? button('mail', te(mailOpen ? 'common.cancel' : 'pf.email.change'), '', `aria-expanded="${mailOpen}"`) : ''}</div>`,
+          'pf-row--stack',
+        )
+    const mailForm = mailOpen
+      ? `<div class="pf-sub">${formInput('mail', 'pf.email.new', 'type="email" autocomplete="email"')}${formInput('mailPass', 'pf.yourPass', 'type="password" autocomplete="current-password"')}${button('saveMail', te('pf.email.save'), 'hb-btn--fill')}</div>`
+      : ''
+    const account = card(
+      'account',
+      te('acct.tab.account'),
+      te('pf.account.lead'),
+      row(
+        te('acct.profile.displayName'),
+        te('pf.name.hint'),
+        settingInput('name', `type="text" maxlength="48" autocomplete="name" aria-label="${te('acct.profile.displayName')}"`) + errorSlot('name'),
+        'pf-row--stack',
+      ) + userRow + mailRow + mailForm,
+    )
+    const join = isGuest
+      ? card('join', te('acct.createAccount'), te('pf.join.lead'), `<a class="hb-btn hb-btn--fill pf-link" href="${esc(resolveAppPath('login'))}">${te('acct.createAccount')}</a>`)
+      : ''
+    const zones = SETTINGS_TIMEZONE_OPTIONS.map((z): [string, string] => [z.id, z.id === 'local' ? t('pf.tz.local') : z.label])
+    const region = card(
+      'region',
+      te('pf.region'),
+      te('pf.region.lead'),
+      `<div class="pf-row pf-row--stack"><div><strong>${te('acct.regional.timezone')}</strong>${live('clock', clockText(), 'span', 'hb-mute hb-small')}</div><div class="pf-row__in">${pick('tz', 'acct.regional.timezone', zones)}</div></div>` +
+        row(te('acct.regional.language'), te('pf.lang.hint'), pick('lang', 'acct.regional.language', opts.localeOptions.map((l) => [l.code, l.name])), 'pf-row--stack'),
+    )
+    return `<div class="pf-two"><div class="pf-col">${account}${join}</div><div class="pf-col">${region}${isGuest ? '' : leaveHtml()}</div></div>`
+  }
+
+  function leaveHtml(): string {
+    if (auth?.isAdmin) return card('leave', te('pf.del'), te('pf.del.admin'), '')
+    const open = byeOpen
+      ? `<div class="pf-sub">${formInput('bye', 'pf.del.type', 'type="text" autocomplete="off" spellcheck="false" autocapitalize="characters"')}${mustConfirm() ? formInput('byePass', 'pf.yourPass', 'type="password" autocomplete="current-password"') : ''}${button('bye', te('pf.del.go'), 'pf-danger')}</div>`
+      : ''
+    return card(
+      'leave',
+      te('pf.del'),
+      te('pf.del.lead'),
+      row(te('pf.del.mine'), te('pf.del.lost'), button('byeOpen', te(byeOpen ? 'common.cancel' : 'pf.del'), '', `aria-expanded="${byeOpen}"`)) + open,
+    )
+  }
+
+  /* ── Security ────────────────────────────────────────────────────────── */
+
+  const rulesHtml = () =>
+    passwordRules()
+      .map(([key, ok]) => `<li class="${ok ? 'hb-t-up' : 'hb-mute'}"><span aria-hidden="true">${ok ? '✓' : '○'}</span> ${te(key)}<span class="pf-hidden">, ${te(ok ? 'pf.r.done' : 'pf.r.todo')}</span></li>`)
+      .join('')
+
+  function securityHtml(): string {
+    if (isGoogle && profileState !== 'ready') return `<div class="pf-two">${card('security', te('acct.tab.security'), '', profileState === 'loading' ? loading() : failed('profile'))}</div>`
+    if (isGoogle && googlePassword === 'none') return `<div class="pf-two">${card('security', te('acct.tab.security'), te('pf.google'), '')}</div>`
+    const type = `type="${showPass ? 'text' : 'password'}" spellcheck="false" autocapitalize="none"`
+    const password = card(
+      'security',
+      te('acct.tab.security'),
+      te(googlePassword === 'off' ? 'pf.google.set' : 'pf.security.lead'),
+      `<div class="pf-form">${mustConfirm() ? formInput('p0', 'pf.p.now', `${type} autocomplete="current-password"`) : ''}${formInput('p1', 'pf.p.new', `${type} autocomplete="new-password"`)}${formInput('p2', 'pf.p.again', `${type} autocomplete="new-password"`)}
+        <ul class="pf-rules" aria-label="${te('pf.r.needs')}" data-pf-live="rules">${rulesHtml()}</ul>
+        <div class="pf-acts">${button('savePass', te('pf.p.save'), 'hb-btn--fill')}${button('showPass', te(showPass ? 'pf.p.hide' : 'pf.p.show'))}</div></div>`,
+    )
+    const others = devices.some((d) => !d.current)
+    const list =
+      deviceState === 'loading' ? loading() : deviceState === 'failed' ? failed('devices') : devices.map(deviceHtml).join('')
+    return `<div class="pf-two">${password}${card(
+      'devices',
+      te('acct.tab.devices'),
+      te('pf.devices.lead'),
+      list,
+      others ? twice('outAll', 'pf.devices.all', 'pf.devices.allSure', 'hb-link') : '',
+    )}</div>`
+  }
+
+  const deviceName = (d: AuthDevice) => t('pf.devices.on', { browser: d.browser, os: d.os })
+
+  function deviceHtml(d: AuthDevice): string {
+    const seen = d.current ? te('pf.devices.now') : te('pf.devices.seen', { when: ago(d.lastSeenAt) })
+    const first = d.firstSeenAt ? ` ${te('pf.devices.first', { date: day(d.firstSeenAt) })}` : ''
+    return `<div class="pf-row pf-row--device"><span class="pf-device" aria-hidden="true">${svg(d.kind === 'desktop' ? PC_ICON : PHONE_ICON)}</span><div><strong>${esc(deviceName(d))}</strong><span class="hb-mute hb-small">${seen}${first}${d.ip ? ` IP ${esc(d.ip)}` : ''}</span></div><div class="pf-row__in">${
+      d.current ? `<strong class="hb-t-up">${te('pf.devices.this')}</strong>` : twice(`out:${d.id}`, 'pf.devices.out', 'pf.devices.outSure')
+    }</div></div>`
+  }
+
+  /* ── Plan and usage ──────────────────────────────────────────────────── */
+
+  function planHtml(): string {
+    if (billingState === 'loading') return loading()
+    if (billingState === 'failed') return failed('billing')
+    const tier = opts.readTier()
+    const running = billing ? runningPlan(billing) : null
+    const used = opts.getSessionStats().total
+    const limit = opts.sessionLimit(tier)
+    const price = running
+      ? te(running.cycle === 'yearly' ? 'pf.sub.year' : running.cycle === 'quarterly' ? 'pf.sub.quarter' : 'pf.sub.month', {
+          price: money(PRICING[running.cycle][running.plan].amount),
         })
+      : te('pf.sub.free')
+    let left = ''
+    if (running) {
+      const days = Math.max(0, Math.ceil((running.until - Date.now()) / DAY_MS))
+      const all = Math.max(days, CYCLE_DAYS[running.cycle])
+      left = `<div class="pf-meter"><div><strong>${te('pf.sub.left')}</strong><span>${esc(t('pf.of', { n: num(days), max: num(all) }))}</span></div>${meter(days / all)}<span class="hb-mute hb-small">${te('pf.sub.until', { date: day(running.until) })}</span></div>`
+    }
+    const room = !Number.isFinite(limit)
+      ? te('pf.sub.any')
+      : used >= limit
+        ? te('pf.sub.full')
+        : te('pf.sub.more', { n: num(limit - used) })
+    return `<div class="pf-big"><strong>${esc(planName(tier))}</strong><span class="hb-mute">${price}</span></div>${left}
+      <div class="pf-meter"><div><strong>${te('pf.sub.used')}</strong><span>${esc(sessionsUsed())}</span></div>${Number.isFinite(limit) ? meter(used / limit) : ''}<span class="hb-mute hb-small">${room}</span></div>
+      <h3 class="hb-h3">${te('pf.sub.also')}</h3>
+      <dl class="pf-pairs">${featureRows()
+        .slice(1)
+        .map((r) => `<div><dt>${esc(r.label)}</dt><dd>${esc(r.values[tier])}</dd></div>`)
+        .join('')}</dl>
+      <div class="pf-acts">${button('plans', te('pf.sub.plans'), 'hb-btn--fill')}${button('bills', te('pf.sub.bills'))}</div>`
+  }
+
+  function subscriptionHtml(): string {
+    const s = opts.getSessionStats()
+    const first = s.memberSinceMs
+      ? new Intl.DateTimeFormat(activeLocaleTag(), { month: 'short', year: 'numeric' }).format(new Date(s.memberSinceMs))
+      : '-'
+    const cells: [MessageKey, string, MessageKey][] = [
+      ['trades.allSessions', num(s.total), 'pf.use.here'],
+      ['pf.backtest', num(s.backtest), 'pf.use.backtest'],
+      ['pf.prop', num(s.prop), 'pf.use.prop'],
+      ['pf.withTrades', num(s.withJournal), 'pf.use.trades'],
+      ['pf.use.robot', num(s.withBacktest), 'pf.use.robotText'],
+      ['pf.use.first', first, 'pf.use.here'],
+    ]
+    const usage = card(
+      'usage',
+      te('acct.tab.usage'),
+      te('pf.use.lead'),
+      `<div class="pf-numbers">${cells.map(([k, v, note]) => `<div><span class="hb-mute">${te(k)}</span><strong>${esc(v)}</strong><span class="hb-mute hb-small">${te(note)}</span></div>`).join('')}</div>`,
+    )
+    return `<div class="pf-two">${isGuest ? '' : card('subscription', te('acct.tab.subscription'), te('pf.sub.lead'), planHtml())}${usage}</div>`
+  }
+
+  /* ── Backtesting ─────────────────────────────────────────────────────── */
+
+  const costText = () =>
+    te('pf.com.hint', { amount: money(inRange(now.com, 0, 1_000) ? Number(now.com) * 100 : 0) })
+
+  function backtestingHtml(): string {
+    const strategies: [string, string][] = [['', t('pf.strat.none')], ...listAllStrategies().map((s): [string, string] => [s.id, strategySelectLabel(s)])]
+    const start = card(
+      'backtesting',
+      te('acct.tab.backtesting'),
+      te('pf.start.lead'),
+      row(
+        te('pf.bal'),
+        te('pf.bal.hint', { min: money(1_000), max: money(10_000_000) }),
+        seg('bal', 'pf.bal', QUICK_BALANCES.map((b) => [String(b), money(b)]), (v) => Number(now.bal) === Number(v)) +
+          settingInput('bal', `type="number" min="1000" max="10000000" step="1000" inputmode="numeric" aria-label="${te('pf.bal')}"`) +
+          errorSlot('bal'),
+        'pf-row--stack',
+      ) +
+        row(te('pf.tf'), te('pf.tf.hint'), seg('tf', 'pf.tf', SETTINGS_INTERVAL_OPTIONS.map((i) => [i, i]), (v) => now.tf === v), 'pf-row--stack') +
+        row(te('nav.strategy'), te('pf.strat.hint'), pick('strat', 'nav.strategy', strategies), 'pf-row--stack') +
+        row(
+          te('pf.ask'),
+          te('pf.ask.hint'),
+          `<button type="button" class="pf-switch" role="switch" aria-checked="${now.ask}" aria-label="${te('pf.ask')}" data-pf="flipAsk"><i aria-hidden="true"></i><span>${te(now.ask ? 'pf.on' : 'pf.off')}</span></button>`,
+        ),
+    )
+    const slippage =
+      now.slip === 'fixed'
+        ? settingInput('fix', `type="number" min="0" max="100" step="0.0001" inputmode="decimal" aria-label="${te('pf.slip')}"`) +
+          `<span class="hb-mute hb-small">${te('pf.slip.fixedHint')}</span>` +
+          errorSlot('fix')
+        : ''
+    const auto =
+      now.slip === 'auto'
+        ? `<dl class="pf-pairs">${SLIP_ROWS.map(([key, symbol]) => `<div><dt>${te(key)}<span class="hb-mute hb-small">${te('pf.mk.like', { symbol })}</span></dt><dd>${new Intl.NumberFormat(activeLocaleTag(), { maximumFractionDigits: 6 }).format(defaultBacktestSlippage(symbol))}</dd></div>`).join('')}</dl>`
+        : ''
+    const costs = card(
+      'costs',
+      te('acct.tab.costs'),
+      te('pf.costs.lead'),
+      `<div class="pf-row pf-row--stack"><div><strong>${te('pf.com')}</strong>${live('cost', costText(), 'span', 'hb-mute hb-small')}</div><div class="pf-row__in"><label class="pf-dollar">$${settingInput('com', `type="number" min="0" max="1000" step="0.5" inputmode="decimal" aria-label="${te('pf.com')}"`)}</label>${errorSlot('com')}</div></div>` +
+        row(te('pf.slip'), te('pf.slip.hint'), seg('slip', 'pf.slip', [['auto', t('pf.slip.auto')], ['fixed', t('pf.slip.fixed')]], (v) => now.slip === v) + slippage, 'pf-row--stack') +
+        auto,
+    )
+    return `<div class="pf-two">${start}${costs}</div>`
+  }
+
+  /* ── Backup and bin ──────────────────────────────────────────────────── */
+
+  function backupHtml(): string {
+    const last = lastBackupAt()
+    const backup = card(
+      'backup',
+      te('pf.backup'),
+      te('pf.backup.lead'),
+      row(te('pf.backup.get'), last ? te('pf.backup.last', { date: day(last) }) : te('pf.backup.never'), button('download', te('pf.download'))) +
+        row(te('pf.backup.bring'), te('pf.backup.bringHint'), button('choose', te('pf.backup.choose'))),
+    )
+    const days = deletedSessionRetentionDays()
+    const bin = listDeletedSessions()
+    const rows = bin
+      .map((s) => {
+        const trades = s.replayState?.account.closedTrades.length ?? 0
+        const left = Math.max(0, Math.ceil((s.deletedAt + days * DAY_MS - Date.now()) / DAY_MS))
+        return `<div class="pf-row"><div><strong class="pf-break">${esc(s.name)}</strong><span class="hb-mute hb-small">${esc(s.assets)}, ${esc(tCount('unit.trades', trades))}. ${te('pf.bin.when', { when: ago(s.deletedAt), n: num(left) })}</span></div><div class="pf-row__in pf-inline">${button(`restore:${s.id}`, te('pf.bin.restore'))}${twice(`purge:${s.id}`, 'pf.del.go', 'pf.bin.purgeSure')}</div></div>`
       })
+      .join('')
+    const deleted = card(
+      'deleted',
+      te('acct.tab.deleted'),
+      te(bin.length ? 'pf.bin.lead' : 'pf.bin.none', { days: num(days) }),
+      rows,
+      bin.length ? twice('empty', 'pf.bin.empty', 'pf.bin.emptySure', 'hb-link') : '',
+    )
+    return `<div class="pf-two">${backup}${deleted}</div>`
+  }
+
+  /* ── Drawing ─────────────────────────────────────────────────────────── */
+
+  const VIEWS: Record<Section, () => string> = {
+    account: accountHtml,
+    security: securityHtml,
+    subscription: subscriptionHtml,
+    backtesting: backtestingHtml,
+    backup: backupHtml,
+  }
+
+  function render() {
+    if (!active) return
+    const on = document.activeElement
+    const key = (['pf', 'pfSet', 'pfForm'] as const).flatMap((k) =>
+      on instanceof HTMLElement && root.contains(on) && on.dataset[k] ? [[k, on.dataset[k]!] as const] : [],
+    )[0]
+    const caret = on instanceof HTMLInputElement && on.type !== 'number' && on.type !== 'email' ? on.selectionStart : null
+    body.innerHTML = `<h1 class="ss-title">${te('acct.title')}</h1>${heroHtml()}
+      <nav class="pf-nav" aria-label="${te('acct.tabsAria')}" data-pf-live="nav">${navHtml()}</nav>${VIEWS[section]()}`
+    update()
+    if (!key) return
+    const again = [...root.querySelectorAll<HTMLElement>('[data-pf],[data-pf-set],[data-pf-form]')].find((el) => el.dataset[key[0]] === key[1])
+    again?.focus({ preventScroll: true })
+    if (caret !== null && again instanceof HTMLInputElement) again.setSelectionRange(caret, caret)
+  }
+
+  function setLive(name: string, html: string) {
+    root.querySelectorAll(`[data-pf-live="${name}"]`).forEach((el) => {
+      if (el.innerHTML !== html) el.innerHTML = html
     })
   }
 
-  async function loadDevices(force = false) {
-    if (!devicesHost || (devicesLoaded && !force)) return
-    devicesLoaded = true
-    if (isGuest) {
-      renderDevicesMessage('fa-solid fa-user-lock', 'Guest sessions are not tied to an account', 'Sign in to see and manage the devices holding your session.')
-      return
+  /** Refreshes what depends on typing, without touching the field being typed in. */
+  function update() {
+    const changed = changedFields()
+    const wrong = problems()
+    root.querySelectorAll<HTMLElement>('[data-pf-error]').forEach((el) => {
+      const text = wrong[el.dataset.pfError as Field] ?? ''
+      if (el.textContent !== text) el.textContent = text
+    })
+    root.querySelectorAll<HTMLElement>('[data-pf-set]').forEach((el) => {
+      el.setAttribute('aria-invalid', String(Boolean(wrong[el.dataset.pfSet as Field])))
+    })
+    root.querySelectorAll<HTMLButtonElement>('[data-pf]').forEach((el) => {
+      const rule = blocked[el.dataset.pf as keyof typeof blocked]
+      if (rule) el.disabled = busy || rule()
+    })
+    setLive('name', esc(shownName()))
+    setLive('avatar', avatarHtml())
+    setLive('clock', clockText())
+    setLive('cost', costText())
+    setLive('rules', rulesHtml())
+    if (!root.querySelector('.pf-nav')?.contains(document.activeElement)) setLive('nav', navHtml())
+
+    root.classList.toggle('pf-has-bar', changed.length > 0)
+    const names = (fields: Field[]) => [...new Set(fields.map((f) => t(FIELD_NAMES[f])))].join(', ')
+    const bad = Object.keys(wrong) as Field[]
+    const html = changed.length
+      ? `<div class="pf-bar" role="region" aria-label="${te('pf.notSaved')}"><span><strong>${bad.length ? te('pf.bar.check', { list: names(bad) }) : te('pf.bar.count', { n: changed.length })}</strong><span>${esc(names(changed))}</span></span><button type="button" data-pf="revert">${te('sessions.undo')}</button><button type="button" class="pf-bar__save" data-pf="save"${bad.length || busy ? ' disabled' : ''}>${te('billing.saveInfo')}</button></div>`
+      : ''
+    if (bar.innerHTML !== html) {
+      const key = bar.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pf : ''
+      bar.innerHTML = html
+      if (key) bar.querySelector<HTMLElement>(`[data-pf="${key}"]`)?.focus()
     }
-    renderDevicesMessage('fa-solid fa-circle-notch fa-spin', 'Loading devices…', 'Fetching the sessions on your account.')
+  }
+
+  function say(text: string) {
+    window.clearTimeout(noteTimer)
+    noteHost.innerHTML = `<div class="ss-toast"><span></span><button type="button" data-pf="hideNote" aria-label="${te('common.close')}">×</button></div>`
+    noteHost.querySelector('span')!.textContent = text
+    noteTimer = window.setTimeout(() => (noteHost.innerHTML = ''), NOTE_MS)
+  }
+
+  /* ── Loading ─────────────────────────────────────────────────────────── */
+
+  async function loadProfile() {
+    if (isGuest) return
+    const result = await fetchAuthProfile()
+    if (!active) return
+    profileState = result.ok ? 'ready' : 'failed'
+    if (result.ok) {
+      const { profile } = result
+      memberSince = profile.createdAt ?? 0
+      email = profile.email
+      if (isGoogle) googlePassword = profile.password ?? 'none'
+      if (googlePassword !== 'none') void loadDevices()
+      takeOver({ name: profile.name.slice(0, 48) || base.name, user: profile.username })
+    }
+    render()
+  }
+
+  /** New saved values. A field the trader is changing keeps what they typed. */
+  function takeOver(saved: Partial<Settings>) {
+    const dirty = new Set(changedFields())
+    base = { ...base, ...saved }
+    now = Object.fromEntries((Object.keys(base) as Field[]).map((k) => [k, dirty.has(k) ? now[k] : base[k]])) as Settings
+  }
+
+  async function loadBilling() {
+    if (isGuest) return
+    const result = await fetchMyBilling()
+    if (!active) return
+    billing = result
+    billingState = result ? 'ready' : 'failed'
+    if (result) {
+      const tier = entitledPlanFromSubscription(result.subscription)
+      if (tier !== opts.readTier()) opts.onTierChange(tier)
+    }
+    render()
+  }
+
+  async function loadDevices() {
+    if (!hasPassword && googlePassword === 'none') return
     const result = await fetchAuthDevices()
-    if (!result.ok) {
-      renderDevicesMessage('fa-solid fa-triangle-exclamation', 'Could not load your devices', result.error)
-      return
-    }
-    renderDevices(result.devices)
+    if (!active) return
+    deviceState = result.ok ? 'ready' : 'failed'
+    if (result.ok) devices = [...result.devices].sort((a, b) => Number(b.current) - Number(a.current))
+    if (section === 'security') render()
   }
 
-  /* ——— Deleted sessions ——— */
-  const deletedHost = q<HTMLElement>('[data-sx-acct-deleted]')
+  /* ── Actions ─────────────────────────────────────────────────────────── */
 
-  function renderDeleted() {
-    if (!deletedHost) return
-    const rows: DeletedSession[] = listDeletedSessions()
-    if (!rows.length) {
-      deletedHost.innerHTML = `<div class="sx-acct-empty"><i class="fa-regular fa-trash-can" aria-hidden="true"></i><strong>Nothing in the bin</strong><span>Kept for ${deletedSessionRetentionDays()} days after you delete a session.</span></div>`
-      return
+  async function save() {
+    const changed = changedFields()
+    if (busy || !changed.length || Object.keys(problems()).length) return
+    const next = { ...now, name: now.name.trim() }
+    const saved: Partial<Settings> = {}
+    let error = ''
+    const forServer = changed.includes('name') || changed.includes('user')
+    if (forServer && !isGuest) {
+      busy = true
+      update()
+      // Without the username the server would refuse, and we must not send an empty one.
+      const result =
+        hasPassword && profileState !== 'ready'
+          ? ({ ok: false, error: '' } as const)
+          : await updateAuthProfile({ name: next.name, username: next.user })
+      busy = false
+      if (!active) return
+      if (result.ok) {
+        saved.name = next.name
+        saved.user = result.profile.username
+        writeDisplayName(next.name)
+        void resolveAuthSession()
+      } else {
+        error = serverError(result.error)
+      }
+    } else if (forServer) {
+      saved.name = next.name
+      writeDisplayName(next.name)
     }
-    deletedHost.innerHTML = `<div class="sx-acct-rows">${rows
-      .map(
-        (s) => `<div class="sx-acct-row">
-        <div class="sx-acct-row__ico"><i class="fa-regular fa-chart-bar" aria-hidden="true"></i></div>
-        <div class="sx-acct-row__copy">
-          <p class="sx-acct-row__title">${escapeHtml(s.name || 'Untitled session')}<span class="sx-acct-pill">${s.sessionType === 'prop' ? 'Prop' : 'Backtest'}</span></p>
-          <p class="sx-acct-row__meta">${escapeHtml(s.assets || '—')} · Deleted ${escapeHtml(formatRelative(s.deletedAt))} · Created ${escapeHtml(formatDateTime(s.createdAt))}</p>
-        </div>
-        <div class="sx-acct-row__actions">
-          <button type="button" class="sx-acct-btn" data-sx-acct-restore="${escapeAttr(s.id)}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Restore</button>
-          <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-purge="${escapeAttr(s.id)}">Delete forever</button>
-        </div>
-      </div>`,
-      )
-      .join('')}</div>
-      <div class="sx-acct-rows__foot">
-        <p class="sx-acct-hint" style="margin:0">${rows.length} session${rows.length === 1 ? '' : 's'} recoverable for up to ${deletedSessionRetentionDays()} days.</p>
-        <button type="button" class="sx-acct-btn sx-acct-btn--danger" data-sx-acct-empty-bin>Empty bin</button>
-      </div>`
+    if (changed.includes('tz')) writeUserTimezone((saved.tz = next.tz))
+    if (changed.includes('bal')) writeDefaultSessionBalance(Number((saved.bal = String(Math.round(Number(next.bal))))))
+    if (changed.includes('tf')) writeDefaultChartInterval((saved.tf = next.tf))
+    if (changed.includes('strat')) writeDefaultStrategyId((saved.strat = next.strat))
+    if (changed.includes('ask')) writeConfirmCloseTrade((saved.ask = next.ask))
+    if (changed.includes('com')) writeDefaultCommission(Number((saved.com = String(Number(next.com)))))
+    if (changed.includes('slip')) writeSlippageMode((saved.slip = next.slip))
+    if (next.slip === 'fixed' && (changed.includes('fix') || changed.includes('slip'))) {
+      writeFixedSlippage(Number((saved.fix = String(Number(next.fix)))))
+    }
+    base = { ...base, ...saved }
+    now = { ...now, ...saved }
+    if (saved.name) opts.onProfileChange()
+    if (changed.includes('lang')) {
+      base.lang = next.lang
+      opts.writeLocale(next.lang)
+    }
+    render()
+    say(error || t('pf.saved'))
+  }
 
-    deletedHost.querySelectorAll<HTMLButtonElement>('[data-sx-acct-restore]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.getAttribute('data-sx-acct-restore')
-        if (!id) return
-        if (opts.ensureSessionSlot && !(await opts.ensureSessionSlot())) return
-        restoreSession(id)
-        renderDeleted()
-        opts.onSessionsChange?.()
-      })
-    })
+  /** Runs a request once, with its button off meanwhile. */
+  async function run<T>(work: () => Promise<T>, done: (result: T) => void) {
+    if (busy) return
+    busy = true
+    update()
+    const result = await work()
+    busy = false
+    if (!active) return
+    done(result)
+    render()
+  }
 
-    deletedHost.querySelectorAll<HTMLButtonElement>('[data-sx-acct-purge]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-sx-acct-purge')
-        if (!id) return
-        const row = rows.find((s) => s.id === id)
-        if (!window.confirm(`Permanently delete "${row?.name || 'this session'}"? This cannot be undone.`)) return
-        purgeDeletedSession(id)
-        renderDeleted()
-      })
-    })
+  const actions: Record<string, (arg: string) => void> = {
+    go(arg) {
+      section = arg as Section
+      asking = ''
+      render()
+      opts.onTabChange(section)
+    },
+    set(arg) {
+      const [field, value] = arg.split(/:(.*)/s) as [Field, string]
+      now = { ...now, [field]: value }
+      render()
+    },
+    flipAsk() {
+      now = { ...now, ask: !now.ask }
+      render()
+    },
+    ask(arg) {
+      if (asking !== arg) {
+        asking = arg
+        render()
+        return
+      }
+      asking = ''
+      const [name, id = ''] = arg.split(/:(.*)/s)
+      sure[name!]?.(id)
+    },
+    save: () => void save(),
+    revert() {
+      now = { ...base }
+      render()
+    },
+    hideNote() {
+      noteHost.innerHTML = ''
+    },
+    photo: () => photoInput.click(),
+    photoOff() {
+      writeUserAvatar(null)
+      opts.onProfileChange()
+      render()
+    },
+    download() {
+      say(t('pf.backup.saved', { sessions: tCount('unit.sessions', downloadBackup()) }))
+      render()
+    },
+    choose: () => fileInput.click(),
+    mail() {
+      mailOpen = !mailOpen
+      form = { ...form, mail: '', mailPass: '' }
+      render()
+      if (mailOpen) root.querySelector<HTMLElement>('[data-pf-form="mail"]')?.focus()
+    },
+    saveMail: () =>
+      void run(
+        () => changeAuthEmail(form.mailPass, form.mail.trim()),
+        (result) => {
+          if (!result.ok) return say(serverError(result.error))
+          email = result.email
+          mailOpen = false
+          form = { ...form, mail: '', mailPass: '' }
+          void resolveAuthSession()
+          say(t('pf.email.done', { email }))
+        },
+      ),
+    showPass() {
+      showPass = !showPass
+      render()
+    },
+    savePass: () =>
+      void run(
+        () => changePassword(form.p0, form.p1),
+        (result) => {
+          if (!result.ok) return say(serverError(result.error))
+          form = { ...form, p0: '', p1: '', p2: '' }
+          showPass = false
+          if (isGoogle) googlePassword = 'set'
+          say(t('pf.p.done'))
+        },
+      ),
+    byeOpen() {
+      byeOpen = !byeOpen
+      form = { ...form, bye: '', byePass: '' }
+      render()
+      if (byeOpen) root.querySelector<HTMLElement>('[data-pf-form="bye"]')?.focus()
+    },
+    bye: () =>
+      void run(
+        () => deleteAccount(form.byePass),
+        (result) => {
+          if (result.ok) opts.onAccountDeleted()
+          else say(serverError(result.error))
+        },
+      ),
+    plans: () => opts.onSeePlans(),
+    bills: () => opts.onOpenBilling(),
+    restore: (id) =>
+      void opts.ensureSessionSlot().then((ok) => {
+        const session = ok && active ? restoreSession(id) : null
+        if (!session) return
+        opts.onSessionsChange()
+        render()
+        say(t('pf.bin.restored', { name: session.name }))
+      }),
+    reload(what) {
+      if (what === 'profile') {
+        profileState = 'loading'
+        void loadProfile()
+      } else if (what === 'devices') {
+        deviceState = 'loading'
+        void loadDevices()
+      } else {
+        billingState = 'loading'
+        void loadBilling()
+      }
+      render()
+    },
+  }
 
-    deletedHost.querySelector('[data-sx-acct-empty-bin]')?.addEventListener('click', () => {
-      if (!window.confirm(`Permanently delete all ${rows.length} session${rows.length === 1 ? '' : 's'} in the bin? This cannot be undone.`)) return
+  /** What runs on the second click. */
+  const sure: Record<string, (id: string) => void> = {
+    out: (id) =>
+      void run(
+        () => revokeAuthDevice(id),
+        (result) => {
+          const device = devices.find((d) => d.id === id)
+          if (!result.ok) return say(serverError(result.error))
+          devices = devices.filter((d) => d.id !== id)
+          if (device) say(t('pf.devices.outDone', { name: deviceName(device) }))
+        },
+      ),
+    outAll: () =>
+      void run(signOutOtherDevices, (result) => {
+        if (!result.ok) return say(serverError(result.error))
+        devices = devices.filter((d) => d.current)
+        say(t('pf.devices.allDone'))
+      }),
+    purge(id) {
+      const name = listDeletedSessions().find((s) => s.id === id)?.name ?? ''
+      purgeDeletedSession(id)
+      render()
+      say(t('pf.bin.purged', { name }))
+    },
+    empty() {
       purgeAllDeletedSessions()
-      renderDeleted()
-    })
+      render()
+      say(t('pf.bin.emptied'))
+    },
   }
 
-  /* ——— Password ——— */
-  const passCurrent = q<HTMLInputElement>('[data-sx-acct-pass-current]')
-  const passNew = q<HTMLInputElement>('[data-sx-acct-pass-new]')
-  const passConfirm = q<HTMLInputElement>('[data-sx-acct-pass-confirm]')
-  const passSaveBtn = q<HTMLButtonElement>('[data-sx-acct-pass-save]')
-  const strengthBox = q<HTMLElement>('[data-sx-acct-strength]')
-  const strengthFill = q<HTMLElement>('[data-sx-acct-strength-fill]')
-  const strengthLabel = q<HTMLElement>('[data-sx-acct-strength-label]')
-
-  function syncPasswordStrength() {
-    if (!passNew || !strengthBox || !strengthFill || !strengthLabel) return
-    const pw = passNew.value
-    strengthBox.hidden = pw.length === 0
-    const checks = passwordChecks(pw)
-    const { score, label } = passwordStrengthLabel(pw)
-    strengthFill.style.width = `${(score / 5) * 100}%`
-    strengthFill.dataset.level = String(score)
-    strengthLabel.textContent = label ? `Strength: ${label}` : ''
-    ;(Object.keys(checks) as Array<keyof typeof checks>).forEach((key) => {
-      shell.querySelector(`[data-sx-acct-pass-rule="${key}"]`)?.classList.toggle('is-met', checks[key])
-    })
+  const onClick = (e: Event) => {
+    const el = (e.target as Element).closest<HTMLElement>('[data-pf]')
+    if (!el) {
+      if (asking) {
+        asking = ''
+        render()
+      }
+      return
+    }
+    const [name, arg = ''] = el.dataset.pf!.split(/:(.*)/s)
+    if (asking && name !== 'ask') asking = ''
+    actions[name!]?.(arg)
   }
-  passNew?.addEventListener('input', syncPasswordStrength)
 
-  const passInputs = {
-    current: passCurrent,
-    new: passNew,
-    confirm: passConfirm,
-    email: emailPass,
-  } as const
-  shell.querySelectorAll<HTMLButtonElement>('[data-sx-acct-pass-toggle]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-sx-acct-pass-toggle') as keyof typeof passInputs | null
-      const input = key ? passInputs[key] : null
-      if (!input) return
-      const show = input.type === 'password'
-      input.type = show ? 'text' : 'password'
-      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
-      btn.setAttribute('title', show ? 'Hide password' : 'Show password')
-      btn.classList.toggle('is-active', show)
-    })
+  const onInput = (e: Event) => {
+    const el = e.target as HTMLInputElement | HTMLSelectElement
+    const setting = el.dataset.pfSet as Field | undefined
+    const field = el.dataset.pfForm as keyof typeof blank | undefined
+    if (field) form = { ...form, [field]: el.value }
+    else if (setting) {
+      if (setting === 'user') {
+        const small = el.value.toLowerCase()
+        if (small !== el.value) el.value = small
+      }
+      now = { ...now, [setting]: el.value }
+      if (setting === 'bal') {
+        body.querySelectorAll<HTMLElement>('[data-pf^="set:bal:"]').forEach((b) => {
+          b.setAttribute('aria-pressed', String(Number(b.dataset.pf!.slice(8)) === Number(el.value)))
+        })
+      }
+    } else return
+    update()
+  }
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
+    if (e.target.dataset.pfSet) void save()
+    const sub = e.target.dataset.pfForm
+    if (!sub || sub.startsWith('bye')) return
+    root.querySelector<HTMLButtonElement>(`[data-pf="${sub.startsWith('mail') ? 'saveMail' : 'savePass'}"]:not(:disabled)`)?.click()
+  }
+
+  photoInput.addEventListener('change', () => {
+    const file = photoInput.files?.[0]
+    photoInput.value = ''
+    if (!file) return
+    shrinkPhoto(file)
+      .then((photo) => {
+        if (!active) return
+        writeUserAvatar(photo)
+        opts.onProfileChange()
+        render()
+        say(t('pf.photoDone'))
+      })
+      .catch(() => active && say(t('pf.photoBad')))
   })
 
-  const onPassSave = async () => {
-    if (!passCurrent || !passNew || !passConfirm || !passMsg) return
-    const checks = passwordChecks(passNew.value)
-    if (!passCurrent.value) {
-      setStatus(passMsg, 'Enter your current password.', 'error')
-      return
-    }
-    if (!checks.length || !checks.upper || !checks.lower || !checks.number || !checks.special) {
-      setStatus(passMsg, 'New password must meet all strength rules.', 'error')
-      return
-    }
-    if (passNew.value !== passConfirm.value) {
-      setStatus(passMsg, 'New passwords do not match.', 'error')
-      return
-    }
-    if (passSaveBtn) passSaveBtn.disabled = true
-    setStatus(passMsg, 'Updating…', 'busy')
-    const result = await changePassword(passCurrent.value, passNew.value)
-    if (passSaveBtn) passSaveBtn.disabled = false
-    if (!result.ok) {
-      setStatus(passMsg, result.error, 'error')
-      return
-    }
-    passCurrent.value = ''
-    passNew.value = ''
-    passConfirm.value = ''
-    syncPasswordStrength()
-    flashSaved(passMsg, 'Password updated')
-  }
-  passSaveBtn?.addEventListener('click', () => {
-    void onPassSave()
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0]
+    fileInput.value = ''
+    if (!file) return
+    void file
+      .text()
+      .catch(() => '')
+      .then((text) => {
+        if (!active) return
+        const r = restoreBackup(text, opts.sessionLimit(opts.readTier()))
+        if (!r.ok) return say(t(r.reason === 'full' ? 'pf.backup.full' : 'pf.backup.bad'))
+        opts.onSessionsChange()
+        render()
+        say(
+          [
+            t('pf.backup.added', { sessions: tCount('unit.sessions', r.added) }),
+            r.strategies ? t('pf.backup.strategies', { n: num(r.strategies) }) : '',
+            r.already ? t('pf.backup.already', { n: num(r.already) }) : '',
+            r.noRoom ? t('pf.backup.noRoom', { n: num(r.noRoom) }) : '',
+            r.unreadable ? t('pf.backup.unreadable', { n: num(r.unreadable) }) : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        )
+      })
   })
 
-  // Last, so the panel renderers it may kick off are all defined by now.
-  selectTab(opts.initialTab && TABS.some((t) => t.key === opts.initialTab) ? opts.initialTab : 'account')
+  root.addEventListener('click', onClick)
+  root.addEventListener('input', onInput)
+  root.addEventListener('keydown', onKeyDown)
+  const stopLocale = onLocaleChange((code) => {
+    takeOver({ lang: code })
+    render()
+  })
+  const clock = window.setInterval(() => setLive('clock', clockText()), 20_000)
+
+  function showCard(tab: AccountTabKey) {
+    // The first card of a section needs no scrolling.
+    if ((SECTIONS as readonly string[]).includes(tab)) return
+    root.querySelector(`[data-pf-card="${tab}"]`)?.scrollIntoView({ block: 'center' })
+  }
+
+  function openTab(tab: AccountTabKey) {
+    const target = SECTION_OF[tab]
+    section = (sections() as string[]).includes(target) ? target : 'account'
+    asking = ''
+    render()
+    showCard(tab)
+  }
+
+  openTab(opts.initialTab ?? 'account')
+  void loadProfile()
+  void loadBilling()
+  void loadDevices()
 
   return {
     showTab(tab) {
-      if (TABS.some((t) => t.key === tab)) selectTab(tab)
+      if (SECTION_OF[tab] !== section) openTab(tab)
+      else showCard(tab)
     },
     dispose() {
-      savedTimers.forEach((t) => clearTimeout(t))
-      savedTimers.clear()
-      for (const menu of [...floatedMenus.keys()]) dockFloatMenu(menu)
-      document.removeEventListener('click', onDocumentClick)
-      document.removeEventListener('keydown', onAcctPickKey)
-      window.removeEventListener('scroll', onFloatLayout, true)
-      window.removeEventListener('resize', onFloatLayout)
-      document.removeEventListener('click', onDocumentClickManage)
+      active = false
+      stopLocale()
+      window.clearInterval(clock)
+      window.clearTimeout(noteTimer)
+      root.removeEventListener('click', onClick)
+      root.removeEventListener('input', onInput)
+      root.removeEventListener('keydown', onKeyDown)
+      root.classList.remove('pf-has-bar')
     },
   }
 }
