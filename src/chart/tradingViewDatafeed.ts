@@ -445,7 +445,7 @@ async function maybeLazyFetchSessionBars(
   const loadedFirstSec = Math.floor(all[0]!.time / 1000)
   const loadedLastSec = Math.floor(all[all.length - 1]!.time / 1000)
   const direction =
-    periodParams.to < loadedFirstSec
+    periodParams.to <= loadedFirstSec
       ? 'before'
       : periodParams.from > loadedLastSec
         ? 'after'

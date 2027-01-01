@@ -3,7 +3,6 @@ import type { Bar } from '../types'
 import type { IntervalPick } from '../views/chartIntervalCatalog'
 import { aggregateOHLCV, barBucketEndSec, barBucketStartSec } from './aggregateBars'
 
-const r3 = (x: number) => +x.toFixed(3)
 const SUB_BAR_SEC = 60
 
 export function isSubMinuteReplayPick(replayPick: IntervalPick): boolean {
@@ -157,10 +156,10 @@ function formingChartBarFrom1m(
   if (open == null || close == null || !Number.isFinite(high) || !Number.isFinite(low)) return null
   return {
     time: bucketStart as UTCTimestamp,
-    open: r3(open),
-    high: r3(high),
-    low: r3(low),
-    close: r3(close),
+    open,
+    high,
+    low,
+    close,
     volume: Math.max(0, Math.round(volume)),
   }
 }
@@ -198,10 +197,10 @@ function formingChartBarFromFineSource(
   if (open == null || close == null || !Number.isFinite(high) || !Number.isFinite(low)) return null
   return {
     time: bucketStart as UTCTimestamp,
-    open: r3(open),
-    high: r3(high),
-    low: r3(low),
-    close: r3(close),
+    open,
+    high,
+    low,
+    close,
     volume: Math.max(0, Math.round(volume)),
   }
 }

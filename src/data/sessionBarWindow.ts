@@ -31,6 +31,30 @@ export function initialSessionFetchEndSec(
   return sessionEndSec > cap ? cap : sessionEndSec
 }
 
+/** History kept behind, and candles loaded ahead of, a saved place deep inside a long session. */
+const RESUME_BEHIND_SEC = 10 * 86_400
+const RESUME_AHEAD_SEC = 4 * 86_400
+
+/**
+ * First fetch of a long session. A session reopened past its first window loads the same amount
+ * of candles around the saved place instead, so the replay continues where it stopped.
+ */
+export function sessionBootRange(
+  sessionStartSec: number,
+  sessionEndSec: number,
+  resumeSec?: number,
+): { startSec: number; endSec: number } {
+  const firstEndSec = initialSessionFetchEndSec(sessionStartSec, sessionEndSec)
+  if (resumeSec == null || !Number.isFinite(resumeSec) || resumeSec + 2 * 86_400 <= firstEndSec) {
+    return { startSec: sessionStartSec, endSec: firstEndSec }
+  }
+  const at = Math.min(resumeSec, sessionEndSec)
+  return {
+    startSec: Math.max(sessionStartSec, at - RESUME_BEHIND_SEC),
+    endSec: Math.min(sessionEndSec, at + RESUME_AHEAD_SEC),
+  }
+}
+
 export function chunkRangeBeforeLoaded(
   loadedFirstSec: number,
   sessionStartSec: number,

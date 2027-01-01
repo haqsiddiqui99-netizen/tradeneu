@@ -1,3 +1,4 @@
+import { createPriceLevelFit } from './priceLevelFit'
 import {
   createTradeneuTvDatafeed,
   disposeTradeneuTvDatafeed,
@@ -95,7 +96,7 @@ export type TradingViewChartHandle = {
   setReplayPickPreview: (splitIndex: number, allBars: Bar[]) => void
   clearReplayPickPreview: () => void
   clearReplay: () => void
-  scrollReplayCursorIntoView: () => void
+  scrollReplayCursorIntoView: (keepTraderView?: boolean) => void
   /** Show `spanSec` of history ending at the replay cursor (footer 5d/1d/... buttons). */
   applyFooterRangeWindow: (spanSec: number) => void
   /** Pan TV chart to a wall-clock session time (unix seconds, local session modal time). */
@@ -137,9 +138,11 @@ export type TradingViewChartHandle = {
    */
   getChromeInsets: () => { top: number; bottom: number }
   /** Merge earlier session bars (pan-left lazy load). */
-  prependSessionBars: (bars: Bar[]) => number
+  /** Forget the cached history, so candles added at the front are asked for again. */
+  resetHistoryCache: () => void
   /** Merge later session bars (replay toward B). */
-  appendSessionBars: (bars: Bar[]) => number
+  /** Swap in a longer version of the current series without repainting or moving the cursor. */
+  extendSessionBars: (bars: Bar[], addedBefore: number) => void
   viewportAnchorTimeSec: (anchorRatio?: number) => number | null
   replayIndexAtViewportAnchor: (anchorRatio?: number) => number
   lockedViewportCoversBars: (saved: TvLockedViewport, pastBars: Bar[]) => boolean
@@ -233,6 +236,8 @@ export type TradingViewChartHandle = {
   /** Hide/show the TV pane crosshair (dashed lines) — e.g. during scissors pick. */
   setCrosshairVisible: (visible: boolean) => void
   setViewportFreeze: (viewport: TvLockedViewport | null) => void
+  beginCutTransition: (wash: import('./tradingViewReplayChart').TvCutWash) => void
+  endCutTransition: () => void
   setReplayLockedViewport: (viewport: TvLockedViewport | null) => void
   /** Apply a deferred resetCache/resetData after TV finishes initializing. */
   flushPendingRefresh: () => void
@@ -243,6 +248,8 @@ export type TradingViewChartHandle = {
   notifyUserPlaybackPan: (barPeriodSec?: number) => void
   getReplayLockedViewport: () => TvLockedViewport | null
   subscribeTimeScaleChange: (fn: () => void) => () => void
+  /** The chart made room for a stop loss or take profit; never fired by the trader's own moves. */
+  subscribePriceFitChange: (fn: () => void) => () => void
   captureVisibleRange: () => { from: number; to: number } | null
   captureLockedViewport: () => TvLockedViewport | null
   restoreVisibleRange: (range: TvLockedViewport) => Promise<void>
@@ -324,6 +331,7 @@ type TvPriceScaleApi = {
   setMode?: (mode: number) => void
   isAutoScale?: () => boolean
   setAutoScale?: (on: boolean) => void
+  getVisiblePriceRange?: () => { from: number; to: number } | null
   setVisible?: (visible: boolean) => void
 }
 
@@ -1037,6 +1045,14 @@ function ensureReplayHeaderCss(doc: Document) {
 [data-rw-tv-btn="replay"].rw-tv-header-btn--text::before {
   content: none !important;
   display: none !important;
+}
+/* Beside the open trade panel the header is narrower: these two go icon-only (their names
+   stay in the tooltips) so Settings, Fullscreen and Snapshot are not pushed off the end. */
+@media (max-width: 1110px) {
+  #header-toolbar-indicators .js-button-text,
+  .rw-tv-layout-chip__name {
+    display: none !important;
+  }
 }
 `
 }
@@ -2450,6 +2466,19 @@ export async function createTradingViewChart(
     }
   }
 
+  const priceScaleListeners = new Set<() => void>()
+  const priceLevelFit = createPriceLevelFit({
+    getScale: mainPriceScale,
+    onChange: () => priceScaleListeners.forEach((fn) => fn()),
+    applyOverrides: (overrides) => {
+      try {
+        if (!disposed) widget.activeChart().applyOverrides?.(overrides)
+      } catch {
+        /* the chart is being rebuilt */
+      }
+    },
+  })
+
   const resolveHeaderButtonEl = (id: string): HTMLElement | null => {
     const cached = headerButtonElements.get(id)
     if (cached?.isConnected && !isInsideFakeHeaderPanel(cached)) return headerToolbarSlot(cached)
@@ -2802,6 +2831,7 @@ export async function createTradingViewChart(
       if (disposed) return
       disposed = true
       try {
+        priceLevelFit.dispose()
         clearTvPositionLines()
         clearBacktestMarkers()
         clearTradeRangeHighlight()
@@ -3040,6 +3070,7 @@ export async function createTradingViewChart(
         } catch {
           /* ignore */
         }
+        priceLevelFit.reassert()
         return true
       } catch (err) {
         console.warn('[TradingView] load() failed', err)
@@ -3102,8 +3133,8 @@ export async function createTradingViewChart(
       replayCtrl?.clearReplay()
     },
 
-    scrollReplayCursorIntoView() {
-      replayCtrl?.scrollReplayCursorIntoView()
+    scrollReplayCursorIntoView(keepTraderView) {
+      replayCtrl?.scrollReplayCursorIntoView(keepTraderView)
     },
 
     applyFooterRangeWindow(spanSec: number) {
@@ -3232,20 +3263,16 @@ export async function createTradingViewChart(
       datafeedBundle.replayFeed.setReplayRevealForMask(count)
     },
 
-    prependSessionBars(bars) {
-      const added = datafeedBundle.replayFeed.prependBars(bars)
-      if (added > 0) {
-        try {
-          widget.resetCache()
-        } catch {
-          /* ignore */
-        }
+    resetHistoryCache() {
+      try {
+        widget.resetCache()
+      } catch {
+        /* ignore */
       }
-      return added
     },
 
-    appendSessionBars(bars) {
-      return datafeedBundle.replayFeed.appendBars(bars)
+    extendSessionBars(bars, addedBefore) {
+      replayCtrl?.extendSeries(bars, addedBefore)
     },
 
     viewportAnchorTimeSec(anchorRatio) {
@@ -3317,6 +3344,9 @@ export async function createTradingViewChart(
     },
 
     syncReplayPositions(positions, _handlers) {
+      priceLevelFit.setLevels(
+        positions.flatMap((p) => [p.stopLoss, p.takeProfit]).filter((level): level is number => level != null),
+      )
       // Native createPositionLine pins into header chrome. Use horizontal_line shapes
       // instead — they share the candle price scale, so BUY/SELL stay in sync.
       const chart = (() => {
@@ -3851,6 +3881,14 @@ export async function createTradingViewChart(
       replayCtrl?.setViewportFreeze(viewport)
     },
 
+    beginCutTransition(wash) {
+      replayCtrl?.beginCutTransition(wash)
+    },
+
+    endCutTransition() {
+      replayCtrl?.endCutTransition()
+    },
+
     setReplayLockedViewport(viewport) {
       replayCtrl?.setReplayLockedViewport(viewport)
     },
@@ -3877,6 +3915,11 @@ export async function createTradingViewChart(
 
     subscribeTimeScaleChange(fn) {
       return replayCtrl?.subscribeTimeScaleChange(fn) ?? (() => {})
+    },
+
+    subscribePriceFitChange(fn) {
+      priceScaleListeners.add(fn)
+      return () => priceScaleListeners.delete(fn)
     },
 
     captureVisibleRange() {

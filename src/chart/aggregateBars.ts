@@ -1,8 +1,6 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 import type { Bar } from '../types'
 
-const r3 = (x: number) => +x.toFixed(3)
-
 const DAY_SEC = 86_400
 const WEEK_SEC = 7 * DAY_SEC
 /** Catalog length of one month (`1M` pill); months are bucketed by calendar, not by this span. */
@@ -53,19 +51,19 @@ export function aggregateOHLCV(bars: Bar[], stepSec: number): Bar[] {
     if (!ex) {
       map.set(k, {
         time: k as UTCTimestamp,
-        open: r3(b.open),
-        high: r3(b.high),
-        low: r3(b.low),
-        close: r3(b.close),
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
         volume: b.volume,
       })
     } else {
       map.set(k, {
         time: k as UTCTimestamp,
         open: ex.open,
-        high: r3(Math.max(ex.high, b.high)),
-        low: r3(Math.min(ex.low, b.low)),
-        close: r3(b.close),
+        high: Math.max(ex.high, b.high),
+        low: Math.min(ex.low, b.low),
+        close: b.close,
         volume: ex.volume + b.volume,
       })
     }

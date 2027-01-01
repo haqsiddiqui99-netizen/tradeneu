@@ -272,6 +272,8 @@ export function createReplayPlaceOrderDialog(opts: {
   let nextPartialId = 1
   let partials: PartialDraft[] = []
   let partialMode = false
+  /** Size follows the risk only once the trader has chosen a risk; until then their lots stand. */
+  let sizeByRisk = false
 
   const q = <T extends Element>(selector: string) => dlg.querySelector<T>(selector)!
   const side = q<HTMLSelectElement>('[data-po-side]')
@@ -362,6 +364,11 @@ export function createReplayPlaceOrderDialog(opts: {
     const entryValue = Number(entry.value)
     const stopValue = Number(slPrice.value)
     const lots = Number(qty.value)
+    if (source === 'percent' || source === 'amount') sizeByRisk = true
+    else if (source === 'qty' || !sizeByRisk) {
+      sizeByRisk = false
+      source = 'qty'
+    }
     if (!(entryValue > 0) || !(stopValue > 0)) return
     if (source === 'percent') {
       riskAmount.value = num((balanceBasis() * Number(riskPercent.value || 0)) / 100, 2)
@@ -372,8 +379,6 @@ export function createReplayPlaceOrderDialog(opts: {
       riskAmount.value = num(risk, 2)
       riskPercent.value = num((risk / balanceBasis()) * 100, 2)
     }
-    // Risk sizing owns the lot field only while the preset panel is open. Otherwise the
-    // quantity the ticket opened with (the footer box) must survive Stop Loss edits.
     if (source !== 'qty' && !riskSection.hidden) {
       qty.value = num(
         lotsForRiskAmount(Number(riskAmount.value), entryValue, stopValue, sizing()),
@@ -618,7 +623,6 @@ export function createReplayPlaceOrderDialog(opts: {
         riskSection.hidden = !isOn('sl')
         if (isOn('sl')) {
           syncProtection('sl', 'pips')
-          refreshRisk('percent')
         }
       }
       if (key === 'tp' && isOn('tp')) syncProtection('tp', 'pips')
@@ -765,7 +769,7 @@ export function createReplayPlaceOrderDialog(opts: {
       syncProtection('sl', 'pips')
       syncProtection('tp', 'pips')
       riskPercent.value = '1'
-      refreshRisk('percent')
+      refreshRisk('qty')
       showError()
       if (!dlg.open) dlg.showModal()
     },

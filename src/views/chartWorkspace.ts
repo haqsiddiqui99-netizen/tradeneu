@@ -69,11 +69,12 @@ import {
 } from '../data/localSecondBars'
 import { providerLabelFromDataSource } from '../data/marketDataSourceLabel'
 import { resolveFeedStatus } from '../data/feedStatus'
-import { inferTimeframeFromBars, fetchSessionBarChunk, prefetchSessionLookbackBars, resolveChartBarsForSession } from '../data/resolveSessionBars'
+import { inferTimeframeFromBars, fetchSessionBarChunk, mergeBarsByTime, prefetchSessionLookbackBars, resolveChartBarsForSession } from '../data/resolveSessionBars'
 import {
   chunkRangeAfterLoaded,
   chunkRangeBeforeLoaded,
   SESSION_LAZY_LOAD_MARGIN_BARS,
+  SESSION_WINDOW_CHUNK_SEC,
 } from '../data/sessionBarWindow'
 import {
   findReplayBarIndex,
@@ -81,11 +82,14 @@ import {
   formatChartPickLabelUtc,
   formatSessionModalDate,
   isHistoricalSessionBars,
+  localDatetimeToSec,
   localYmdFromSec,
   parseSessionDateToSec,
+  SESSION_FETCH_PRE_ROLL_SEC,
   sessionStartReplayIndex,
   sessionDateRangeSec,
   sessionWindowHasBars,
+  resolveChartTimezone,
 } from '../data/sessionDateRange'
 import { createChartIntervalMenu, type IntervalPick } from './chartIntervalMenu'
 import {
@@ -172,17 +176,17 @@ import {
   defaultTpSl,
   isValidPendingOrderPrice,
   isValidReplayExitPrice,
-  longOrderCost,
+  orderMarginUsd,
   positionMarkPrice,
   positionPoints,
   positionUnrealized,
-  shortOrderMargin,
 } from '../replay/replayPositions'
 import {
   renderReplayJournal,
   renderReplayJournalStats,
 } from '../replay/replayJournalUi'
 import { mountReplayOrderBook } from '../replay/replayOrderBookUi'
+import { mountReplayTradePanel, type TradePanelMarket } from './replayTradePanel'
 import { openTradeJournalDialog, type TradeJournalDialogEntry, type TradeJournalListRow } from '../replay/tradeJournalDialog'
 import { mountPartialCloseDialog } from '../replay/partialCloseDialog'
 import {
@@ -190,6 +194,7 @@ import {
   canUseScalperAutoBreakEven,
   isScalperModeActive,
   readScalperModePrefs,
+  scalperProtectionPrices,
   type ReplayScalperModePrefs,
 } from '../replay/replayScalperMode'
 import { replayInstrumentSizing } from '../replay/replayInstrumentSizing'
@@ -223,6 +228,7 @@ import { listAllStrategies, resolveStrategy, strategySelectLabel } from '../stra
 import type { BacktestResult, StrategyDefinition } from '../backtest/BacktestTypes'
 import { runBacktest, numberTrades } from '../backtest/BacktestEngine'
 import { createPineEditorDock } from './pineEditorDock'
+import { mountSessionEndDialog } from './sessionEndDialog'
 import {
   resolveBacktestSlippage,
   tradeMarkersUpToTime,
@@ -231,7 +237,7 @@ import {
   barIndexAtOrBeforeTime,
 } from '../backtest/backtestReplayUtils'
 import { getBacktestSnapshotAtTime } from '../backtest/backtestReplaySnapshot'
-import { goToUtcOffsetHint, resolveGoToBarIndex, type ReplayGoToTarget } from '../playback/replayGoTo'
+import { goToUtcOffsetHint, resolveGoToBarIndex, targetSecForGoTo, type ReplayGoToTarget } from '../playback/replayGoTo'
 import { sessionFlagsHtml, sessionHeaderStripHtml } from '../playback/marketSessions'
 import {
   createChartSessionsPopover,
@@ -385,14 +391,6 @@ function maskMoney(text: string) {
 }
 
 /**
- * Current market — bar close = last price on the candle
- * (top of a green body / bottom of a red body — matches TV's last-price label).
- */
-function bidAskFromBar(b: Bar): { bid: number; ask: number; spread: number } {
-  return bidAskAround(b.close)
-}
-
-/**
  * Buy/Sell entry at the candle last price (close), not open/mid and not ask/bid offset.
  * That keeps the BUY/SELL line on the same level as the teal last-price label.
  */
@@ -421,9 +419,18 @@ function parseBalance(s: string): number {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 100_000
 }
 
-/** Match CSV / gold quote precision (three decimal places). */
+/** Pairs like EURUSD move in the fourth decimal, so three would hide (and round away) pips. */
+function sessionPriceDigits(x: number): number {
+  return Math.abs(x) < 10 ? 5 : 3
+}
+
+function roundSessionPrice(x: number): number {
+  return Number(x.toFixed(sessionPriceDigits(x)))
+}
+
 function formatSessionPrice(x: number): string {
-  return x.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
+  const digits = sessionPriceDigits(x)
+  return x.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
 function defaultSessionFeedLabel(
@@ -682,6 +689,8 @@ export function mountChartWorkspace(
     onChartIndicatorsChange?: (ids: ChartIndicatorId[]) => void
     autoRunBacktest?: boolean
     onEditSession?: () => void
+    onSeeTrades?: () => void
+    onNewSession?: () => void
   },
 ): () => void {
   let activeSession: SessionCreatedPayload = { ...session }
@@ -698,7 +707,7 @@ export function mountChartWorkspace(
 
   host.replaceChildren(
     el(`
-    <div class="rw-root rw-root--fxr${tvChartMode ? ' rw-root--tv' : ''} overflow-hidden" role="application" aria-label="Chart workspace" data-chart-theme="${uiChartTheme}">
+    <div class="rw-root rw-root--desk rw-root--fxr${tvChartMode ? ' rw-root--tv' : ''} overflow-hidden" role="application" aria-label="Chart workspace" data-chart-theme="${uiChartTheme}">
       <header class="rw-top">
         <button type="button" class="rw-top__home" title="Back to dashboard" aria-label="Back to dashboard">${icons.home}</button>
         <div class="rw-top__cluster">
@@ -903,9 +912,10 @@ export function mountChartWorkspace(
             <div class="rw-trade-bar" data-rw-trade-bar role="group" aria-label="Place order">
               <div class="rw-trade-ticket" data-rw-trade-ticket role="group" aria-label="Order ticket">
                 <div class="rw-trade-ticket__sides">
-                  <button type="button" class="rw-trade-btn rw-trade-btn--buy rw-ticket-buy" title="Buy at ask">Buy</button>
-                  <button type="button" class="rw-trade-btn rw-trade-btn--sell rw-ticket-sell" title="Sell at bid">Sell</button>
+                  <button type="button" class="rw-trade-btn rw-trade-btn--buy rw-ticket-buy" title="Buy">Buy</button>
+                  <button type="button" class="rw-trade-btn rw-trade-btn--sell rw-ticket-sell" title="Sell">Sell</button>
                 </div>
+                <button type="button" class="rw-tp-open" data-rw-tp-open aria-label="Trade settings"><b></b><small></small></button>
                 <div class="rw-foot__qty rw-qty rw-qty--fxr" role="group" aria-label="Order quantity">
                   <input
                     id="rw-order-qty"
@@ -973,6 +983,13 @@ export function mountChartWorkspace(
               </div>
               <span class="rw-trade-bar__spacer" aria-hidden="true"></span>
               <div class="rw-trade-bar__replay-slot" data-rw-replay-footer-slot></div>
+              <div class="rw-desk-when" data-rw-when></div>
+            </div>
+          </div>
+          <div class="rw-desk-strip">
+            <div data-rw-ob-tabs></div>
+            <div class="rw-desk-strip__result rw-desk-strip__result--closed"><span>Closed result</span><span class="rw-trade-stats__val rw-rp">$0.00</span></div>
+            <div class="rw-desk-strip__result"><span>Open result</span><span class="rw-trade-stats__val rw-up">$0.00</span></div>
               <div class="rw-trade-stats" data-rw-trade-stats>
                 <button
                   type="button"
@@ -1000,7 +1017,6 @@ export function mountChartWorkspace(
               <div class="rw-trade-bar__actions">
                 <button type="button" class="rw-view-toggle__btn rw-view-toggle__btn--active" data-rw-trade-dock-toggle aria-expanded="false" title="Open trade panel" aria-label="Open trade panel">${icons.chevronUp}</button>
               </div>
-            </div>
           </div>
           <section class="rw-order-book" data-rw-order-book aria-label="Positions and orders"></section>
         </div>
@@ -1505,10 +1521,12 @@ export function mountChartWorkspace(
 
   let switchChartSymbolImpl: ((symbol: string) => void) | null = null
   let pendingSymbolPick: string | null = null
+  /** Refuses a market change that would price the open trades on another market's candles. */
+  let symbolSwitchBlocked: ((symbol: string) => boolean) | null = null
 
   function applySymbolPick(symbol: string) {
     const s = symbol.trim().toUpperCase()
-    if (!s) return
+    if (!s || symbolSwitchBlocked?.(s)) return
     if (switchChartSymbolImpl) switchChartSymbolImpl(s)
     else pendingSymbolPick = s
     // No-op unless the layout's Symbol sync is on.
@@ -1900,6 +1918,10 @@ export function mountChartWorkspace(
     tickReplayUnit: 'bar' as 'bar' | 'tick',
     tickReplayWindowed: false,
     sessionBarsWindowed: false,
+    /** Session candles exist past the last loaded one. */
+    canLoadAhead: null as null | (() => boolean),
+    /** Runs on every cursor move, to notice the end of the session. */
+    checkSessionEnd: null as null | (() => void),
     clockTimer: null as ReturnType<typeof setInterval> | null,
     ro: null as ResizeObserver | null,
     exitSelectBarChartMode: null as null | (() => void),
@@ -2154,20 +2176,22 @@ export function mountChartWorkspace(
 
   function syncReplayTransportUi(index?: number) {
     const idx = index ?? state.replay?.getState().index ?? 1
-    const max = Math.max(1, chartBarCount)
+    const atEnd = idx >= Math.max(1, chartBarCount) && !state.canLoadAhead?.()
     host.querySelectorAll<HTMLButtonElement>('[data-rw-replay-dock] [data-rw="start"], [data-rw-replay-dock] [data-rw="back"]').forEach((btn) => {
       btn.disabled = idx <= 1
     })
     host.querySelectorAll<HTMLButtonElement>('[data-rw-replay-dock] [data-rw="end"]').forEach((btn) => {
-      btn.disabled = idx >= max
+      btn.disabled = atEnd
     })
     host.querySelectorAll<HTMLButtonElement>('[data-rw-replay-dock] [data-rw="fwd"], [data-rw-replay-dock] [data-rw="step"]').forEach((btn) => {
-      btn.disabled = idx >= max
+      btn.disabled = atEnd
     })
     const replayBarCount = state.replay?.getBars().length
     host.querySelectorAll<HTMLButtonElement>('[data-rw-replay-dock] [data-rw="play"]').forEach((btn) => {
-      btn.disabled = replayBarCount != null && replayBarCount > 0 && idx >= replayBarCount
+      btn.disabled =
+        replayBarCount != null && replayBarCount > 0 && idx >= replayBarCount && !state.canLoadAhead?.()
     })
+    state.checkSessionEnd?.()
   }
 
   function syncTradeNavUi(_barTimeSec?: number) {
@@ -2316,6 +2340,7 @@ export function mountChartWorkspace(
     onSaved: (prefs) => {
       scalperPrefs = prefs
       paintScalperModeButton()
+      tradePanel?.sync()
       showReplayToast(`Scalper mode ${isScalperModeActive(prefs) ? 'enabled' : 'disabled'}`)
     },
   })
@@ -2585,11 +2610,15 @@ export function mountChartWorkspace(
     const doc = iframe?.contentDocument
     if (!doc) return
     tvOverlayObserver = new MutationObserver(() => syncTvOverlayDockVisibility())
-    tvOverlayObserver.observe(doc.body ?? doc.documentElement, {
-      childList: true,
-      attributes: true,
-      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
-    })
+    // The chart frame can still be empty here; the poll below covers it until it is not.
+    const root = doc.body ?? doc.documentElement
+    if (root) {
+      tvOverlayObserver.observe(root, {
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
+      })
+    }
     tvOverlayPoll = setInterval(syncTvOverlayDockVisibility, 2500)
   }
   cleanupFns.push(() => {
@@ -2932,6 +2961,45 @@ export function mountChartWorkspace(
     window.removeEventListener('keydown', onOrderTypeEscape)
   })
 
+  /** Filled in once the session's account and candles are ready. */
+  const deskHooks: {
+    getMarket: () => TradePanelMarket | null
+    onOrder: (direction: 'long' | 'short') => void
+    onMoreOptions: () => void
+    onPreview: (direction: 'long' | 'short' | null) => void
+  } = { getMarket: () => null, onOrder: () => {}, onMoreOptions: () => {}, onPreview: () => {} }
+  const tradePanelOpenBtn = host.querySelector('[data-rw-tp-open]') as HTMLButtonElement | null
+  const tradePanel =
+    qtyInput && orderTypeSelect && tradePanelOpenBtn
+      ? mountReplayTradePanel({
+          root: rwRoot,
+          qtyInput,
+          orderTypeSelect,
+          scalperButton: btnScalperMode,
+          openButton: tradePanelOpenBtn,
+          getMarket: () => deskHooks.getMarket(),
+          getScalperDistances: (price) => {
+            const prices = scalperProtectionPrices(
+              price,
+              'long',
+              scalperPrefs,
+              replayInstrumentSizing(currentChartSymbol).pipSize,
+            )
+            return {
+              stop: prices.stopLoss == null ? null : price - prices.stopLoss,
+              target: prices.takeProfit == null ? null : prices.takeProfit - price,
+            }
+          },
+          getCommission: readDefaultCommission,
+          formatPrice: formatSessionPrice,
+          onOrder: (direction) => deskHooks.onOrder(direction),
+          onMoreOptions: () => deskHooks.onMoreOptions(),
+          onPreview: (direction) => deskHooks.onPreview(direction),
+          onLayoutChange: resizeChartAfterLayout,
+        })
+      : null
+  cleanupFns.push(() => tradePanel?.dispose())
+
   function captureSnapshotOrNotice() {
     const canvas = captureChartSnapshotCanvas(chartLwc)
     if (!canvas) {
@@ -3072,6 +3140,7 @@ export function mountChartWorkspace(
         startDate: activeSession.startDate,
         endDate: activeSession.endDate,
         bootFast: true,
+        resumeSec: restoredReplay?.replayCursorEndSec,
       })
       setBootLoadStep(2)
     } catch (err) {
@@ -3137,8 +3206,29 @@ export function mountChartWorkspace(
     let useFullSessionTicks = readFullSessionTicks()
     let tickBarsWindowed = false
     let sessionBarsWindowed = Boolean(series.windowed)
-    let sessionBarExtendBusy = false
-    let sessionLazyFetchKey = ''
+    /** Where the trader wants to be while a burst of step clicks is still being served. */
+    let replayStepWanted: number | null = null
+    let moreBarsTask: Promise<boolean> | null = null
+    /** Bumped when the symbol or the dates change, so a late download is dropped. */
+    let sessionBarsEpoch = 0
+    let aheadComplete = false
+    let behindComplete = false
+    let aheadRetryAt = 0
+    let sessionEndShown = false
+    /** True when the cursor is on the session's last candle and nothing more can be loaded. */
+    function sessionEndReached(): boolean {
+      const r = state.replay
+      if (!r || source1mBars.length < 2 || state.tickReplayWindowed) return false
+      const bars = r.getBars()
+      if (!bars.length || r.getState().index < bars.length || state.canLoadAhead?.()) return false
+      const { endSec } = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+      if (endSec == null) return false
+      const lastSec = Number(source1mBars[source1mBars.length - 1]!.time)
+      // Seconds charts hold only part of a long session; their last candle is not its end.
+      if (sessionBarsWindowed && !aheadComplete && lastSec < endSec - 60) return false
+      const step = resolveIntervalPick(chartTimeframe)?.stepSec ?? 60
+      return Number(bars[bars.length - 1]!.time) + Math.max(60, step) > lastSec
+    }
     const sessionLazyFetchRef: { fn: ((req: LazyFetchBarsRequest) => Promise<boolean>) | null } = {
       fn: null,
     }
@@ -4128,6 +4218,8 @@ export function mountChartWorkspace(
     /** Apply user default interval at boot (minute+ only — tick/sub-minute load lazily on pick). */
     if (canResample) {
       await applyPreferredChartInterval(true)
+      // The replay opens on the chart's own candles, so it also steps by them.
+      replayTimeframe = chartTimeframe
       sessionReplayStartIndex = sessionStartReplayIndex(chartBars, activeSession.startDate)
     }
 
@@ -4156,7 +4248,15 @@ export function mountChartWorkspace(
       initialCash,
       restoredReplay?.account ?? null,
       replayInstrumentSizing(currentChartSymbol),
+      readDefaultCommission,
     )
+    /**
+     * Current market — bar close = last price on the candle
+     * (top of a green body / bottom of a red body — matches TV's last-price label).
+     */
+    function bidAskFromBar(b: Bar): { bid: number; ask: number; spread: number } {
+      return bidAskAround(b.close, replayInstrumentSizing(currentChartSymbol))
+    }
     const applyCurrentScalperProtection = (position: {
       id: string
       entryPrice: number
@@ -4217,9 +4317,12 @@ export function mountChartWorkspace(
       else closeByHand(id, pos.qty)
     }
 
-    const jumpReplayToTime = (timeSec: number) => {
+    const jumpReplayToTime = async (timeSec: number) => {
       const ctrl = state.replay
       if (!ctrl) return
+      ctrl.pause()
+      await ensureBarsCover(timeSec)
+      if (state.disposed) return
       const bars = ctrl.getBars()
       if (!bars.length) return
       let idx = bars.findIndex((bar) => Number(bar.time) >= timeSec)
@@ -4358,8 +4461,24 @@ export function mountChartWorkspace(
     })
 
     const orderBookEl = host.querySelector('[data-rw-order-book]') as HTMLElement | null
-    const orderBook = orderBookEl
+    const orderBookTabsEl = host.querySelector('[data-rw-ob-tabs]') as HTMLElement | null
+    const orderBook = orderBookEl && orderBookTabsEl
       ? mountReplayOrderBook(orderBookEl, {
+          tabsHost: orderBookTabsEl,
+          onTabPicked: () => setTradeDockOpen(true),
+          onCloseHalf: (id) => {
+            const pos = replayAccount.getPositions().find((item) => item.id === id)
+            if (pos) closeByHand(id, Math.max(0.01, Math.floor(pos.qty * 50 + 1e-6) / 100))
+          },
+          onStopToEntry: (id) => {
+            const pos = replayAccount.getPositions().find((item) => item.id === id)
+            if (!pos) return
+            if (!isValidReplayExitPrice(pos.direction, 'stop_loss', pos.entryPrice, currentMarkForPosition(pos))) {
+              showReplayError('This trade is not in profit yet, so the stop loss cannot move to the entry price.')
+              return
+            }
+            setPositionExitPrice(id, 'stop_loss', pos.entryPrice)
+          },
           formatPrice: formatSessionPrice,
           formatMoney,
           onClosePosition: (id) => {
@@ -4372,7 +4491,7 @@ export function mountChartWorkspace(
             showReplayToast('Pending order cancelled')
           },
           onJumpToTime: (timeSec) => {
-            jumpReplayToTime(timeSec)
+            void jumpReplayToTime(timeSec)
           },
           onHighlightTrade: (tradeNum, mode) => {
             highlightedTradeNum = tradeNum
@@ -4437,6 +4556,7 @@ export function mountChartWorkspace(
           propBannerEl.hidden = true
           propBannerEl.innerHTML = ''
         }
+        tradePanel?.setChallenge(null)
         propTradingAllowed = true
         return true
       }
@@ -4454,6 +4574,18 @@ export function mountChartWorkspace(
       })
       propState = result.state
       if (propBannerEl) renderPropBanner(propBannerEl, result.eval)
+      const dayLimit = (propState.dayStartEquity * propRules.maxDailyLossPct) / 100
+      const totalLimit = (propState.peakEquity * propRules.maxDrawdownPct) / 100
+      const profitGoal = (propState.startingEquity * propRules.profitTargetPct) / 100
+      tradePanel?.setChallenge({
+        status: propState.status,
+        dayLeft: Math.max(0, dayLimit - (propState.dayStartEquity - equity)),
+        dayLimit,
+        totalLeft: Math.max(0, totalLimit - (propState.peakEquity - equity)),
+        totalLimit,
+        profitLeft: Math.max(0, profitGoal - (equity - propState.startingEquity)),
+        profitGoal,
+      })
 
       if (prevStatus === 'active' && propState.status !== 'active') {
         replay.pause()
@@ -4706,13 +4838,10 @@ export function mountChartWorkspace(
     /** Fill pending orders, move break-evens and take SL/TP exits for one bar. */
     function evaluateAccountOnBar(b: Bar): boolean {
       const mark = b.close
+      const time = Number(b.time)
+      const range = { open: b.open, high: b.high, low: b.low }
       let changed = false
-      const { bid, ask } = bidAskFromBar(b)
-      replayAccount.updateExcursions(b.high, b.low)
-      const pending = replayAccount.processPendingFills(Number(b.time), mark, {
-        high: b.high,
-        low: b.low,
-      })
+      const pending = replayAccount.processPendingFills(time, mark, range)
       if (pending.filled.length) {
         pending.filled.forEach(applyCurrentScalperProtection)
         changed = true
@@ -4722,65 +4851,142 @@ export function mountChartWorkspace(
         changed = true
         showReplayToast('Pending order cancelled: insufficient buying power', 'error')
       }
-      const breakEvenMoved = replayAccount.processBreakEven(Number(b.time), {
-        high: b.high,
-        low: b.low,
-      })
+      replayAccount.updateExcursions(time, mark, range)
+      const breakEvenMoved = replayAccount.processBreakEven(time, mark, range)
       if (breakEvenMoved.length) {
         changed = true
         showReplayToast(
           `Auto Break-even moved ${breakEvenMoved.length} Stop Loss${breakEvenMoved.length === 1 ? '' : 'es'} to entry`,
         )
       }
-      const closed = replayAccount.processExits(Number(b.time), mark, bid, ask, {
-        high: b.high,
-        low: b.low,
-      })
-      if (closed.length) changed = true
+      if (replayAccount.processExits(time, mark, range).length) changed = true
       return changed
     }
 
-    /** Transport series and cursor time the account was last evaluated on. */
-    let evaluatedBars: Bar[] | null = null
-    let evaluatedThroughSec: number | null = null
+    /**
+     * Seconds covered by one bar of the series being replayed, read off the bars around the
+     * cursor: while an interval swap is under way the picked interval is not yet the one shown.
+     */
+    function transportStepSec(bars: Bar[], index: number): number {
+      let step = Infinity
+      for (let i = Math.max(1, index - 20); i < Math.min(bars.length, index + 20); i++) {
+        const gap = Number(bars[i]!.time) - Number(bars[i - 1]!.time)
+        if (gap > 0 && gap < step) step = gap
+      }
+      return Number.isFinite(step) ? step : 60
+    }
+
+    /** Market time the account has been evaluated through. */
+    let accountThroughSec: number | null = null
 
     /**
-     * A step burst, a Go-to jump or a multi-bar play tick moves the cursor over bars that were
-     * never the cursor bar, so their wicks never reached the account — a stop or target inside
-     * the skipped stretch went unnoticed and the position carried on. Walk those bars in order
-     * first. The series identity guards interval swaps: a new series is a re-view of bars already
-     * seen, not new price action, and must not close trades retroactively.
+     * Run the account over the price action between its last look and the cursor. A step burst,
+     * a Go-to jump or a multi-bar play tick all reveal more than one bar, and a 30m step hides
+     * the order its stop and target were reached in, so this walks the 1m bars underneath
+     * wherever they are loaded. Keeping the place as a time, not a bar, means changing the
+     * interval neither repeats price action nor skips any.
      */
-    function evaluateSkippedBars(): boolean {
+    function evaluateRevealedBars(): boolean {
       const r = state.replay
-      if (!r || state.tickReplayUnit === 'tick') {
-        evaluatedBars = null
-        evaluatedThroughSec = null
-        return false
-      }
+      if (!r) return false
       const bars = r.getBars()
-      const revealed = Math.min(r.getState().index, bars.length)
-      const cursorBar = revealed > 0 ? bars[revealed - 1] : null
+      const index = Math.min(r.getState().index, bars.length)
+      const cursorBar = index > 0 ? bars[index - 1] : null
       if (!cursorBar) return false
+      if (state.tickReplayUnit === 'tick') {
+        accountThroughSec = null
+        return evaluateAccountOnBar(cursorBar)
+      }
+      const stepSec = transportStepSec(bars, index)
       const cursorSec = Number(cursorBar.time)
-      const through = bars === evaluatedBars ? evaluatedThroughSec : null
-      evaluatedBars = bars
-      evaluatedThroughSec = cursorSec
-      if (through == null || !(cursorSec > through) || !Number.isFinite(cursorSec)) return false
-      if (!replayAccount.getPositions().length && !replayAccount.getPendingOrders().length) return false
-      // First bar strictly after the last one evaluated; the cursor bar itself is the caller's.
-      let lo = 0
-      let hi = revealed - 1
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (Number(bars[mid]!.time) > through) hi = mid
-        else lo = mid + 1
-      }
+      // After a move to a wider interval the cursor remembers the finer place it came from.
+      const remembered = isDecoupledReplay() ? null : coupledCursorMemory
+      const endSec =
+        remembered && remembered.tf === chartTimeframe && remembered.index === index
+          ? remembered.endSec
+          : cursorSec + stepSec
+      if (!Number.isFinite(endSec)) return false
+      const from = accountThroughSec
+      accountThroughSec = endSec
       let changed = false
-      for (let i = lo; i < revealed - 1; i++) {
-        if (evaluateAccountOnBar(bars[i]!)) changed = true
+      if (
+        from != null &&
+        endSec > from &&
+        (replayAccount.getPositions().length || replayAccount.getPendingOrders().length)
+      ) {
+        const minutes = source1mBars
+        const useMinutes =
+          canResample &&
+          stepSec > 60 &&
+          minutes.length > 0 &&
+          Number(minutes[0]!.time) <= from &&
+          Number(minutes[minutes.length - 1]!.time) >= cursorSec
+        const list = useMinutes ? minutes : bars
+        const span = useMinutes ? 60 : stepSec
+        let lo = 0
+        let hi = list.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          // A wide bar that was only partly seen still has price action to come.
+          if (Number(list[mid]!.time) + span > from) hi = mid
+          else lo = mid + 1
+        }
+        for (let i = lo; i < list.length && Number(list[i]!.time) + span <= endSec; i++) {
+          if (evaluateAccountOnBar(list[i]!)) changed = true
+        }
       }
+      replayAccount.setSeenThrough(endSec)
       return changed
+    }
+
+    const whenEl = host.querySelector('[data-rw-when]') as HTMLElement | null
+    let whenPainted = ''
+
+    /** Where the replay is: its date, how far through the session, and the trades closed on the way. */
+    function syncReplayWhen(b: Bar | null) {
+      if (!whenEl || !b) return
+      const nowSec = Number(b.time)
+      const timeZone = resolveChartTimezone()
+      const now = new Date(nowSec * 1000).toLocaleString('en-GB', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone,
+      })
+      const { startSec, endSec } = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+      let progress = ''
+      let bar = ''
+      if (startSec != null && endSec != null && endSec > startSec) {
+        const share = (sec: number) => Math.max(0, Math.min(100, ((sec - startSec) / (endSec - startSec)) * 100))
+        const end = new Date(endSec * 1000).toLocaleDateString('en-GB', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })
+        const atLast = sessionEndReached()
+        const finished = atLast && endSec <= Date.now() / 1000
+        const at = (sec: number) => (finished ? 100 : share(sec))
+        progress = finished
+          ? `<span>Finished, ended ${end}</span>`
+          : `<span>${atLast ? 'Latest candle' : `${Math.min(99, Math.floor(share(nowSec)))}% done`}, ends ${end}</span>`
+        const dots = replayAccount
+          .getClosedTrades()
+          .slice(-60)
+          .map(
+            (trade) =>
+              `<em class="${trade.pnl < 0 ? 'rw-desk-when__loss' : ''}" style="left:${share(tradeTimeSec(trade.exitTime)).toFixed(1)}%"></em>`,
+          )
+          .join('')
+        bar = `<p aria-hidden="true"><i style="width:${at(nowSec).toFixed(1)}%"></i>${dots}</p>`
+      }
+      const markup = `<div><b>${now}</b>${progress}</div>${bar}`
+      if (markup === whenPainted) return
+      whenPainted = markup
+      whenEl.innerHTML = markup
     }
 
     function syncTradingUi(b: Bar | null) {
@@ -4788,8 +4994,7 @@ export function mountChartWorkspace(
       const ba = b ? bidAskFromBar(b) : undefined
       let accountChanged = false
       if (b) {
-        if (evaluateSkippedBars()) accountChanged = true
-        if (evaluateAccountOnBar(b)) accountChanged = true
+        accountChanged = evaluateRevealedBars()
       }
       const sum = replayAccount.summary(mark, ba)
       // The mask travels with the value as a data attribute so the hidden state can render it
@@ -4822,6 +5027,8 @@ export function mountChartWorkspace(
       syncPositionOverlay(false)
       if (accountChanged) schedulePersistReplay()
       evaluatePropIfNeeded(b)
+      tradePanel?.sync()
+      syncReplayWhen(b)
       syncSessionStrip(b)
       feedChartSplitGrid()
     }
@@ -5632,8 +5839,8 @@ export function mountChartWorkspace(
       if (state.replay?.getState().playing && state.tickReplayWindowed) {
         void maybeExtendWindowedReplay(index)
       }
-      if (state.replay?.getState().playing && state.sessionBarsWindowed) {
-        void maybeExtendSessionBars(index)
+      if (state.sessionBarsWindowed) {
+        maybeExtendSessionBars(index)
       }
       if (decoupled && replayPlaying) {
         if (
@@ -5846,11 +6053,16 @@ export function mountChartWorkspace(
         }
         // applyTvBootPaint already scrolled + captured bootSettledViewport — skip immediate re-scroll.
 
-        if (!tvBootPaintDone) {
-          tvBootPaintDone = true
-          await dismissBootAfterPaint()
-        }
-        void prefetchLookbackAfterBoot()
+        // Load the older candles behind the loading screen, so the chart does not change right
+        // after it appears. A slow download is not waited for.
+        tvBootPaintDone = true
+        await Promise.race([
+          prefetchLookbackAfterBoot()
+            .then((added) => (added ? new Promise<void>((r) => window.setTimeout(r, 400)) : undefined))
+            .catch((err) => console.warn('[ChartBoot] Lookback failed', err)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        ])
+        await dismissBootAfterPaint()
 
         window.setTimeout(() => {
           if (state.disposed || !state.tvChart) return
@@ -5867,128 +6079,326 @@ export function mountChartWorkspace(
         tvBootPaintInFlight = null
       }
 
-      async function prefetchLookbackAfterBoot() {
-        if (state.disposed || !usesMarketDataSession(currentChartSymbol)) return
-        const before = replay.getBars()
+      /** One day of history is only a few 30m+ candles; those fetch enough days to fill the chart. */
+      async function fetchLongLookback(before: Bar[]): Promise<Bar[] | null> {
+        const stepSec = resolveIntervalPick(chartTimeframe)?.stepSec ?? 60
+        if (stepSec <= 900 || before.length < 2) return null
+        const cursorBar = lastBar(replay.slice())
+        const firstSec = Number(before[0]!.time)
+        // 120 candles, stretched for weekends; daily and longer stop at a month of 1m data.
+        const spanSec = Math.min(30 * 86_400, stepSec * 120 * 1.4 + 2 * 86_400)
+        const fromSec = Math.floor(Number(cursorBar?.time ?? firstSec) - spanSec)
+        if (fromSec >= firstSec - 3600) return null
+        const chunk = await fetchSessionBarChunk(currentChartSymbol, fromSec, firstSec).catch(() => null)
+        return chunk?.bars.length ? mergeBarsByTime(chunk.bars, before) : null
+      }
+
+      /** Resolves true when older candles were added to the chart. */
+      async function prefetchLookbackAfterBoot(): Promise<boolean> {
+        if (state.disposed || !usesMarketDataSession(currentChartSymbol)) return false
+        if (!canResample || !isMinutePick(resolveIntervalPick(chartTimeframe))) return false
+        const before = source1mBars
+        const epoch = sessionBarsEpoch
         const startSec = activeSession.startDate?.trim()
           ? parseSessionDateToSec(activeSession.startDate, 'start')
           : null
-        if (startSec == null || !Number.isFinite(startSec)) return
+        if (startSec == null || !Number.isFinite(startSec)) return false
+        // Reopened deep inside a long session: the days in between are not loaded.
+        if (before.length && Number(before[0]!.time) > startSec + 4 * 86_400) return false
 
-        const merged = await prefetchSessionLookbackBars(
-          currentChartSymbol,
-          before,
-          activeSession.startDate,
-          activeSession.endDate,
-        )
-        if (!merged || state.disposed || merged.length <= before.length) return
+        const merged =
+          (await fetchLongLookback(before)) ??
+          (await prefetchSessionLookbackBars(
+            currentChartSymbol,
+            before,
+            activeSession.startDate,
+            activeSession.endDate,
+          ))
+        if (!merged || state.disposed || epoch !== sessionBarsEpoch) return false
+        if (!isMinutePick(resolveIntervalPick(chartTimeframe))) return false
+        if (!isMinutePick(resolveIntervalPick(replayTimeframe))) return false
 
-        const oldFirstIdx = before.findIndex((b) => b.time >= startSec)
-        const newFirstIdx = merged.findIndex((b) => b.time >= startSec)
-        if (oldFirstIdx < 0 || newFirstIdx < 0 || newFirstIdx <= oldFirstIdx) return
-
-        const prefix = merged.slice(newFirstIdx - (newFirstIdx - oldFirstIdx), newFirstIdx)
-        if (!prefix.length) return
-
-        const added = replay.prependBars(prefix)
-        if (added <= 0 || state.disposed) return
-        state.tvChart?.prependSessionBars(prefix)
-        chartBars = replay.getBars()
-        source1mBars = chartBars.slice()
-        sessionReplayStartIndex = sessionStartReplayIndex(chartBars, activeSession.startDate)
+        const longer = mergeBarsByTime(merged, source1mBars)
+        const added = longer.length - source1mBars.length
+        if (added <= 0) return false
+        applyLongerSource(longer)
+        state.tvChart?.resetHistoryCache()
         nextReplayTickFit = false
+        nextReplayTickForce = true
         onReplayTick(replay.slice(), replay.getState().index)
-        state.tvChart?.scrollReplayCursorIntoView()
-        console.info('[ChartBoot] Lookback expanded', { added, priorBars: newFirstIdx })
+        state.tvChart?.scrollReplayCursorIntoView(true)
+        console.info('[ChartBoot] Lookback expanded', { added })
+        return true
       }
     }
 
     replay = new ReplayController(chartBars, onReplayTick)
     replay.setLoopStartIndex(sessionReplayStartIndex)
 
-    async function lazyFetchSessionBars(req: LazyFetchBarsRequest): Promise<boolean> {
-      if (!sessionBarsWindowed || sessionBarExtendBusy) return false
-      if (chartTimeframe !== '1m' && inferTimeframeFromBars(replay.getBars()) !== '1m') return false
+    function resetSessionBarWindow(windowed: boolean) {
+      sessionBarsEpoch += 1
+      moreBarsTask = null
+      aheadComplete = false
+      behindComplete = false
+      aheadRetryAt = 0
+      sessionEndShown = false
+      sessionBarsWindowed = windowed
+      state.sessionBarsWindowed = windowed
+    }
 
+    const isMinutePick = (pick: IntervalPick | null | undefined) =>
+      pick?.kind === 'time' && (pick.stepSec ?? 60) >= 60
+
+    /** True when the session has candles on that side which are not loaded yet. */
+    function canLoadMoreBars(direction: 'before' | 'after'): boolean {
+      if (!sessionBarsWindowed || !canResample || source1mBars.length < 2) return false
+      if (!isMinutePick(resolveIntervalPick(chartTimeframe))) return false
+      if (!isMinutePick(resolveIntervalPick(replayTimeframe))) return false
       const full = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
       if (full.startSec == null || full.endSec == null) return false
+      return direction === 'before'
+        ? !behindComplete && Number(source1mBars[0]!.time) > full.startSec + 60
+        : !aheadComplete && Number(source1mBars[source1mBars.length - 1]!.time) < full.endSec - 60
+    }
 
-      const sessionStartSec = activeSession.startDate?.trim()
-        ? parseSessionDateToSec(activeSession.startDate, 'start') ?? undefined
-        : undefined
+    /** Rebuild the chart and replay series from a longer 1m source; the cursor stays on its candle. */
+    function applyLongerSource(next1m: Bar[]) {
+      const chartPick = resolveIntervalPick(chartTimeframe)
+      const replayPick = resolveIntervalPick(replayTimeframe)
+      if (!chartPick || !replayPick) return
+      const addedBefore = (bars: Bar[], prev: Bar[]) => {
+        const first = Number(prev[0]!.time)
+        let n = 0
+        while (n < bars.length && Number(bars[n]!.time) < first) n += 1
+        return n
+      }
+      const prevReplay = replay.getBars()
+      const prevChart = chartBars
+      const cursorIndex = replay.getState().index
+      const decoupled = isDecoupledReplay()
 
-      const range =
-        req.direction === 'before'
-          ? chunkRangeBeforeLoaded(req.loadedFirstSec, full.startSec)
-          : chunkRangeAfterLoaded(req.loadedLastSec, full.endSec)
-      if (!range) return false
+      source1mBars = next1m
+      chartBars = buildBarsForIntervalPick(chartPick)
+      const nextReplay = decoupled ? buildReplayStepBars(source1mBars, replayPick) : chartBars
+      const replayShift = addedBefore(nextReplay, prevReplay)
 
-      const key = `${req.direction}:${range.startSec}:${range.endSec}`
-      if (sessionLazyFetchKey === key) return false
+      // Same candles, longer series: stops and targets keep being checked from the same place.
+      replay.extendBars(nextReplay, replayShift)
+      if (replayStepWanted != null) replayStepWanted += replayShift
+      sessionReplayStartIndex = sessionStartReplayIndex(nextReplay, activeSession.startDate)
+      replay.setLoopStartIndex(sessionReplayStartIndex)
+      state.tvChart?.extendSessionBars(tvBarsForChart(chartBars), addedBefore(chartBars, prevChart))
+      chartBarCount = nextReplay.length
+      syncReplayTransportUi(replay.getState().index)
 
-      sessionBarExtendBusy = true
-      sessionLazyFetchKey = key
-      try {
-        const chunk = await fetchSessionBarChunk(
-          currentChartSymbol,
-          range.startSec,
-          range.endSec,
-          sessionStartSec,
-        )
-        if (!chunk?.bars.length || state.disposed) return false
-
-        const merged = filterSessionChartBars(chunk.bars, activeSession)
-        if (!merged.length) return false
-
-        if (req.direction === 'before') {
-          const added = replay.prependBars(merged)
-          if (added <= 0) return false
-          state.tvChart?.prependSessionBars(merged)
-          sessionReplayStartIndex += added
-        } else {
-          const added = replay.appendBars(merged)
-          if (added <= 0) return false
-          state.tvChart?.appendSessionBars(merged)
-        }
-        chartBars = replay.getBars()
-        if (inferTimeframeFromBars(chartBars) === '1m') {
-          source1mBars = chartBars.slice()
-        }
-        return true
-      } catch (err) {
-        console.warn('[SessionBars] lazy fetch', err)
-        return false
-      } finally {
-        sessionBarExtendBusy = false
+      // The last candle of a 5m+ series can be cut short by the edge of the download.
+      const cursorWas = prevReplay[cursorIndex - 1]
+      const cursorNow = nextReplay[cursorIndex - 1 + replayShift]
+      if (
+        cursorWas &&
+        cursorNow &&
+        (cursorWas.close !== cursorNow.close || cursorWas.high !== cursorNow.high || cursorWas.low !== cursorNow.low)
+      ) {
+        nextReplayTickStepPreserve = true
+        nextReplayTickChartViewSnap = state.tvChart?.captureLockedViewport() ?? null
+        onReplayTick(replay.slice(), replay.getState().index)
       }
     }
 
-    async function maybeExtendSessionBars(replayIndex: number) {
-      if (!sessionBarsWindowed || !state.replay?.getState().playing) return
-      if (sessionBarExtendBusy) return
-      const pick = resolveIntervalPick(chartTimeframe)
-      if (pick && intervalPickNeedsSubMinuteTicks(pick)) return
-
-      const bars = replay.getBars()
-      if (!bars.length) return
-      if (replayIndex < bars.length - SESSION_LAZY_LOAD_MARGIN_BARS) return
-
-      const loadedFirstSec = bars[0]!.time
-      const loadedLastSec = bars[bars.length - 1]!.time
+    async function fetchMoreBars(direction: 'before' | 'after', wantSec: number): Promise<boolean> {
+      const epoch = sessionBarsEpoch
       const full = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
-      if (full.endSec == null || loadedLastSec >= full.endSec - 60) return
+      if (full.startSec == null || full.endSec == null) return false
+      const range =
+        direction === 'before'
+          ? chunkRangeBeforeLoaded(Number(source1mBars[0]!.time), full.startSec, wantSec)
+          : chunkRangeAfterLoaded(Number(source1mBars[source1mBars.length - 1]!.time), full.endSec, wantSec)
+      if (!range) return false
+      const reachesStart = direction === 'before' && range.startSec <= full.startSec
+      const fromSec = reachesStart ? Math.max(0, full.startSec - SESSION_FETCH_PRE_ROLL_SEC) : range.startSec
 
-      await lazyFetchSessionBars({
-        direction: 'after',
-        periodParams: {
-          from: loadedLastSec,
-          to: full.endSec,
-          countBack: 500,
-          firstDataRequest: false,
-        },
-        loadedFirstSec,
-        loadedLastSec,
+      let chunk = await fetchSessionBarChunk(
+        currentChartSymbol,
+        fromSec,
+        range.endSec,
+        reachesStart ? full.startSec : undefined,
+      ).catch((err) => {
+        console.warn('[SessionBars] could not load more candles', err)
+        return null
       })
+      // A session can run past today, where there are no candles yet. A failed download looks the
+      // same, so ask again from a stretch that is known to have candles: an answer settles it.
+      const nearToday = direction === 'after' && range.startSec > Date.now() / 1000 - 3 * 86_400
+      if (nearToday && !chunk?.bars.length) {
+        const lastSec = Number(source1mBars[source1mBars.length - 1]!.time)
+        chunk = await fetchSessionBarChunk(currentChartSymbol, lastSec - 3600, range.endSec).catch(() => null)
+      }
+      if (state.disposed || epoch !== sessionBarsEpoch || !canLoadMoreBars(direction)) return false
+      if (!chunk?.bars.length) {
+        // A session that ends on a weekend has nothing left once Friday's last candle is loaded.
+        const from = new Date(range.startSec * 1000)
+        const fridayClose = from.getUTCDay() === 5 && from.getUTCHours() >= 20
+        if (direction === 'after' && fridayClose && range.endSec >= full.endSec && range.endSec - range.startSec < 52 * 3600) {
+          aheadComplete = true
+          syncReplayTransportUi(replay.getState().index)
+        }
+        return false
+      }
+
+      const bars = filterSessionChartBars(chunk.bars, activeSession)
+      const merged =
+        direction === 'before' ? mergeBarsByTime(bars, source1mBars) : mergeBarsByTime(source1mBars, bars)
+      if (reachesStart) behindComplete = true
+      if (merged.length <= source1mBars.length) {
+        if (direction === 'after' && (nearToday || range.endSec >= full.endSec)) {
+          aheadComplete = true
+          syncReplayTransportUi(replay.getState().index)
+        }
+        return false
+      }
+      applyLongerSource(merged)
+      return true
+    }
+
+    /** One download at a time; resolves true when candles were added on that side. */
+    function loadMoreBars(direction: 'before' | 'after', wantSec?: number): Promise<boolean> {
+      const running = moreBarsTask
+      if (running) {
+        return running.then(() => (canLoadMoreBars(direction) ? loadMoreBars(direction, wantSec) : true))
+      }
+      // Coarse candles use up days quickly, so they fetch a longer stretch at once.
+      const stepSec = resolveIntervalPick(chartTimeframe)?.stepSec ?? 60
+      const span =
+        wantSec ??
+        Math.min(
+          SESSION_WINDOW_CHUNK_SEC * 4,
+          Math.max(SESSION_WINDOW_CHUNK_SEC, stepSec * SESSION_LAZY_LOAD_MARGIN_BARS),
+        )
+      const task: Promise<boolean> = fetchMoreBars(direction, span).finally(() => {
+        if (moreBarsTask === task) moreBarsTask = null
+      })
+      moreBarsTask = task
+      return task
+    }
+
+    /** Load everything between the loaded candles and `timeSec`, so a jump lands where it was asked to. */
+    async function ensureBarsCover(timeSec: number) {
+      const missing = (): 'before' | 'after' | null => {
+        if (source1mBars.length < 2) return null
+        if (timeSec < Number(source1mBars[0]!.time)) return canLoadMoreBars('before') ? 'before' : null
+        if (timeSec > Number(source1mBars[source1mBars.length - 1]!.time)) {
+          return canLoadMoreBars('after') ? 'after' : null
+        }
+        return null
+      }
+      let side = missing()
+      if (!side) return
+      const notice = window.setTimeout(() => showReplayNotice('Loading candles…'), 400)
+      let ok = true
+      try {
+        while (side && ok && !state.disposed) {
+          ok = await loadMoreBars(side, SESSION_WINDOW_CHUNK_SEC * 4)
+          side = missing()
+        }
+      } finally {
+        window.clearTimeout(notice)
+        hideReplayNotice()
+      }
+      if (!ok && side && !state.disposed) showMoreBarsFailed()
+    }
+
+    function showMoreBarsFailed() {
+      if (!canLoadMoreBars('after') && !canLoadMoreBars('before')) return
+      showReplayToast('No more candles could be loaded. Try again in a moment.')
+    }
+
+    /** Keep some candles ready ahead of the cursor, whether it is playing or stepped by hand. */
+    function maybeExtendSessionBars(replayIndex: number) {
+      if (moreBarsTask || Date.now() < aheadRetryAt) return
+      if (replayIndex < replay.getBars().length - SESSION_LAZY_LOAD_MARGIN_BARS) return
+      if (!canLoadMoreBars('after')) return
+      void loadMoreBars('after').then((ok) => {
+        if (!ok) aheadRetryAt = Date.now() + 30_000
+      })
+    }
+
+    /** TradingView asks for older candles when the trader pans back; the replay itself loads newer ones. */
+    async function lazyFetchSessionBars(req: LazyFetchBarsRequest): Promise<boolean> {
+      if (req.direction !== 'before' || !canLoadMoreBars('before')) return false
+      return loadMoreBars('before')
+    }
+
+    replay.setEndLoader(() => {
+      if (!canLoadMoreBars('after')) return null
+      return loadMoreBars('after').then((ok) => {
+        if (!ok && !state.disposed) showMoreBarsFailed()
+        return ok
+      })
+    })
+    state.canLoadAhead = () => canLoadMoreBars('after')
+
+    const sessionEndDialog = mountSessionEndDialog(rwRoot, {
+      read: () => {
+        const { endSec } = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+        const b = lastBar(replay.slice())
+        const account = replayAccount.summary(b?.close ?? 0, b ? bidAskFromBar(b) : undefined)
+        return {
+          latestOnly: endSec != null && endSec > Date.now() / 1000,
+          endLabel: new Date((endSec ?? 0) * 1000).toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          }),
+          result: account.realizedPnL + account.unrealizedPnL,
+          closedTrades: account.closedTrades.length,
+          wins: account.closedTrades.filter((trade) => trade.pnl > 0).length,
+          openTrades: account.positions.length,
+          openResult: account.unrealizedPnL,
+          note:
+            activeSession.sessionType !== 'prop'
+              ? null
+              : propState.status === 'active'
+                ? 'The challenge did not reach its profit goal.'
+                : `The challenge is ${propState.status}.`,
+        }
+      },
+      formatMoney,
+      onCloseOpenTrades: () => {
+        for (const pos of replayAccount.getPositions()) closeByHand(pos.id, pos.qty)
+      },
+      onSeeTrades: () => {
+        flushPersistReplay()
+        opts?.onSeeTrades?.()
+      },
+      onNewSession: () => opts?.onNewSession?.(),
+    })
+    let sessionEndTimer: number | null = null
+    cleanupFns.push(() => {
+      if (sessionEndTimer != null) window.clearTimeout(sessionEndTimer)
+      sessionEndDialog.dispose()
+    })
+    /** Set while there are candles left to replay, so a finished session does not greet the trader with it. */
+    let sessionEndArmed = false
+    state.checkSessionEnd = () => {
+      const left = replay.getBars().length - replay.getState().index
+      if (!sessionEndReached()) {
+        // Stepping back a few candles and forward again should not ask twice.
+        if (state.replay && left > 0 && (!sessionEndShown || left >= 20)) sessionEndArmed = true
+        return
+      }
+      if (!sessionEndArmed) return
+      sessionEndArmed = false
+      // A moment to see the last candle before anything covers it.
+      sessionEndTimer = window.setTimeout(() => {
+        if (state.disposed || !sessionEndReached()) {
+          sessionEndArmed = true
+          return
+        }
+        replay.pause()
+        syncPlayBtnPaused()
+        sessionEndShown = true
+        sessionEndDialog.show()
+      }, 700)
     }
 
     sessionLazyFetchRef.fn = lazyFetchSessionBars
@@ -6170,7 +6580,7 @@ export function mountChartWorkspace(
       const pos = replayAccount.getPositions().find((p) => p.id === id)
       if (!pos) return false
       const currentPrice = currentMarkForPosition(pos)
-      const next = Math.round(price * 1000) / 1000
+      const next = roundSessionPrice(price)
       if (!isValidReplayExitPrice(pos.direction, kind, next, currentPrice)) {
         showReplayToast(invalidExitPriceMessage(pos.direction, kind), 'error')
         return false
@@ -6195,7 +6605,7 @@ export function mountChartWorkspace(
     ): boolean {
       const order = replayAccount.getPendingOrders().find((item) => item.id === id)
       if (!order) return false
-      const next = Math.round(price * 1000) / 1000
+      const next = roundSessionPrice(price)
       if (!isValidReplayExitPrice(order.direction, kind, next, order.triggerPrice)) {
         showReplayToast(
           kind === 'take_profit'
@@ -6317,7 +6727,13 @@ export function mountChartWorkspace(
           if (!layout) return null
           return state.tvChart?.lineXAtBarTimeSec(timeSec, layout.plotOffsetX) ?? null
         },
-        subscribeScaleChange: (cb) => state.tvChart?.subscribeTimeScaleChange(cb) ?? (() => {}),
+        subscribeScaleChange: (cb) => {
+          const unsubscribe = [
+            state.tvChart?.subscribeTimeScaleChange(cb),
+            state.tvChart?.subscribePriceFitChange(cb),
+          ]
+          return () => unsubscribe.forEach((fn) => fn?.())
+        },
       })
       cleanupFns.push(() => {
         positionOverlay?.dispose()
@@ -6422,6 +6838,8 @@ export function mountChartWorkspace(
           emptyDateRange,
         })
         chartTimeframe = series.timeframe
+        replayTimeframe = chartTimeframe
+        replayStepSourceBars = []
         intervalPill.textContent = chartTimeframe
         if (replayDockTf) replayDockTf.textContent = chartTimeframe
         state.tvChart?.setSymbol(s)
@@ -6429,6 +6847,7 @@ export function mountChartWorkspace(
         state.tvChart?.setDataSourceLabel(series.dataSource)
 
         source1mBars = chartBars.slice()
+        resetSessionBarWindow(Boolean(series.windowed))
         canResample = inferTimeframeFromBars(source1mBars) === '1m'
         resetTickChartSource()
         await preloadLocalSecondBarsForPick(resolveIntervalPick(chartTimeframe))
@@ -6483,6 +6902,23 @@ export function mountChartWorkspace(
       }
     }
 
+    let symbolRevertTimer: number | null = null
+    symbolSwitchBlocked = (symbol) => {
+      if (symbol === currentChartSymbol.trim().toUpperCase()) return false
+      if (!replayAccount.getPositions().length && !replayAccount.getPendingOrders().length) return false
+      // TradingView's own search has already changed the chart by the time it tells us. Changing
+      // it back from inside that callback would call us again before the first change is done.
+      if (symbolRevertTimer != null) return true
+      symbolRevertTimer = window.setTimeout(() => {
+        symbolRevertTimer = null
+        if (!state.disposed) state.tvChart?.setSymbol(currentChartSymbol)
+      }, 0)
+      showReplayToast(
+        `Close your open trades and pending orders on ${formatDisplaySymbol(currentChartSymbol)} before changing the market.`,
+        'error',
+      )
+      return true
+    }
     switchChartSymbolImpl = (symbol) => {
       void applySymbolChange(symbol)
     }
@@ -7673,9 +8109,20 @@ export function mountChartWorkspace(
     /** How long clicking has to stop before a step is issued, so a burst becomes one seek. */
     const REPLAY_STEP_QUIET_MS = 140
 
-    let replayStepWanted: number | null = null
     let replayStepAskedAt = 0
     let replayStepRunning = false
+
+    async function seekReplayToSessionEdge(edge: 'start' | 'end') {
+      replay.pause()
+      syncPlayBtnPaused()
+      const full = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+      const edgeSec = edge === 'start' ? full.startSec : full.endSec
+      if (edgeSec != null) await ensureBarsCover(edgeSec)
+      if (state.disposed) return
+      await seekReplayToIndex(
+        edge === 'start' ? replay.getState().loopStartIndex : replay.getBars().length,
+      )
+    }
 
     function stepReplayBy(delta: number) {
       const base = replayStepWanted ?? replay.getState().index
@@ -7696,7 +8143,17 @@ export function mountChartWorkspace(
             await new Promise((r) => setTimeout(r, quiet))
             continue
           }
-          const target = replayStepWanted
+          if (replayStepWanted > replay.getBars().length && canLoadMoreBars('after')) {
+            // Stop at the edge if the download fails, instead of trying again for every click.
+            if (!(await loadMoreBars('after'))) {
+              showMoreBarsFailed()
+              replayStepWanted = Math.min(replayStepWanted, replay.getBars().length)
+            }
+            if (state.disposed) return
+            continue
+          }
+          const target = Math.min(replayStepWanted, replay.getBars().length)
+          replayStepWanted = target
           const from = replay.getState().index
           if (target === from) {
             replayStepWanted = null
@@ -8558,6 +9015,17 @@ export function mountChartWorkspace(
             ? replayCutIndexFromScissorsPick(lastSnappedSliceIndex)
             : lastSnappedSliceIndex + 1
       const savedViewport = apply ? captureLockedChartViewport() : null
+      if (apply) {
+        // Cover the chart before the faded area goes, so the later candles never flash back.
+        const wash = selectBarOverlay?.querySelector<HTMLElement>('[data-rw-select-bar-blur]')
+        const frame = chartTv?.querySelector('iframe')
+        if (wash && frame && wash.offsetWidth) {
+          state.tvChart?.beginCutTransition({
+            left: wash.getBoundingClientRect().left - frame.getBoundingClientRect().left,
+            color: getComputedStyle(wash).backgroundColor,
+          })
+        }
+      }
       selectBarChartActive = false
       setSelectBarScissorsCursor(false)
       clearScissorsPickCache()
@@ -8652,7 +9120,7 @@ export function mountChartWorkspace(
               await state.tvChart.restoreVisibleRange(lockedTvViewport)
             }
           }
-        })()
+        })().finally(() => state.tvChart?.endCutTransition())
       } else {
         const slice = replay.slice()
         onReplayTick(slice, replay.getState().index)
@@ -8893,8 +9361,9 @@ export function mountChartWorkspace(
     }
 
     function clampCalViewToData() {
-      const t0 = chartBars[0]!.time
-      const t1 = chartBars[chartBars.length - 1]!.time
+      const full = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+      const t0 = canLoadMoreBars('before') ? full.startSec! : chartBars[0]!.time
+      const t1 = canLoadMoreBars('after') ? full.endSec! : chartBars[chartBars.length - 1]!.time
       const minD = new Date(Number(t0) * 1000)
       const maxD = new Date(Number(t1) * 1000)
       const minYm = minD.getFullYear() * 12 + minD.getMonth()
@@ -8967,6 +9436,8 @@ export function mountChartWorkspace(
       const hh = Number.isFinite(thm[0]) ? thm[0]! : 0
       const mm = Number.isFinite(thm[1]) ? thm[1]! : 0
       dateDialog.close()
+      await ensureBarsCover(localDatetimeToSec(p.y, p.m0, p.d, hh, mm))
+      if (state.disposed) return
       const pickIndex = resolveReplayPickIndex(p.y, p.m0, p.d, hh, mm)
       await seekReplayToIndex(pickIndex, 'Jumping to selected date…')
     }
@@ -8995,7 +9466,10 @@ export function mountChartWorkspace(
 
     const onDateFirstPanel = async () => {
       dateDialog?.close()
-      await seekReplayToIndex(1, 'Jumping to first bar…')
+      const { startSec } = sessionDateRangeSec(activeSession.startDate, activeSession.endDate)
+      if (startSec != null) await ensureBarsCover(startSec)
+      if (state.disposed) return
+      await seekReplayToIndex(replay.getState().loopStartIndex, 'Jumping to first bar…')
     }
 
     btnDatePanelClose?.addEventListener('click', onDatePanelClose)
@@ -9557,10 +10031,13 @@ export function mountChartWorkspace(
     }
 
     async function seekGoTo(target: ReplayGoToTarget) {
-      const bars = replay.getBars()
       const cursorSec = goToCursorSec()
       if (cursorSec == null) return
-      const index = resolveGoToBarIndex(bars, cursorSec, target)
+      replay.pause()
+      syncPlayBtnPaused()
+      await ensureBarsCover(targetSecForGoTo(cursorSec, target))
+      if (state.disposed) return
+      const index = resolveGoToBarIndex(replay.getBars(), cursorSec, target)
       await seekReplayToIndex(index, 'Jumping…')
     }
 
@@ -9680,6 +10157,7 @@ export function mountChartWorkspace(
           window.alert('No bars in the session date range.')
           return
         }
+        resetSessionBarWindow(Boolean(series.windowed))
 
         canResample = inferTimeframeFromBars(source1mBars) === '1m'
         resetTickChartSource()
@@ -9788,7 +10266,19 @@ export function mountChartWorkspace(
 
     /** Returns false at the last candle, where Play stays inactive instead of rewinding. */
     function beginReplayPlayback(): boolean {
-      if (replay.getState().index >= replay.getBars().length) return false
+      if (replay.getState().index >= replay.getBars().length) {
+        if (!canLoadMoreBars('after')) return false
+        void loadMoreBars('after').then((ok) => {
+          if (state.disposed) return
+          if (replay.getState().index < replay.getBars().length) {
+            beginReplayPlayback()
+            return
+          }
+          syncPlayBtnPaused()
+          if (!ok) showMoreBarsFailed()
+        })
+        return true
+      }
       const startPlayback = () => {
         if (!selectBarChartActive) {
           // Lock the margin and zoom wherever the chart is. Playback then scrolls one candle
@@ -9881,13 +10371,13 @@ export function mountChartWorkspace(
           flashReplayTico(btn as HTMLElement)
         }
         if (act === 'start') {
-          seekReplayToIndex(replay.getState().loopStartIndex)
+          void seekReplayToSessionEdge('start')
         } else if (act === 'back') {
           void stepReplayBy(-1)
         } else if (act === 'fwd' || act === 'step') {
           void stepReplayBy(1)
         } else if (act === 'end') {
-          seekReplayToIndex(isDecoupledReplay() ? replay.getBars().length : chartBars.length)
+          void seekReplayToSessionEdge('end')
         }
       }
       btn.addEventListener('click', fn)
@@ -9925,20 +10415,7 @@ export function mountChartWorkspace(
           instrument,
         })
         if (!placed) {
-          const required =
-            draft.direction === 'long'
-              ? longOrderCost(
-                  draft.qty,
-                  draft.triggerPrice,
-                  instrument.contractSize,
-                  instrument.marginRate,
-                )
-              : shortOrderMargin(
-                  draft.qty,
-                  draft.triggerPrice,
-                  instrument.contractSize,
-                  instrument.marginRate,
-                )
+          const required = orderMarginUsd(draft.qty, draft.triggerPrice, instrument)
           showReplayToast(`Insufficient buying power. Need ${formatMoney(required)}.`, 'error')
           return false
         }
@@ -9982,6 +10459,7 @@ export function mountChartWorkspace(
     }
 
     const onReplayKeydown = (e: KeyboardEvent) => {
+      if (sessionEndDialog.isOpen()) return
       if (state.disposed) return
       if (selectBarChartActive) {
         if (e.code === 'Escape') {
@@ -10038,77 +10516,148 @@ export function mountChartWorkspace(
     window.addEventListener('keydown', onReplayKeydown, true)
     cleanupFns.push(() => window.removeEventListener('keydown', onReplayKeydown, true))
 
-    const onBuy = () => {
-      if (orderTypeSelect?.value === 'limit' || orderTypeSelect?.value === 'stop') {
-        beginPendingOrderDialog('long')
-        return
+    /** One way to trade, whether the button was in the panel or in the bar under the chart. */
+    const placeOrder = (direction: 'long' | 'short') => {
+      const fail = (message: string) => {
+        if (tradePanel?.isShown()) tradePanel.error(message)
+        else showOrderTicketError(message)
       }
+      if (!tradePanel) return
       if (!propTradingAllowed) {
-        showOrderTicketError('Prop challenge is no longer active — reset the account in Journal to start over.')
+        fail('Prop challenge is no longer active — reset the account in Journal to start over.')
         return
       }
       const b = lastBar(replay.slice())
       if (!b) {
-        showOrderTicketError('No replay bar to trade — open Replay and select a starting bar first.')
+        fail('No replay bar to trade — open Replay and select a starting bar first.')
         return
       }
-      const fill = entryFillPrice(b)
-      const qty = readOrderQty()
+      const ticket = tradePanel.readTicket(direction)
+      if ('error' in ticket) {
+        fail(ticket.error)
+        return
+      }
       const instrument = replayInstrumentSizing(currentChartSymbol)
-      if (qtyInput && !qtyInput.value.trim()) qtyInput.value = String(qty)
-      const cost = longOrderCost(qty, fill, instrument.contractSize, instrument.marginRate)
-      const { cash } = replayAccount.summary(fill)
-      const opened = replayAccount.openLong(qty, fill, Number(b.time), { instrument })
-      if (!opened) {
-        showOrderTicketError(
-          `Insufficient cash for long order. Need ${formatMoney(cost)} (${qty} × ${formatSessionPrice(fill)}), available ${formatMoney(cash)}.`,
-        )
+      const entry = ticket.type === 'market' ? entryFillPrice(b) : roundSessionPrice(ticket.entry)
+      const stopLoss = ticket.stopLoss == null ? null : roundSessionPrice(ticket.stopLoss)
+      const takeProfit = ticket.takeProfit == null ? null : roundSessionPrice(ticket.takeProfit)
+      if (stopLoss === entry || takeProfit === entry) {
+        fail('The stop loss or take profit is too close to the entry price.')
         return
       }
-      applyCurrentScalperProtection(opened)
+      if (ticket.type === 'market') {
+        const open = direction === 'long' ? replayAccount.openLong : replayAccount.openShort
+        const opened = open(ticket.qty, entry, Number(b.time), { instrument, stopLoss, takeProfit })
+        if (!opened) {
+          fail(`Not enough free balance. This trade needs ${formatMoney(orderMarginUsd(ticket.qty, entry, instrument))}.`)
+          return
+        }
+        applyCurrentScalperProtection(opened)
+        showMarketFillToast(direction, ticket.qty, entry, currentChartSymbol)
+      } else {
+        const placed = replayAccount.placePendingOrder({
+          direction,
+          kind: ticket.type,
+          qty: ticket.qty,
+          triggerPrice: entry,
+          currentPrice: b.close,
+          createdTime: Number(b.time),
+          stopLoss,
+          takeProfit,
+          instrument,
+        })
+        if (!placed) {
+          fail(`Not enough free balance. This order needs ${formatMoney(orderMarginUsd(ticket.qty, entry, instrument))}.`)
+          return
+        }
+        showReplayToast(
+          `${direction === 'long' ? 'Buy' : 'Sell'} ${ticket.type === 'limit' ? 'Limit' : 'Stop'} added @ ${formatSessionPrice(entry)}`,
+        )
+      }
+      tradePanel.orderPlaced()
       schedulePersistReplay()
       syncTradingUi(b)
-      showMarketFillToast('long', qty, fill, currentChartSymbol)
       // Re-layout after TV price scale settles so the entry line locks to the candle.
       requestAnimationFrame(() => {
         if (!state.disposed) syncPositionOverlay(true)
       })
     }
-    const onSell = () => {
-      if (orderTypeSelect?.value === 'limit' || orderTypeSelect?.value === 'stop') {
-        beginPendingOrderDialog('short')
-        return
+    const onBuy = () => placeOrder('long')
+    const onSell = () => placeOrder('short')
+
+    let previewEl: HTMLElement | null = null
+    let previewTimer: number | null = null
+    const paintOrderPreview = (direction: 'long' | 'short' | null) => {
+      previewEl?.remove()
+      previewEl = null
+      if (previewTimer != null) window.clearTimeout(previewTimer)
+      // The price scale can move while the lines show (a new candle, a zoom, older history).
+      previewTimer = direction ? window.setTimeout(() => paintOrderPreview(direction), 200) : null
+      const tv = state.tvChart
+      const ticket = direction && propTradingAllowed ? tradePanel?.readTicket(direction) : null
+      const layout = tv?.getPlotLayout(chartHost)
+      if (!tv || !ticket || 'error' in ticket || !layout) return
+      const box = document.createElement('div')
+      box.className = 'rw-tp-preview'
+      box.style.cssText = `left:${layout.plotOffsetX}px;right:${Math.max(48, layout.right)}px;top:0;bottom:0`
+      const lines: Array<[string, number | null, string]> = [
+        ['Entry', ticket.entry, '#565c67'],
+        ['Stop loss', ticket.stopLoss, '#c22f47'],
+        ['Take profit', ticket.takeProfit, '#0b7a4b'],
+      ]
+      for (const [label, price, color] of lines) {
+        const y = price == null ? null : tv.priceToHostY(price, chartHost)
+        if (price == null || y == null || y < layout.top || y > chartHost.clientHeight - layout.bottom) continue
+        const line = document.createElement('i')
+        line.dataset.label = `${label} ${formatSessionPrice(price)}`
+        line.style.cssText = `top:${y}px;--c:${color}`
+        box.append(line)
       }
-      if (!propTradingAllowed) {
-        showOrderTicketError('Prop challenge is no longer active — reset the account in Journal to start over.')
-        return
-      }
-      const b = lastBar(replay.slice())
-      if (!b) {
-        showOrderTicketError('No replay bar to trade — open Replay and select a starting bar first.')
-        return
-      }
-      const fill = entryFillPrice(b)
-      const qty = readOrderQty()
-      const instrument = replayInstrumentSizing(currentChartSymbol)
-      if (qtyInput && !qtyInput.value.trim()) qtyInput.value = String(qty)
-      const margin = shortOrderMargin(qty, fill, instrument.contractSize, instrument.marginRate)
-      const { cash } = replayAccount.summary(fill)
-      const opened = replayAccount.openShort(qty, fill, Number(b.time), { instrument })
-      if (!opened) {
-        showOrderTicketError(
-          `Insufficient margin for short order. Need ${formatMoney(margin)} (5% of ${qty} × ${formatSessionPrice(fill)}), available ${formatMoney(cash)}.`,
-        )
-        return
-      }
-      applyCurrentScalperProtection(opened)
-      schedulePersistReplay()
-      syncTradingUi(b)
-      showMarketFillToast('short', qty, fill, currentChartSymbol)
-      requestAnimationFrame(() => {
-        if (!state.disposed) syncPositionOverlay(true)
-      })
+      chartHost.append(box)
+      previewEl = box
     }
+    cleanupFns.push(() => paintOrderPreview(null))
+
+    /** Average range of the last 14 quarter hours: a fair first guess for a stop loss distance. */
+    const recentCandleSize = (): number => {
+      const bars = replay.getBars()
+      const groups = new Map<number, { high: number; low: number }>()
+      for (let i = Math.min(replay.getState().index, bars.length) - 1; i >= 0; i--) {
+        const bar = bars[i]!
+        const key = Math.floor(Number(bar.time) / 900)
+        const group = groups.get(key)
+        if (group) {
+          group.high = Math.max(group.high, bar.high)
+          group.low = Math.min(group.low, bar.low)
+        } else {
+          if (groups.size === 14) break
+          groups.set(key, { high: bar.high, low: bar.low })
+        }
+      }
+      let total = 0
+      for (const group of groups.values()) total += group.high - group.low
+      return groups.size ? total / groups.size : 0
+    }
+
+    deskHooks.getMarket = () => {
+      const b = lastBar(replay.slice())
+      if (!b) return null
+      const { equity, cash } = replayAccount.summary(b.close, bidAskFromBar(b))
+      return {
+        symbol: currentChartSymbol,
+        price: entryFillPrice(b),
+        sizing: replayInstrumentSizing(currentChartSymbol),
+        equity,
+        cash,
+        get candleSize() {
+          return recentCandleSize()
+        },
+      }
+    }
+    deskHooks.onOrder = placeOrder
+    deskHooks.onPreview = paintOrderPreview
+    deskHooks.onMoreOptions = () => beginPendingOrderDialog('long')
+    tradePanel?.sync()
     ticketBuy.addEventListener('click', onBuy)
     ticketSell.addEventListener('click', onSell)
     cleanupFns.push(() => ticketBuy.removeEventListener('click', onBuy))

@@ -1,5 +1,4 @@
 import type { Bar } from '../types'
-import { mergeBarsByTime } from '../data/sessionBarWindow'
 
 export type ReplayState = {
   playing: boolean
@@ -60,6 +59,8 @@ export class ReplayController {
   /** Wall-clock target for the next advance — keeps cadence independent of paint cost. */
   private nextTickAt = 0
   private onTick: (slice: Bar[], index: number) => void
+  /** Loads the candles after the last one held; null when the series is complete. */
+  private loadPastEnd: (() => Promise<boolean> | null) | null = null
 
   constructor(bars: Bar[], onTick: (slice: Bar[], index: number) => void) {
     this.bars = bars
@@ -220,6 +221,21 @@ export class ReplayController {
     this.nextTickAt += this.msPerBar()
 
     if (this.state.index >= this.bars.length) {
+      // Playback caught up with the loaded candles: wait for the next ones, then carry on.
+      const loading = this.loadPastEnd?.()
+      if (loading) {
+        void loading.then(() => {
+          if (!this.isLive(gen)) return
+          if (this.state.index < this.bars.length) {
+            this.nextTickAt = Date.now() + this.msPerBar()
+            this.scheduleNextTick(gen)
+            return
+          }
+          this.state.playing = false
+          this.emit()
+        })
+        return
+      }
       if (this.state.loop) {
         this.state.index = this.state.loopStartIndex
         if (!this.isLive(gen)) return
@@ -254,30 +270,17 @@ export class ReplayController {
     this.emit()
   }
 
-  /** Merge earlier bars; shifts replay index so the cursor stays on the same candle. */
-  prependBars(prefix: Bar[]): number {
-    if (!prefix.length) return 0
-    const before = this.bars.length
-    const merged = mergeBarsByTime(prefix, this.bars)
-    const added = merged.length - before
-    if (added <= 0) return 0
-    this.bars = merged
-    this.state.index += added
-    this.state.loopStartIndex += added
-    this.emit()
-    return added
+  setEndLoader(load: (() => Promise<boolean> | null) | null) {
+    this.loadPastEnd = load
   }
 
-  /** Merge later bars; extends replay toward session end B. */
-  appendBars(suffix: Bar[]): number {
-    if (!suffix.length) return 0
-    const before = this.bars.length
-    const merged = mergeBarsByTime(this.bars, suffix)
-    const added = merged.length - before
-    if (added <= 0) return 0
-    this.bars = merged
-    this.emit()
-    return added
+  /**
+   * Swap in a longer version of the same series, with `addedBefore` new candles at the front.
+   * The cursor stays on its candle, playback keeps running and nothing is repainted.
+   */
+  extendBars(bars: Bar[], addedBefore: number) {
+    this.bars = bars
+    this.state.index = Math.max(1, Math.min(bars.length, this.state.index + addedBefore))
   }
 
   dispose() {

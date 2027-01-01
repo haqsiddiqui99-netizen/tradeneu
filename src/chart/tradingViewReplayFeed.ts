@@ -1,6 +1,4 @@
 import type { Bar } from '../types'
-import type { UTCTimestamp } from 'lightweight-charts'
-import { mergeBarsByTime } from '../data/sessionBarWindow'
 import {
   filterTvBarsStrictlyInPeriod,
   tvNextTimeForEmptyRequest,
@@ -182,44 +180,19 @@ export class TvReplayFeedController {
     this.notify()
   }
 
-  private sessionBarsAsBars(): Bar[] {
-    return this.state.allBars.map((b) => ({
-      time: Math.floor(b.time / 1000) as UTCTimestamp,
-      open: b.open,
-      high: b.high,
-      low: b.low,
-      close: b.close,
-      volume: b.volume ?? 0,
-    }))
-  }
-
-  /** Merge earlier bars; shifts historical anchor and replay reveal cursor. */
-  prependBars(prefix: Bar[]): number {
-    if (!prefix.length) return 0
-    const beforeLen = this.state.allBars.length
-    const merged = mergeBarsByTime(prefix, this.sessionBarsAsBars())
-    const added = merged.length - beforeLen
-    if (added <= 0) return 0
-    this.state.allBars = merged.map(barToTv)
-    this.historicalAnchorIndex += added
-    if (this.tvFullSeriesMaskMode) {
-      this.state.revealedCount += added
-      if (this.state.pickSplitIndex != null) this.state.pickSplitIndex += added
-    }
+  /** Swap in a longer version of the same series; what is revealed stays exactly as it was. */
+  extendSeries(bars: Bar[], addedBefore: number) {
+    const { allBars, revealedCount, pickSplitIndex } = this.state
+    const next = bars.map(barToTv)
+    // The candle at the cursor may still be forming; its finished version must not show early.
+    const cursorBar = allBars[revealedCount - 1]
+    const at = revealedCount - 1 + addedBefore
+    if (cursorBar && next[at]?.time === cursorBar.time) next[at] = cursorBar
+    this.state.allBars = next
+    this.state.revealedCount = Math.min(next.length, revealedCount + addedBefore)
+    if (pickSplitIndex != null) this.state.pickSplitIndex = pickSplitIndex + addedBefore
+    this.historicalAnchorIndex += addedBefore
     this.notify()
-    return added
-  }
-
-  /** Merge later bars toward session end B. */
-  appendBars(suffix: Bar[]): number {
-    if (!suffix.length) return 0
-    const beforeLen = this.state.allBars.length
-    const merged = mergeBarsByTime(this.sessionBarsAsBars(), suffix)
-    const added = merged.length - beforeLen
-    if (added <= 0) return 0
-    this.state.allBars = merged.map(barToTv)
-    this.notify()
-    return added
   }
 
   /** Update OHLC for an existing session bar without resetting reveal count. */

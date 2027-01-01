@@ -488,7 +488,7 @@ export function mountChartDrawingUi(opts: {
         measureLabel = {
           x: Math.min(draft.x1, x) + 8,
           y: Math.min(draft.y1, y) + 24,
-          text: `Δ ${dp >= 0 ? '+' : ''}${dp.toFixed(3)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDelta} bars`,
+          text: `Δ ${dp >= 0 ? '+' : ''}${dp.toFixed(Math.abs(p0) < 10 ? 5 : 3)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barDelta} bars`,
         }
       }
       finishOrStayAfterShape()

@@ -4,6 +4,9 @@ import { LineStyle } from 'lightweight-charts'
 import type { OpenPosition, PendingOrder } from '../replay/replayPositions'
 import { positionMarkPrice, positionPoints, positionUnrealized } from '../replay/replayPositions'
 
+/** Currency pairs around 1 move in the fifth decimal; gold, yen and indices in the third. */
+const priceLabel = (price: number) => price.toFixed(Math.abs(price) < 10 ? 5 : 3)
+
 type LineBundle = {
   entry: IPriceLine
   tp: IPriceLine | null
@@ -192,7 +195,7 @@ export function mountChartPositionOverlay(opts: {
     previewEl.hidden = false
     const label = previewEl.querySelector('.rw-pos-preview__label') as HTMLElement | null
     if (label) {
-      const priceText = price != null && Number.isFinite(price) ? price.toFixed(3) : '—'
+      const priceText = price != null && Number.isFinite(price) ? priceLabel(price) : '—'
       label.textContent = `${kind === 'tp' ? 'TP' : 'SL'} ${priceText}`
     }
   }
@@ -541,7 +544,7 @@ export function mountChartPositionOverlay(opts: {
     const kind = order.kind === 'limit' ? 'limit' : 'stop'
     if (label) {
       label.textContent = `${String(pendingEntryPoints(order)).padStart(3, '0')}→${side} ${kind}`
-      label.title = `${side} ${kind} @ ${order.triggerPrice.toFixed(3)}`
+      label.title = `${side} ${kind} @ ${priceLabel(order.triggerPrice)}`
     }
     if (qty) qty.textContent = String(order.qty)
     // A placed level lives on its own line from here, so its handle leaves the ticket.
@@ -592,7 +595,7 @@ export function mountChartPositionOverlay(opts: {
         levels.push({
           key: `${order.id}:sl`,
           price: order.stopLoss,
-          label: `SL · ${order.stopLoss.toFixed(3)}`,
+          label: `SL · ${priceLabel(order.stopLoss)}`,
           kind: 'sl',
           clear: () => opts.onTogglePendingStopLoss?.(order.id),
         })
@@ -602,7 +605,7 @@ export function mountChartPositionOverlay(opts: {
           levels.push({
             key: `${order.id}:tp:${index}`,
             price: target.price,
-            label: `TP${index + 1} ${target.percent}% · ${target.price.toFixed(3)}`,
+            label: `TP${index + 1} ${target.percent}% · ${priceLabel(target.price)}`,
             kind: 'tp',
           })
         })
@@ -610,7 +613,7 @@ export function mountChartPositionOverlay(opts: {
         levels.push({
           key: `${order.id}:tp`,
           price: order.takeProfit,
-          label: `TP · ${order.takeProfit.toFixed(3)}`,
+          label: `TP · ${priceLabel(order.takeProfit)}`,
           kind: 'tp',
           clear: () => opts.onTogglePendingTakeProfit?.(order.id),
         })
@@ -663,7 +666,7 @@ export function mountChartPositionOverlay(opts: {
           partialTargetLineMap.set(key, line)
         }
         line.querySelector('span')!.textContent =
-          `TP${index + 2} ${target.percent}% · ${target.price.toFixed(3)}`
+          `TP${index + 2} ${target.percent}% · ${priceLabel(target.price)}`
         const y = opts.priceToHostY!(target.price)
         if (y == null || !Number.isFinite(y)) line.hidden = true
         else {

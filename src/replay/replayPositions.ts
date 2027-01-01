@@ -1,3 +1,5 @@
+import { quoteToUsd, type ReplayInstrumentSizing } from './replayInstrumentSizing'
+
 export type PositionDirection = 'long' | 'short'
 
 export type ReplayExitReason = 'manual' | 'take_profit' | 'stop_loss'
@@ -23,6 +25,10 @@ export type OpenPosition = {
   entryRealTime?: number
   /** How the position was entered: straight market fill, or a filled limit/stop order. */
   entryKind?: 'market' | 'limit' | 'stop'
+  /** The pending order filled at a bar's open, so that whole bar came after the fill. */
+  filledAtOpen?: boolean
+  /** Last second already on the chart when a market order was placed. */
+  seenThrough?: number
   takeProfit: number | null
   stopLoss: number | null
   takeProfitTargets?: TakeProfitTarget[]
@@ -38,8 +44,12 @@ export type OpenPosition = {
   contractSize?: number
   pipSize?: number
   marginRate?: number
+  /** How the pair's quote currency converts to dollars; see `quoteToUsd`. */
+  quoteUsd?: number | 'inverse'
   remainingMargin?: number
   marginAccounting?: boolean
+  /** Commission for the whole trade, charged as it closes. */
+  commission?: number
   autoBreakEven?: boolean
 }
 
@@ -50,12 +60,15 @@ export type PendingOrder = {
   qty: number
   triggerPrice: number
   createdTime: number
+  /** Last second already on the chart when the order was placed. */
+  seenThrough?: number
   stopLoss?: number | null
   takeProfit?: number | null
   takeProfitTargets?: TakeProfitTarget[]
   contractSize?: number
   pipSize?: number
   marginRate?: number
+  quoteUsd?: number | 'inverse'
   autoBreakEven?: boolean
 }
 
@@ -209,7 +222,9 @@ export type ClosedReplayTrade = {
   /** How the position was entered: straight market fill, or a filled limit/stop order. */
   entryKind?: 'market' | 'limit' | 'stop'
   exitTime: number
+  /** Net of `commission`. */
   pnl: number
+  commission?: number
   exitReason: ReplayExitReason
   initialStopLoss?: number | null
   maxTakeProfit?: number
@@ -240,13 +255,15 @@ export type ReplayAccountPersisted = {
   nextPendingId?: number
 }
 
+export type BarRange = { high: number; low: number; open?: number }
+
 export type ReplayEntryKind = 'market' | 'limit' | 'stop'
 
 export type OpenPositionSetup = {
   stopLoss?: number | null
   takeProfit?: number | null
   takeProfitTargets?: TakeProfitTarget[]
-  instrument?: { contractSize: number; pipSize: number; marginRate: number }
+  instrument?: ReplayInstrumentSizing
   autoBreakEven?: boolean
   entryKind?: ReplayEntryKind
 }
@@ -289,14 +306,23 @@ export function isValidPendingOrderPrice(
 }
 
 export function positionUnrealized(pos: OpenPosition, markPrice: number): number {
-  const multiplier = pos.contractSize ?? 1
+  const multiplier = (pos.contractSize ?? 1) * quoteToUsd(pos.quoteUsd, markPrice)
   if (pos.direction === 'long') return (markPrice - pos.entryPrice) * pos.qty * multiplier
   return (pos.entryPrice - markPrice) * pos.qty * multiplier
 }
 
-/** Bid/ask around a mid price (synthetic spread for replay fills). */
-export function bidAskAround(px: number): { bid: number; ask: number; spread: number } {
-  const spread = Math.max(0.02, px * 0.00004)
+/**
+ * Bid/ask around a mid price (synthetic spread for replay fills). Forex pairs get one pip:
+ * a flat 0.02 is 200 pips on EURUSD, which put a new 1 lot trade $1,000 down at once.
+ */
+export function bidAskAround(
+  px: number,
+  sizing?: Pick<ReplayInstrumentSizing, 'contractSize' | 'pipSize'>,
+): { bid: number; ask: number; spread: number } {
+  const spread =
+    sizing?.contractSize === 100_000
+      ? sizing.pipSize
+      : Math.max(Math.min(0.02, px * 0.0007), px * 0.00004)
   return { bid: px - spread / 2, ask: px + spread / 2, spread }
 }
 
@@ -337,6 +363,20 @@ export function shortOrderMargin(
 ): number {
   const q = normalizeReplayQty(qty)
   return q * bid * contractSize * marginRate
+}
+
+/** Dollars set aside to hold an order of this size; the same for buys and sells. */
+export function orderMarginUsd(
+  qty: number,
+  price: number,
+  sizing: Pick<ReplayInstrumentSizing, 'contractSize' | 'marginRate' | 'quoteUsd'>,
+): number {
+  return longOrderCost(
+    qty,
+    price,
+    sizing.contractSize * quoteToUsd(sizing.quoteUsd, price),
+    sizing.marginRate,
+  )
 }
 
 export function normalizeReplayQty(qty: number): number {
@@ -384,7 +424,9 @@ function clonePendingOrders(list: PendingOrder[]): PendingOrder[] {
 export function createReplayAccount(
   initialCash: number,
   restored?: ReplayAccountPersisted | null,
-  instrument?: { contractSize: number; pipSize: number; marginRate: number },
+  instrument?: ReplayInstrumentSizing,
+  /** Commission for one trade, read when the trade opens. */
+  commissionPerTrade: () => number = () => 0,
 ) {
   const defaultInstrument = instrument ?? { contractSize: 1, pipSize: 0.001, marginRate: 0.05 }
   let cash = restored?.cash ?? initialCash
@@ -394,8 +436,8 @@ export function createReplayAccount(
   const pendingOrders: PendingOrder[] = clonePendingOrders(restored?.pendingOrders ?? [])
   let nextId = restored?.nextId ?? 1
   let nextPendingId = restored?.nextPendingId ?? 1
-  /** Last bar the replay clock reported — stamps levels set between bars. */
-  let lastBarTime = 0
+  /** Last second the trader has seen — stamps orders and levels placed between bars. */
+  let lastSeen = 0
 
   function getPositions(): OpenPosition[] {
     return clonePositions(positions)
@@ -464,7 +506,7 @@ export function createReplayAccount(
     const cost = longOrderCost(
       q,
       ask,
-      sizing.contractSize,
+      sizing.contractSize * quoteToUsd(sizing.quoteUsd, ask),
       marginAccounting ? sizing.marginRate : 1,
     )
     if (cost > cash) return null
@@ -478,6 +520,8 @@ export function createReplayAccount(
       entryTime: time,
       entryRealTime: Date.now(),
       entryKind: setup.entryKind ?? 'market',
+      seenThrough:
+        (setup.entryKind ?? 'market') === 'market' ? Math.max(lastSeen, time) : undefined,
       takeProfit: setup.takeProfit ?? null,
       stopLoss: setup.stopLoss ?? null,
       takeProfitTargets: (setup.takeProfitTargets ?? []).map((target) => ({ ...target })),
@@ -490,6 +534,8 @@ export function createReplayAccount(
       contractSize: sizing.contractSize,
       pipSize: sizing.pipSize,
       marginRate: sizing.marginRate,
+      quoteUsd: sizing.quoteUsd,
+      commission: commissionPerTrade(),
       remainingMargin: cost,
       marginAccounting,
       autoBreakEven: setup.autoBreakEven === true,
@@ -508,7 +554,12 @@ export function createReplayAccount(
     const q = normalizeReplayQty(qty)
     const sizing = setup.instrument ?? defaultInstrument
     const marginAccounting = instrument != null || setup.instrument != null
-    const margin = shortOrderMargin(q, bid, sizing.contractSize, sizing.marginRate)
+    const margin = shortOrderMargin(
+      q,
+      bid,
+      sizing.contractSize * quoteToUsd(sizing.quoteUsd, bid),
+      sizing.marginRate,
+    )
     if (margin > cash) return null
     const pos: OpenPosition = {
       id: String(nextId++),
@@ -520,6 +571,8 @@ export function createReplayAccount(
       entryTime: time,
       entryRealTime: Date.now(),
       entryKind: setup.entryKind ?? 'market',
+      seenThrough:
+        (setup.entryKind ?? 'market') === 'market' ? Math.max(lastSeen, time) : undefined,
       takeProfit: setup.takeProfit ?? null,
       stopLoss: setup.stopLoss ?? null,
       takeProfitTargets: (setup.takeProfitTargets ?? []).map((target) => ({ ...target })),
@@ -532,6 +585,8 @@ export function createReplayAccount(
       contractSize: sizing.contractSize,
       pipSize: sizing.pipSize,
       marginRate: sizing.marginRate,
+      quoteUsd: sizing.quoteUsd,
+      commission: commissionPerTrade(),
       remainingMargin: margin,
       marginAccounting,
       autoBreakEven: setup.autoBreakEven === true,
@@ -566,25 +621,24 @@ export function createReplayAccount(
     const pos = positions[idx]!
     const qty = Math.min(pos.qty, Math.max(0, closeQty))
     if (!(qty > 0) || !Number.isFinite(qty)) return null
-    const multiplier = pos.contractSize ?? 1
-    const pnl =
-      pos.direction === 'long'
-        ? (exitPrice - pos.entryPrice) * qty * multiplier
-        : (pos.entryPrice - exitPrice) * qty * multiplier
+    // Closing in parts must not charge the commission more than once.
+    const initialQty = pos.initialQty ?? pos.qty
+    const commission = initialQty > 0 ? (pos.commission ?? 0) * Math.min(1, qty / initialQty) : 0
+    const pnl = positionUnrealized({ ...pos, qty }, exitPrice) - commission
     if (pos.marginAccounting) {
       const marginBefore = Math.max(0, pos.remainingMargin ?? 0)
       const marginRelease = pos.qty > 0 ? marginBefore * (qty / pos.qty) : marginBefore
       cash += marginRelease + pnl
       pos.remainingMargin = Math.max(0, marginBefore - marginRelease)
     } else if (pos.direction === 'long') {
-      cash += qty * exitPrice
+      cash += qty * exitPrice - commission
     } else {
       cash -= qty * exitPrice
-      cash += qty * pos.entryPrice * 0.05
+      cash += qty * pos.entryPrice * 0.05 - commission
     }
     realizedPnL += pnl
     pos.realizedPnL = (pos.realizedPnL ?? 0) + pnl
-    pos.qty = Math.max(0, pos.qty - qty)
+    pos.qty = Math.max(0, Math.round((pos.qty - qty) * 1e8) / 1e8)
     if (pos.qty <= 1e-9) positions.splice(idx, 1)
     const trade: ClosedReplayTrade = {
       // Counting would reuse a number after an earlier trade was deleted.
@@ -599,6 +653,7 @@ export function createReplayAccount(
       entryKind: pos.entryKind ?? 'market',
       exitTime: meta?.exitTime ?? Math.floor(Date.now() / 1000),
       pnl,
+      commission,
       exitReason: meta?.exitReason ?? 'manual',
       initialStopLoss: pos.initialStopLoss ?? null,
       maxTakeProfit: pos.maxTakeProfit ?? pos.entryPrice,
@@ -613,7 +668,7 @@ export function createReplayAccount(
     if (!pos) return
     pos.takeProfit = tp
     pos.takeProfitTargets = []
-    pos.takeProfitSetTime = tp == null ? null : Math.max(lastBarTime, pos.entryTime)
+    pos.takeProfitSetTime = tp == null ? null : Math.max(lastSeen, pos.entryTime)
   }
 
   function setStopLoss(id: string, sl: number | null) {
@@ -621,7 +676,7 @@ export function createReplayAccount(
     if (!pos) return
     pos.stopLoss = sl
     if (sl != null && pos.initialStopLoss == null) pos.initialStopLoss = sl
-    pos.stopLossSetTime = sl == null ? null : Math.max(lastBarTime, pos.entryTime)
+    pos.stopLossSetTime = sl == null ? null : Math.max(lastSeen, pos.entryTime)
   }
 
   function setAutoBreakEven(id: string, enabled: boolean) {
@@ -676,12 +731,22 @@ export function createReplayAccount(
     return favorable / risk
   }
 
-  function updateExcursions(high: number, low: number) {
-    if (!Number.isFinite(high) || !Number.isFinite(low)) return
+  function updateExcursions(barTime: number, markPrice: number, range: BarRange) {
+    if (!Number.isFinite(range.high) || !Number.isFinite(range.low)) return
     for (const pos of positions) {
+      if (!isLive(pos, barTime)) continue
       const current = pos.maxTakeProfit ?? pos.entryPrice
-      pos.maxTakeProfit = pos.direction === 'long' ? Math.max(current, high) : Math.min(current, low)
+      const after = wicksAfterEntry(pos, barTime).favorable
+      pos.maxTakeProfit =
+        pos.direction === 'long'
+          ? Math.max(current, after ? range.high : markPrice)
+          : Math.min(current, after ? range.low : markPrice)
     }
+  }
+
+  /** Everything up to `endSec` is on the chart: orders and levels set now only act after it. */
+  function setSeenThrough(endSec: number) {
+    if (Number.isFinite(endSec)) lastSeen = endSec - 1
   }
 
   function placePendingOrder(input: {
@@ -694,7 +759,7 @@ export function createReplayAccount(
     stopLoss?: number | null
     takeProfit?: number | null
     takeProfitTargets?: TakeProfitTarget[]
-    instrument?: { contractSize: number; pipSize: number; marginRate: number }
+    instrument?: ReplayInstrumentSizing
     autoBreakEven?: boolean
   }): PendingOrder | null {
     const qty = normalizeReplayQty(input.qty)
@@ -707,13 +772,13 @@ export function createReplayAccount(
         ? longOrderCost(
             qty,
             input.triggerPrice,
-            orderInstrument.contractSize,
+            orderInstrument.contractSize * quoteToUsd(orderInstrument.quoteUsd, input.triggerPrice),
             instrument || input.instrument ? orderInstrument.marginRate : 1,
           )
         : shortOrderMargin(
             qty,
             input.triggerPrice,
-            orderInstrument.contractSize,
+            orderInstrument.contractSize * quoteToUsd(orderInstrument.quoteUsd, input.triggerPrice),
             orderInstrument.marginRate,
           )
     if (required > cash) return null
@@ -724,12 +789,14 @@ export function createReplayAccount(
       qty,
       triggerPrice: input.triggerPrice,
       createdTime: input.createdTime,
+      seenThrough: Math.max(lastSeen, input.createdTime),
       stopLoss: input.stopLoss ?? null,
       takeProfit: input.takeProfit ?? null,
       takeProfitTargets: (input.takeProfitTargets ?? []).map((target) => ({ ...target })),
       contractSize: orderInstrument.contractSize,
       pipSize: orderInstrument.pipSize,
       marginRate: orderInstrument.marginRate,
+      quoteUsd: orderInstrument.quoteUsd,
       autoBreakEven: input.autoBreakEven === true,
     }
     pendingOrders.push(order)
@@ -746,24 +813,23 @@ export function createReplayAccount(
   function processPendingFills(
     barTime: number,
     markPrice: number,
-    range?: { high: number; low: number },
+    range?: BarRange,
   ): { filled: OpenPosition[]; cancelled: PendingOrder[] } {
-    if (Number.isFinite(barTime)) lastBarTime = barTime
+    if (Number.isFinite(barTime)) lastSeen = barTime
     const high = Number.isFinite(range?.high) ? range!.high : markPrice
     const low = Number.isFinite(range?.low) ? range!.low : markPrice
+    const open = Number.isFinite(range?.open) ? range!.open : undefined
     const filled: OpenPosition[] = []
     const cancelled: PendingOrder[] = []
     for (const order of [...pendingOrders]) {
-      if (barTime <= order.createdTime) continue
-      const touched =
-        order.direction === 'long'
-          ? order.kind === 'limit'
-            ? low <= order.triggerPrice
-            : high >= order.triggerPrice
-          : order.kind === 'limit'
-            ? high >= order.triggerPrice
-            : low <= order.triggerPrice
-      if (!touched) continue
+      if (barTime <= (order.seenThrough ?? order.createdTime)) continue
+      // Reached from above: a buy limit or a sell stop.
+      const fromAbove = (order.direction === 'long') === (order.kind === 'limit')
+      const trigger = order.triggerPrice
+      const filledAtOpen = open != null && (fromAbove ? open <= trigger : open >= trigger)
+      if (!filledAtOpen && !(fromAbove ? low <= trigger : high >= trigger)) continue
+      // The bar opened past the order, so its own price never traded.
+      const fillPrice = filledAtOpen ? open : trigger
       const setup: OpenPositionSetup = {
         stopLoss: order.stopLoss ?? null,
         takeProfit: order.takeProfit ?? null,
@@ -776,13 +842,20 @@ export function createReplayAccount(
                 contractSize: order.contractSize ?? defaultInstrument.contractSize,
                 pipSize: order.pipSize ?? defaultInstrument.pipSize,
                 marginRate: order.marginRate ?? defaultInstrument.marginRate,
+                quoteUsd: order.contractSize != null ? order.quoteUsd : defaultInstrument.quoteUsd,
               }
             : undefined,
       }
       const pos =
         order.direction === 'long'
-          ? openLong(order.qty, order.triggerPrice, barTime, setup)
-          : openShort(order.qty, order.triggerPrice, barTime, setup)
+          ? openLong(order.qty, fillPrice, barTime, setup)
+          : openShort(order.qty, fillPrice, barTime, setup)
+      if (pos) {
+        pos.filledAtOpen = filledAtOpen
+        // The bracket was waiting before this bar, so the part of it after the fill counts.
+        pos.stopLossSetTime = null
+        pos.takeProfitSetTime = null
+      }
       cancelPendingOrder(order.id)
       if (pos) filled.push(pos)
       else cancelled.push(order)
@@ -791,33 +864,45 @@ export function createReplayAccount(
   }
 
   /**
+   * Which wicks of this bar came after the trade opened. A limit is reached from its own far
+   * side, so anything beyond it on the losing side is later; a stop is the mirror of that. The
+   * other wick may have printed before the fill, so it proves nothing.
+   */
+  function wicksAfterEntry(pos: OpenPosition, barTime: number): { adverse: boolean; favorable: boolean } {
+    if (barTime !== pos.entryTime || pos.filledAtOpen) return { adverse: true, favorable: true }
+    return { adverse: pos.entryKind === 'limit', favorable: pos.entryKind === 'stop' }
+  }
+
+  /** False for bars the trader had already seen when the trade opened. */
+  function isLive(pos: OpenPosition, barTime: number): boolean {
+    if (pos.seenThrough != null) return barTime > pos.seenThrough
+    return (pos.entryKind ?? 'market') === 'market' ? barTime > pos.entryTime : barTime >= pos.entryTime
+  }
+
+  /**
    * Move eligible stops to entry once price reaches 1R. If the same OHLC bar also
    * touches the original stop, leave it unchanged so the existing SL-first rule
    * remains deterministic.
    */
-  function processBreakEven(
-    barTime: number,
-    range: { high: number; low: number },
-  ): string[] {
-    if (Number.isFinite(barTime)) lastBarTime = barTime
+  function processBreakEven(barTime: number, markPrice: number, range: BarRange): string[] {
     if (!Number.isFinite(range.high) || !Number.isFinite(range.low)) return []
     const moved: string[] = []
     for (const pos of positions) {
-      if (barTime < pos.entryTime) continue
-      if (!pos.autoBreakEven) continue
+      if (!pos.autoBreakEven || !isLive(pos, barTime)) continue
+      const long = pos.direction === 'long'
       const initialStop = pos.initialStopLoss
       const currentStop = pos.stopLoss
-      if (initialStop == null || currentStop == null || currentStop === pos.entryPrice) continue
+      if (initialStop == null || currentStop == null) continue
+      // A stop already at entry or better must never be loosened.
+      if (long ? currentStop >= pos.entryPrice : currentStop <= pos.entryPrice) continue
       const risk = Math.abs(pos.entryPrice - initialStop)
       if (!(risk > 0)) continue
 
-      const stopTouched =
-        pos.direction === 'long' ? range.low <= currentStop : range.high >= currentStop
-      if (stopTouched) continue
-      const trigger =
-        pos.direction === 'long' ? pos.entryPrice + risk : pos.entryPrice - risk
-      const reached = pos.direction === 'long' ? range.high >= trigger : range.low <= trigger
-      if (!reached) continue
+      const wicks = wicksAfterEntry(pos, barTime)
+      const worst = wicks.adverse ? (long ? range.low : range.high) : markPrice
+      const best = wicks.favorable ? (long ? range.high : range.low) : markPrice
+      if (long ? worst <= currentStop : worst >= currentStop) continue
+      if (long ? best < pos.entryPrice + risk : best > pos.entryPrice - risk) continue
       pos.stopLoss = pos.entryPrice
       pos.breakEvenTime = barTime
       moved.push(pos.id)
@@ -825,49 +910,77 @@ export function createReplayAccount(
     return moved
   }
 
-  /** Auto-close when a bar's wick (high/low) or close tags TP/SL. Same-bar both: SL wins. */
-  function processExits(
+  /** Close every target price reached. `openPrice` is set when the bar opened beyond them. */
+  function takeTargets(
+    pos: OpenPosition,
+    reached: number,
     barTime: number,
-    markPrice: number,
-    _bid: number,
-    _ask: number,
-    range?: { high: number; low: number },
+    openPrice?: number,
   ): ClosedReplayTrade[] {
-    if (Number.isFinite(barTime)) lastBarTime = barTime
+    const long = pos.direction === 'long'
+    const touched = (price: number) => (long ? reached >= price : reached <= price)
+    const meta = { exitTime: barTime, exitReason: 'take_profit' as const }
+    const closed: ClosedReplayTrade[] = []
+    const byDistance = (a: TakeProfitTarget, b: TakeProfitTarget) =>
+      long ? a.price - b.price : b.price - a.price
+    const targets = (pos.takeProfitTargets ?? []).filter((target) => !target.filled).sort(byDistance)
+    if (!targets.length) {
+      if (pos.takeProfit == null || !touched(pos.takeProfit)) return closed
+      const trade = closePosition(pos.id, openPrice ?? pos.takeProfit, meta)
+      if (trade) closed.push(trade)
+      return closed
+    }
+    for (const target of targets) {
+      if (!touched(target.price) || pos.qty <= 1e-9) continue
+      target.filled = true
+      const last = !(pos.takeProfitTargets ?? []).some((item) => !item.filled)
+      const requested = last
+        ? pos.qty
+        : normalizeReplayQty(((pos.initialQty ?? pos.qty) * target.percent) / 100)
+      const trade = closePartialPosition(
+        pos.id,
+        Math.min(pos.qty, requested),
+        openPrice ?? target.price,
+        meta,
+      )
+      if (trade) closed.push(trade)
+    }
+    pos.takeProfit = targets.find((target) => !target.filled)?.price ?? null
+    return closed
+  }
+
+  /**
+   * Auto-close when a bar tags TP/SL. A bar that opens beyond a level closes at its open: the
+   * level itself never traded. When one bar touches both after that, SL wins.
+   */
+  function processExits(barTime: number, markPrice: number, range?: BarRange): ClosedReplayTrade[] {
     const high = Number.isFinite(range?.high) ? range!.high : markPrice
     const low = Number.isFinite(range?.low) ? range!.low : markPrice
+    const open = Number.isFinite(range?.open) ? range!.open : undefined
     const closed: ClosedReplayTrade[] = []
-    for (let i = positions.length - 1; i >= 0; i--) {
-      const pos = positions[i]!
-      if (barTime < pos.entryTime) continue
+    for (const pos of [...positions].reverse()) {
+      if (!isLive(pos, barTime)) continue
+      const long = pos.direction === 'long'
+      const wicks = wicksAfterEntry(pos, barTime)
       // A level placed on this bar only reacts to price from here on: the bar's wick is
       // already history, so it must not retroactively hit a stop the trader just dragged.
-      const slFresh = pos.stopLossSetTime != null && pos.stopLossSetTime >= barTime
-      const tpFresh = pos.takeProfitSetTime != null && pos.takeProfitSetTime >= barTime
-      const slLow = slFresh ? markPrice : low
-      const slHigh = slFresh ? markPrice : high
-      const tpLow = tpFresh ? markPrice : low
-      const tpHigh = tpFresh ? markPrice : high
-      let stopHit = false
-      if (pos.direction === 'long') {
-        if (
-          pos.stopLoss != null &&
-          pos.breakEvenTime !== barTime &&
-          slLow <= pos.stopLoss
-        ) {
-          stopHit = true
-        }
-      } else {
-        if (
-          pos.stopLoss != null &&
-          pos.breakEvenTime !== barTime &&
-          slHigh >= pos.stopLoss
-        ) {
-          stopHit = true
-        }
+      const slFresh =
+        !wicks.adverse ||
+        pos.breakEvenTime === barTime ||
+        (pos.stopLossSetTime != null && pos.stopLossSetTime >= barTime)
+      const tpFresh =
+        !wicks.favorable || (pos.takeProfitSetTime != null && pos.takeProfitSetTime >= barTime)
+
+      if (!tpFresh && open != null) {
+        closed.push(...takeTargets(pos, open, barTime, open))
+        if (pos.qty <= 1e-9) continue
       }
-      if (stopHit) {
-        const trade = closePosition(pos.id, pos.stopLoss!, {
+
+      const stop = pos.stopLoss
+      const worst = slFresh ? markPrice : long ? low : high
+      if (stop != null && (long ? worst <= stop : worst >= stop)) {
+        const gapped = !slFresh && open != null && (long ? open < stop : open > stop)
+        const trade = closePosition(pos.id, gapped ? open : stop, {
           exitTime: barTime,
           exitReason: 'stop_loss',
         })
@@ -875,47 +988,7 @@ export function createReplayAccount(
         continue
       }
 
-      const targets = (pos.takeProfitTargets ?? [])
-        .filter((target) => !target.filled)
-        .sort((a, b) =>
-          pos.direction === 'long' ? a.price - b.price : b.price - a.price,
-        )
-      if (targets.length) {
-        for (const target of targets) {
-          const touched =
-            pos.direction === 'long' ? tpHigh >= target.price : tpLow <= target.price
-          if (!touched || pos.qty <= 1e-9) continue
-          target.filled = true
-          const remainingTargets = (pos.takeProfitTargets ?? []).filter((item) => !item.filled)
-          const originalQty = pos.initialQty ?? pos.qty
-          const requested =
-            remainingTargets.length === 0
-              ? pos.qty
-              : normalizeReplayQty((originalQty * target.percent) / 100)
-          const trade = closePartialPosition(pos.id, Math.min(pos.qty, requested), target.price, {
-            exitTime: barTime,
-            exitReason: 'take_profit',
-          })
-          if (trade) closed.push(trade)
-        }
-        const nextTarget = (pos.takeProfitTargets ?? [])
-          .filter((target) => !target.filled)
-          .sort((a, b) =>
-            pos.direction === 'long' ? a.price - b.price : b.price - a.price,
-          )[0]
-        pos.takeProfit = nextTarget?.price ?? null
-        continue
-      }
-
-      const takeProfitHit =
-        pos.takeProfit != null &&
-        (pos.direction === 'long' ? tpHigh >= pos.takeProfit : tpLow <= pos.takeProfit)
-      if (!takeProfitHit) continue
-      const trade = closePosition(pos.id, pos.takeProfit!, {
-        exitTime: barTime,
-        exitReason: 'take_profit',
-      })
-      if (trade) closed.push(trade)
+      closed.push(...takeTargets(pos, tpFresh ? markPrice : long ? high : low, barTime))
     }
     return closed
   }
@@ -936,6 +1009,7 @@ export function createReplayAccount(
     setAutoBreakEven,
     updateTradeJournal,
     updateExcursions,
+    setSeenThrough,
     placePendingOrder,
     setPendingTakeProfit,
     setPendingStopLoss,

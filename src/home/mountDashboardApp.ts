@@ -855,6 +855,12 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         if (!activeSessionId) return
         updateSessionChartIndicators(activeSessionId, ids)
       },
+      onSeeTrades: () => navigate({ view: 'testing', tab: 'trades' }),
+      onNewSession: () => {
+        void ensureSessionSlot().then((ok) => {
+          if (ok) sessionModal.open({ sessionType: 'backtest' })
+        })
+      },
       onEditSession: () => {
         if (!activeSessionId) return
         const session = getSession(activeSessionId)
@@ -1716,7 +1722,12 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       if (!session) return
       sessionPrefetchedAt.set(id, Date.now())
       if (useTradingViewChart()) void preloadTradingViewScript().catch(() => {})
-      prefetchSessionBars(primarySessionSymbol(session.assets), session.startDate, session.endDate)
+      prefetchSessionBars(
+        primarySessionSymbol(session.assets),
+        session.startDate,
+        session.endDate,
+        session.replayState?.replayCursorEndSec,
+      )
     }, SESSION_PREFETCH_DWELL_MS)
   }
 

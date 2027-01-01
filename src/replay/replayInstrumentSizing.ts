@@ -4,6 +4,29 @@ export type ReplayInstrumentSizing = {
   contractSize: number
   pipSize: number
   marginRate: number
+  /**
+   * Turns money in the pair's quote currency into dollars. 'inverse' is for USDxxx pairs,
+   * where the chart price itself is the rate. Missing means the pair is already in dollars.
+   */
+  quoteUsd?: number | 'inverse'
+}
+
+/**
+ * Dollar value of one unit of the quote currency, for pairs without USD in them (EURJPY,
+ * EURGBP...). The replay only loads the traded pair, so these are long-run averages.
+ */
+const CROSS_QUOTE_USD: Record<string, number> = { JPY: 0.0072, GBP: 1.28, CHF: 1.12, CAD: 0.74 }
+
+function forexQuoteUsd(symbol: string): ReplayInstrumentSizing['quoteUsd'] {
+  if (symbol.endsWith('USD')) return undefined
+  if (symbol.startsWith('USD')) return 'inverse'
+  return CROSS_QUOTE_USD[symbol.slice(3, 6)]
+}
+
+/** Dollars per unit of quote currency at a given chart price. */
+export function quoteToUsd(quoteUsd: number | 'inverse' | undefined, price: number): number {
+  if (quoteUsd === 'inverse') return price > 0 ? 1 / price : 1
+  return quoteUsd ?? 1
 }
 
 const EXACT: Record<string, ReplayInstrumentSizing> = {
@@ -23,6 +46,7 @@ export function replayInstrumentSizing(symbol: string): ReplayInstrumentSizing {
       contractSize: 100_000,
       pipSize: normalized.endsWith('JPY') ? 0.01 : 0.0001,
       marginRate: 0.03,
+      quoteUsd: forexQuoteUsd(normalized),
     }
   }
   if (asset?.category === 'futures') {
@@ -66,18 +90,18 @@ export function riskAmountForLots(
   lots: number,
   entryPrice: number,
   stopLoss: number,
-  sizing: Pick<ReplayInstrumentSizing, 'contractSize'>,
+  sizing: Pick<ReplayInstrumentSizing, 'contractSize' | 'quoteUsd'>,
 ): number {
-  return Math.abs(entryPrice - stopLoss) * Math.max(0, lots) * sizing.contractSize
+  return Math.abs(entryPrice - stopLoss) * Math.max(0, lots) * sizing.contractSize * quoteToUsd(sizing.quoteUsd, stopLoss)
 }
 
 export function lotsForRiskAmount(
   riskAmount: number,
   entryPrice: number,
   stopLoss: number,
-  sizing: Pick<ReplayInstrumentSizing, 'contractSize'>,
+  sizing: Pick<ReplayInstrumentSizing, 'contractSize' | 'quoteUsd'>,
 ): number {
-  const perLot = Math.abs(entryPrice - stopLoss) * sizing.contractSize
+  const perLot = Math.abs(entryPrice - stopLoss) * sizing.contractSize * quoteToUsd(sizing.quoteUsd, stopLoss)
   if (!(perLot > 0) || !(riskAmount > 0)) return 0
   return Math.floor((riskAmount / perLot) * 100) / 100
 }

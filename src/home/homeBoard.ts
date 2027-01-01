@@ -2,6 +2,7 @@ import './homeBoard.css'
 import type { Bar } from '../types'
 import type { StoredSession } from '../data/sessionStore'
 import type { OpenPosition } from '../replay/replayPositions'
+import { quoteToUsd, replayInstrumentSizing } from '../replay/replayInstrumentSizing'
 import { bidAskAround, positionMarkPrice, positionUnrealized } from '../replay/replayPositions'
 import { fetchMarketBarsSeries } from '../data/marketDataClient'
 import { normalizePropRules } from '../prop/propRuleEngine'
@@ -250,15 +251,15 @@ export function mountHomeBoard(host: HTMLElement, deps: HomeBoardDeps): HomeBoar
       const rows = levelRows(position.entryPrice, position.stopLoss, position.takeProfit, long)
       const state = positions.length > 1 ? t('home.openNow', { count: num(positions.length) }) : t('home.stillOpen')
       const size = position.qty * (position.contractSize ?? 1)
-      const risk = position.stopLoss != null ? Math.abs(position.entryPrice - position.stopLoss) * size : null
-      const reward = position.takeProfit != null ? Math.abs(position.takeProfit - position.entryPrice) * size : null
+      const risk = position.stopLoss != null ? Math.abs(position.entryPrice - position.stopLoss) * size * quoteToUsd(position.quoteUsd, position.stopLoss) : null
+      const reward = position.takeProfit != null ? Math.abs(position.takeProfit - position.entryPrice) * size * quoteToUsd(position.quoteUsd, position.takeProfit) : null
       const note =
         positions.length === 1 && risk && reward
           ? t('home.riskedFor', { risk: money(risk), reward: money(reward) })
           : t('home.openInReplay')
       if (last) {
         // Same buy and sell prices as the chart, so both show the same profit.
-        const { bid, ask } = bidAskAround(last.close)
+        const { bid, ask } = bidAskAround(last.close, replayInstrumentSizing(symbol))
         const pnl = positions.reduce((sum, p) => sum + positionUnrealized(p, positionMarkPrice(p.direction, bid, ask)), 0)
         const value = t(pnl >= 0 ? 'home.youreUp' : 'home.youreDown', { amount: money(Math.abs(pnl)) })
         side = resultHtml(state, value, pnl >= 0 ? 'up' : 'down', note)

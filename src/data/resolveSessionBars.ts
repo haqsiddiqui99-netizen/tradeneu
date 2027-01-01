@@ -22,7 +22,7 @@ import {
   sessionWindowHasBars,
 } from './sessionDateRange'
 import {
-  initialSessionFetchEndSec,
+  sessionBootRange,
   sessionUsesWindowedLoad,
 } from './sessionBarWindow'
 const DEFAULT_BAR_COUNT = 1500
@@ -36,6 +36,8 @@ export type SessionBarsOpts = {
   skipLocalBars?: boolean
   /** Boot: one remote fetch with short timeout — no lookback top-up or retries. */
   bootFast?: boolean
+  /** Saved replay time: a long session loads the candles around it instead of its first days. */
+  resumeSec?: number
 }
 
 function hasDatedSession(startDate?: string, endDate?: string): boolean {
@@ -569,17 +571,22 @@ export async function prefetchSessionLookbackBars(
  * Start the chart's first bar download for a session before it is opened (dashboard hover).
  * The chart boot picks up the same request instead of starting its own.
  */
-export function prefetchSessionBars(symbol: string, startDate?: string, endDate?: string): void {
+export function prefetchSessionBars(
+  symbol: string,
+  startDate?: string,
+  endDate?: string,
+  resumeSec?: number,
+): void {
   const u = symbol.trim().toUpperCase()
   if (!isGoldBrowserSymbol(u) && !usesMarketDataSession(u)) return
-  void fetchLiveMarketSeries(u, startDate, endDate, { bootFast: true }).catch(() => {})
+  void fetchLiveMarketSeries(u, startDate, endDate, { bootFast: true, resumeSec }).catch(() => {})
 }
 
 async function fetchLiveMarketSeries(
   symbol: string,
   startDate?: string,
   endDate?: string,
-  opts?: { skipLocalBars?: boolean; bootFast?: boolean },
+  opts?: { skipLocalBars?: boolean; bootFast?: boolean; resumeSec?: number },
 ): Promise<ResolvedSeries | null> {
   const sessionRange = sessionDateRangeSec(startDate, endDate)
   const sessionStartSec = startDate?.trim() ? parseSessionDateToSec(startDate, 'start') : undefined
@@ -599,8 +606,11 @@ async function fetchLiveMarketSeries(
     const spanSec = sEnd - sStart
     const prerollSec =
       spanSec <= 86_400 ? sessionChartLookbackSec(startDate, endDate) : SESSION_FETCH_PRE_ROLL_SEC
-    startSec = Math.max(0, sStart - prerollSec)
-    endSec = windowed ? initialSessionFetchEndSec(sStart, sEnd) : sEnd
+    const first = windowed
+      ? sessionBootRange(sStart, sEnd, opts?.resumeSec)
+      : { startSec: sStart, endSec: sEnd }
+    startSec = first.startSec > sStart ? first.startSec : Math.max(0, sStart - prerollSec)
+    endSec = first.endSec
   } else {
     const range = resolveFetchRange(startDate, endDate)
     startSec = range.startSec
@@ -611,7 +621,9 @@ async function fetchLiveMarketSeries(
     symbol,
     startSec!,
     endSec!,
-    sessionStartSec ?? undefined,
+    // The server adds the candles before the session start when it is told where that is. For a
+    // window that opens later they would sit in front of a gap of missing days.
+    hasRange && startSec! > sessionRange.startSec! ? undefined : (sessionStartSec ?? undefined),
     hasRange ? sessionRange.endSec : undefined,
     Boolean(opts?.skipLocalBars),
     Boolean(opts?.bootFast),
@@ -730,7 +742,11 @@ export async function resolveSessionBars(
   const endDate = opts?.endDate
   const synth = syntheticParams(startDate, endDate, count)
   const minBars = minBarsForSessionChart(startDate, endDate)
-  const liveOpts = { skipLocalBars: opts?.skipLocalBars, bootFast: opts?.bootFast }
+  const liveOpts = {
+    skipLocalBars: opts?.skipLocalBars,
+    bootFast: opts?.bootFast,
+    resumeSec: opts?.resumeSec,
+  }
   const dated = hasDatedSession(startDate, endDate)
 
   if (isGoldBrowserSymbol(u)) {

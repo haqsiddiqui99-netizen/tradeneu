@@ -1,3 +1,4 @@
+import { resolveChartTimezone } from '../data/sessionDateRange'
 import { icons } from '../icons'
 import {
   positionMarkPrice,
@@ -24,7 +25,13 @@ export type OrderBookSyncInput = {
 export type MountReplayOrderBookOpts = {
   formatPrice: (n: number) => string
   formatMoney: (n: number) => string
+  /** Holds the tabs, so they stay visible while the list is closed. */
+  tabsHost: HTMLElement
+  /** A tab was pressed; the page opens the list when it is closed. */
+  onTabPicked?: (tab: OrderBookTab) => void
   onClosePosition: (id: string) => void
+  onCloseHalf: (id: string) => void
+  onStopToEntry: (id: string) => void
   onCancelPendingOrder: (id: string) => void
   onJumpToTime: (timeSec: number) => void
   onOpenJournal: (tradeNum: number) => void
@@ -32,7 +39,7 @@ export type MountReplayOrderBookOpts = {
   onHighlightTrade?: (tradeNum: number | null, mode: HistoricalTradesVisualization) => void
 }
 
-const PAGE_SIZES = [10, 25, 50] as const
+const ROWS_PER_PAGE = 10
 
 // Same icon markup as the dashboard Trades table's "Action" column button, so the
 // journal entry point looks identical everywhere it appears.
@@ -50,13 +57,13 @@ function escapeHtml(s: string): string {
 function formatObDateTime(sec: number): string {
   if (!Number.isFinite(sec)) return '—'
   try {
-    return new Date(sec * 1000).toLocaleString('en-US', {
-      month: 'numeric',
+    return new Date(sec * 1000).toLocaleString('en-GB', {
       day: 'numeric',
-      year: '2-digit',
+      month: 'short',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: true,
+      hour12: false,
+      timeZone: resolveChartTimezone(),
     })
   } catch {
     return '—'
@@ -64,7 +71,7 @@ function formatObDateTime(sec: number): string {
 }
 
 function naPrice(n: number | null | undefined, fmt: (v: number) => string): string {
-  return n == null || !Number.isFinite(n) ? 'N/A' : escapeHtml(fmt(n))
+  return n == null || !Number.isFinite(n) ? 'None' : escapeHtml(fmt(n))
 }
 
 function pnlClass(n: number): string {
@@ -73,11 +80,37 @@ function pnlClass(n: number): string {
   return ''
 }
 
-function sideLabel(direction: OpenPosition['direction']): { text: string; cls: string } {
-  return direction === 'long'
-    ? { text: 'Buy', cls: 'rw-order-book__side--buy' }
-    : { text: 'Sell', cls: 'rw-order-book__side--sell' }
+const lots = (n: number) => String(Number(n.toFixed(2)))
+
+/** Profit measured against the money first put at risk: +2.0R is twice the risk. */
+function resultInR(
+  pnl: number,
+  trade: { entryPrice: number; initialStopLoss?: number | null },
+  size: number,
+): number | null {
+  if (trade.initialStopLoss == null) return null
+  const risk = Math.abs(trade.entryPrice - trade.initialStopLoss) * size
+  return risk > 0 ? pnl / risk : null
 }
+
+function rText(r: number | null, digits = 1): string {
+  if (r == null || !Number.isFinite(r)) return ''
+  const size = Math.abs(r).toFixed(digits)
+  return `${Number(size) === 0 ? '' : r > 0 ? '+' : '-'}${size}R`
+}
+
+/**
+ * R of a closed trade from its prices alone, less its share of commission. Works for trades
+ * saved before the contract size was kept with them.
+ */
+function closedTradeR(t: ClosedReplayTrade): number | null {
+  const move = t.direction === 'long' ? t.exitPrice - t.entryPrice : t.entryPrice - t.exitPrice
+  const r = resultInR(move, t, 1)
+  const gross = t.pnl + (t.commission ?? 0)
+  return r == null ? null : gross !== 0 && t.commission ? r * (t.pnl / gross) : r
+}
+
+type Column<T> = { head: string; cell: (row: T) => string; cls?: string }
 
 function pageSlice<T>(rows: T[], page: number, size: number): { rows: T[]; page: number; pages: number } {
   const pages = Math.max(1, Math.ceil(rows.length / size) || 1)
@@ -102,10 +135,8 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
 
   let tab: OrderBookTab = 'open'
   let page = 1
-  let rowsPerPage: (typeof PAGE_SIZES)[number] = 10
-  let menuId: string | null = null
+  let moreColumns = false
   let highlightedTrade: number | null = null
-  let selected = new Set<string>()
   let last: OrderBookSyncInput = {
     asset: '—',
     provider: '',
@@ -117,16 +148,29 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
   }
   let lastSig = ''
 
+  const tabsEl = opts.tabsHost
+  tabsEl.classList.add('rw-order-book__tabs')
+  tabsEl.setAttribute('role', 'tablist')
+  tabsEl.setAttribute('aria-label', 'Positions and orders')
+  tabsEl.innerHTML = (
+    [
+      ['open', 'Open', 'Positions'],
+      ['pending', 'Pending', 'Orders'],
+      ['closed', 'Closed', 'Positions'],
+    ] as const
+  )
+    .map(
+      ([id, word, rest]) =>
+        `<button type="button" class="rw-order-book__tab" role="tab" data-rw-ob-tab="${id}" aria-label="${word} ${rest}">${word}<span class="rw-order-book__tab-more"> ${rest}</span><span class="rw-order-book__count">0</span></button>`,
+    )
+    .join('')
   root.innerHTML = `
-    <div class="rw-order-book__tabs" role="tablist" aria-label="Positions and orders">
-      <button type="button" class="rw-order-book__tab" role="tab" data-rw-ob-tab="open" aria-selected="true">Open Positions</button>
-      <button type="button" class="rw-order-book__tab" role="tab" data-rw-ob-tab="pending" aria-selected="false">Pending Orders</button>
-      <button type="button" class="rw-order-book__tab" role="tab" data-rw-ob-tab="closed" aria-selected="false">Closed Positions</button>
-    </div>
+    <div data-rw-ob-head></div>
     <div class="rw-order-book__body" data-rw-ob-body></div>
     <div class="rw-order-book__foot" data-rw-ob-foot></div>
   `
 
+  const headEl = root.querySelector('[data-rw-ob-head]') as HTMLElement
   const bodyEl = root.querySelector('[data-rw-ob-body]') as HTMLElement
   const footEl = root.querySelector('[data-rw-ob-foot]') as HTMLElement
 
@@ -139,7 +183,7 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
 
   function signature(data: OrderBookSyncInput): string {
     const pos = data.positions
-      .map((p) => `${p.id}:${p.qty}:${p.takeProfit ?? ''}:${p.stopLoss ?? ''}:${p.takeProfitTargets?.filter((target) => !target.filled).length ?? 0}`)
+      .map((p) => `${p.id}:${p.qty}:${p.realizedPnL ?? 0}:${p.takeProfit ?? ''}:${p.stopLoss ?? ''}:${p.takeProfitTargets?.filter((target) => !target.filled).length ?? 0}`)
       .join('|')
     const closed = data.closedTrades.length
       ? data.closedTrades
@@ -152,7 +196,7 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     const pending = data.pendingOrders
       .map((order) => `${order.id}:${order.kind}:${order.qty}:${order.triggerPrice}:${order.stopLoss ?? ''}:${order.takeProfit ?? ''}:${order.takeProfitTargets?.length ?? 0}`)
       .join('|')
-    return `${tab}|${page}|${rowsPerPage}|${data.provider}|${data.asset}|${pos}|${pending}|${closed}|${menuId ?? ''}|${selected.size}|${highlightedTrade ?? ''}|${historicalVizMode}`
+    return `${tab}|${page}|${moreColumns}|${data.provider}|${data.asset}|${pos}|${pending}|${closed}|${highlightedTrade ?? ''}|${historicalVizMode}`
   }
 
   function assetLabel(): string {
@@ -161,193 +205,195 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     return escapeHtml(provider ? `${provider}:${asset}` : asset)
   }
 
-  function closeMenu() {
-    if (!menuId) return
-    menuId = null
-    const open = bodyEl.querySelector('.rw-order-book__menu[data-open]')
-    if (open) open.removeAttribute('data-open')
+  const pnlHtml = (pnl: number, r: number | null) =>
+    `<span class="${pnlClass(pnl).trim()}">${pnl > 0 ? '+' : ''}${escapeHtml(opts.formatMoney(pnl))}${r == null ? '' : ` <small>${rText(r)}</small>`}</span>`
+
+  const nameHtml = (row: { direction: OpenPosition['direction'] }) =>
+    `<span class="rw-order-book__name"><b>${row.direction === 'long' ? 'Buy' : 'Sell'}</b> ${assetLabel()}</span>`
+
+  function positionPnl(pos: OpenPosition): number {
+    const mark = last.bidAsk
+      ? positionMarkPrice(pos.direction, last.bidAsk.bid, last.bidAsk.ask)
+      : last.markPrice
+    return positionUnrealized(pos, mark)
   }
 
-  function emptyRow(colspan: number): string {
-    return `<tr class="rw-order-book__empty-row"><td colspan="${colspan}"><div class="rw-order-book__empty">No data available</div></td></tr>`
+  function positionResultHtml(pos: OpenPosition): string {
+    const pnl = positionPnl(pos)
+    const risk =
+      pos.initialStopLoss == null
+        ? 0
+        : Math.abs(positionUnrealized({ ...pos, direction: 'long' }, pos.initialStopLoss))
+    return pnlHtml(pnl, risk > 0 ? pnl / risk : null)
   }
+
+  function tableHtml<T>(columns: Column<T>[], rows: T[], rowAttr: (row: T) => string): string {
+    return `<table class="rw-order-book__table"><thead><tr>${columns
+      .map((c) => `<th scope="col">${c.head || '<span class="rw-order-book__sr">Actions</span>'}</th>`)
+      .join('')}</tr></thead><tbody>${rows
+      .map(
+        (row) =>
+          `<tr ${rowAttr(row)}>${columns
+            .map((c) => `<td${c.cls ? ` class="${c.cls}"` : ''}${c.head ? ` data-label="${c.head}"` : ''}>${c.cell(row)}</td>`)
+            .join('')}</tr>`,
+      )
+      .join('')}</tbody></table>`
+  }
+
+  const emptyHtml = (text: string) => `<p class="rw-order-book__none">${text}</p>`
+  const FULL = 'rw-order-book__full'
 
   function renderOpen(): string {
-    const { rows, page: p, pages } = pageSlice(last.positions, page, rowsPerPage)
+    const { rows, page: p, pages } = pageSlice(last.positions, page, ROWS_PER_PAGE)
     page = p
-    const head = `<thead><tr>
-      <th class="rw-order-book__col-menu" scope="col"><span class="rw-order-book__sr">Actions</span></th>
-      <th scope="col">Asset</th>
-      <th scope="col">Side</th>
-      <th scope="col">Size</th>
-      <th scope="col">Take Profit</th>
-      <th scope="col">Stop Loss</th>
-      <th scope="col">Unrealized</th>
-      <th scope="col">Realized</th>
-      <th scope="col">Commission</th>
-    </tr></thead>`
-    if (!rows.length) {
-      return `<table class="rw-order-book__table">${head}<tbody>${emptyRow(9)}</tbody></table>${pagerHtml(pages)}`
-    }
-    const body = rows
-      .map((pos) => {
-        const mark = last.bidAsk
-          ? positionMarkPrice(pos.direction, last.bidAsk.bid, last.bidAsk.ask)
-          : last.markPrice
-        const uPnl = positionUnrealized(pos, mark)
-        const side = sideLabel(pos.direction)
-        const open = menuId === pos.id ? ' data-open' : ''
-        return `<tr data-rw-ob-pos="${escapeHtml(pos.id)}">
-          <td class="rw-order-book__col-menu">
-            <div class="rw-order-book__menu-wrap">
-              <button type="button" class="rw-order-book__more" data-rw-ob-more="${escapeHtml(pos.id)}" aria-label="Position actions" aria-haspopup="menu">${icons.dotsVertical}</button>
-              <div class="rw-order-book__menu" role="menu"${open}>
-                <button type="button" role="menuitem" data-rw-ob-close="${escapeHtml(pos.id)}">Close position</button>
-                <button type="button" role="menuitem" data-rw-ob-jump="${pos.entryTime}">Jump to entry</button>
-              </div>
-            </div>
-          </td>
-          <td class="rw-order-book__asset">${assetLabel()}</td>
-          <td class="${side.cls}">${side.text}</td>
-          <td class="rw-order-book__mono">${pos.qty} lots</td>
-          <td class="rw-order-book__mono">${pos.takeProfitTargets?.filter((target) => !target.filled).length ? `${pos.takeProfitTargets.filter((target) => !target.filled).length} targets` : naPrice(pos.takeProfit, opts.formatPrice)}</td>
-          <td class="rw-order-book__mono">${naPrice(pos.stopLoss, opts.formatPrice)}</td>
-          <td class="rw-order-book__mono rw-order-book__pnl${pnlClass(uPnl)}" data-rw-ob-upnl="${escapeHtml(pos.id)}">${escapeHtml(opts.formatMoney(uPnl))}</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatMoney(0))}</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatMoney(0))}</td>
-        </tr>`
-      })
-      .join('')
-    return `<table class="rw-order-book__table">${head}<tbody>${body}</tbody></table>${pagerHtml(pages)}`
+    if (!rows.length) return emptyHtml('No open trades. Press Buy or Sell to start one.')
+    const columns: Column<OpenPosition>[] = [
+      { head: 'Trade', cell: nameHtml },
+      { head: 'Lots', cell: (pos) => lots(pos.qty) },
+      {
+        head: 'Entry',
+        cell: (pos) =>
+          `<button type="button" class="rw-order-book__link" data-rw-ob-jump="${pos.entryTime}" title="Jump to entry">${escapeHtml(opts.formatPrice(pos.entryPrice))}</button>`,
+      },
+      { head: 'Stop loss', cell: (pos) => naPrice(pos.stopLoss, opts.formatPrice) },
+      {
+        head: 'Take profit',
+        cell: (pos) => {
+          const left = pos.takeProfitTargets?.filter((target) => !target.filled).length ?? 0
+          return left ? `${left} targets` : naPrice(pos.takeProfit, opts.formatPrice)
+        },
+      },
+      // Only once part of a trade has been closed is there anything to show here.
+      ...(rows.some((pos) => pos.realizedPnL)
+        ? [{ head: 'Realized', cell: (pos: OpenPosition) => pnlHtml(pos.realizedPnL ?? 0, null) }]
+        : []),
+      {
+        head: 'Result now',
+        cls: FULL,
+        cell: (pos) => `<span data-rw-ob-upnl="${escapeHtml(pos.id)}">${positionResultHtml(pos)}</span>`,
+      },
+      {
+        head: '',
+        cls: FULL,
+        cell: (pos) => {
+          const id = escapeHtml(pos.id)
+          return `<div class="rw-order-book__acts">
+            <button type="button" data-rw-ob-entry="${id}"${pos.stopLoss === pos.entryPrice ? ' disabled' : ''}>Stop to entry</button>
+            <button type="button" data-rw-ob-half="${id}"${pos.qty < 0.02 ? ' disabled' : ''}>Close half</button>
+            <button type="button" class="rw-order-book__acts-main" data-rw-ob-close="${id}">Close</button>
+          </div>`
+        },
+      },
+    ]
+    return tableHtml(columns, rows, (pos) => `data-rw-ob-pos="${escapeHtml(pos.id)}"`) + pagerHtml(pages)
   }
 
   function renderPending(): string {
-    const { rows, page: p, pages } = pageSlice(last.pendingOrders, page, rowsPerPage)
+    const { rows, page: p, pages } = pageSlice(last.pendingOrders, page, ROWS_PER_PAGE)
     page = p
-    const head = `<thead><tr>
-      <th class="rw-order-book__col-menu" scope="col"><span class="rw-order-book__sr">Actions</span></th>
-      <th scope="col">Asset</th>
-      <th scope="col">Side</th>
-      <th scope="col">Type</th>
-      <th scope="col">Size</th>
-      <th scope="col">Entry Price</th>
-      <th scope="col">Take Profit</th>
-      <th scope="col">Stop Loss</th>
-      <th scope="col">Journal</th>
-    </tr></thead>`
-    if (!rows.length) {
-      return `<table class="rw-order-book__table">${head}<tbody>${emptyRow(9)}</tbody></table>${pagerHtml(pages)}`
-    }
-    const body = rows
-      .map((order) => {
-        const side = sideLabel(order.direction)
-        const open = menuId === order.id ? ' data-open' : ''
-        return `<tr data-rw-ob-pending="${escapeHtml(order.id)}">
-          <td class="rw-order-book__col-menu">
-            <div class="rw-order-book__menu-wrap">
-              <button type="button" class="rw-order-book__more" data-rw-ob-more="${escapeHtml(order.id)}" aria-label="Pending order actions" aria-haspopup="menu">${icons.dotsVertical}</button>
-              <div class="rw-order-book__menu" role="menu"${open}>
-                <button type="button" role="menuitem" data-rw-ob-cancel="${escapeHtml(order.id)}">Cancel order</button>
-                <button type="button" role="menuitem" data-rw-ob-jump="${order.createdTime}">Jump to created time</button>
-              </div>
-            </div>
-          </td>
-          <td class="rw-order-book__asset">${assetLabel()}</td>
-          <td class="${side.cls}">${side.text}</td>
-          <td>${order.kind === 'limit' ? 'Limit' : 'Stop'}</td>
-          <td class="rw-order-book__mono">${order.qty} lots</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatPrice(order.triggerPrice))}</td>
-          <td class="rw-order-book__mono">${order.takeProfitTargets?.length ? `${order.takeProfitTargets.length} targets` : naPrice(order.takeProfit, opts.formatPrice)}</td>
-          <td class="rw-order-book__mono">${naPrice(order.stopLoss, opts.formatPrice)}</td>
-          <td>—</td>
-        </tr>`
-      })
-      .join('')
-    return `<table class="rw-order-book__table">${head}<tbody>${body}</tbody></table>${pagerHtml(pages)}`
+    if (!rows.length) return emptyHtml('No waiting orders. Choose Limit or Stop to place one.')
+    const columns: Column<PendingOrder>[] = [
+      { head: 'Trade', cell: nameHtml },
+      { head: 'Type', cell: (order) => (order.kind === 'limit' ? 'Limit' : 'Stop') },
+      { head: 'Lots', cell: (order) => lots(order.qty) },
+      {
+        head: 'Entry',
+        cell: (order) =>
+          `<button type="button" class="rw-order-book__link" data-rw-ob-jump="${order.createdTime}" title="Jump to created time">${escapeHtml(opts.formatPrice(order.triggerPrice))}</button>`,
+      },
+      { head: 'Stop loss', cell: (order) => naPrice(order.stopLoss, opts.formatPrice) },
+      {
+        head: 'Take profit',
+        cell: (order) =>
+          order.takeProfitTargets?.length
+            ? `${order.takeProfitTargets.length} targets`
+            : naPrice(order.takeProfit, opts.formatPrice),
+      },
+      {
+        head: '',
+        cls: FULL,
+        cell: (order) =>
+          `<div class="rw-order-book__acts"><button type="button" data-rw-ob-cancel="${escapeHtml(order.id)}">Cancel order</button></div>`,
+      },
+    ]
+    return tableHtml(columns, rows, (order) => `data-rw-ob-pending="${escapeHtml(order.id)}"`) + pagerHtml(pages)
+  }
+
+  const EXIT_REASON: Record<ClosedReplayTrade['exitReason'], string> = {
+    manual: 'You closed it',
+    take_profit: 'Take profit',
+    stop_loss: 'Stop loss',
+  }
+
+  function resultsHtml(): string {
+    const trades = last.closedTrades
+    const total = trades.reduce((sum, t) => sum + t.pnl, 0)
+    const wins = trades.filter((t) => t.pnl > 0).length
+    const inR = trades.map(closedTradeR).filter((r): r is number => r != null)
+    const average = inR.length ? inR.reduce((sum, r) => sum + r, 0) / inR.length : null
+    const mode = (value: HistoricalTradesVisualization, label: string) =>
+      `<button type="button" data-rw-ob-viz="${value}" aria-pressed="${historicalVizMode === value}">${label}</button>`
+    return `<div class="rw-order-book__results">
+      <span>Trades <b>${trades.length}</b></span>
+      <span>Win rate <b>${Math.round((wins / trades.length) * 100)}%</b></span>
+      ${average == null ? '' : `<span>Average <b class="${pnlClass(average).trim()}">${rText(average, 2)}</b></span>`}
+      <span>Total ${pnlHtml(total, null)}</span>
+      <div class="rw-order-book__viz" role="group" aria-label="Show Historical Trades as">${mode('drawing', 'Position Drawing')}${mode('arrows', 'Arrows')}</div>
+      <button type="button" data-rw-ob-columns aria-pressed="${moreColumns}">${moreColumns ? 'Fewer columns' : 'More columns'}</button>
+    </div>`
   }
 
   function renderClosed(): string {
-    const ordered = [...last.closedTrades].reverse()
-    const { rows, page: p, pages } = pageSlice(ordered, page, rowsPerPage)
+    const { rows, page: p, pages } = pageSlice([...last.closedTrades].reverse(), page, ROWS_PER_PAGE)
     page = p
-    const allOnPage = rows.length > 0 && rows.every((t) => selected.has(String(t.tradeNum)))
-    const vizToggle = `<div class="rw-order-book__historical-viz">
-      <label class="rw-order-book__viz-label">Show Historical Trades as</label>
-      <div class="rw-order-book__viz-radios">
-        <label class="rw-order-book__viz-radio">
-          <input type="radio" name="rw-ob-viz" value="drawing" ${historicalVizMode === 'drawing' ? 'checked' : ''} data-rw-ob-viz-mode />
-          <span>Position Drawing</span>
-        </label>
-        <label class="rw-order-book__viz-radio">
-          <input type="radio" name="rw-ob-viz" value="arrows" ${historicalVizMode === 'arrows' ? 'checked' : ''} data-rw-ob-viz-mode />
-          <span>Arrows</span>
-        </label>
-      </div>
-    </div>`
-    const head = `<thead><tr>
-      <th class="rw-order-book__col-check" scope="col">
-        <input type="checkbox" data-rw-ob-select-all ${allOnPage ? 'checked' : ''} aria-label="Select all on page" />
-      </th>
-      <th class="rw-order-book__col-journal" scope="col">Journal</th>
-      <th class="rw-order-book__col-tradeid" scope="col">Trade</th>
-      <th scope="col">Asset</th>
-      <th scope="col">Side</th>
-      <th scope="col">Date Start</th>
-      <th scope="col">Date End</th>
-      <th scope="col">Entry</th>
-      <th scope="col">Initial SL</th>
-      <th scope="col">Max TP</th>
-      <th scope="col">Max RR</th>
-      <th scope="col">Size</th>
-      <th scope="col">Close Avg</th>
-      <th scope="col">Realized</th>
-      <th scope="col">Commission</th>
-    </tr></thead>`
-    if (!rows.length) {
-      return `${vizToggle}<table class="rw-order-book__table">${head}<tbody>${emptyRow(15)}</tbody></table>${pagerHtml(pages)}`
-    }
-    const body = rows
-      .map((t) => {
-        const side = sideLabel(t.direction)
-        const id = String(t.tradeNum)
-        const checked = selected.has(id) ? 'checked' : ''
-        const marked = highlightedTrade === t.tradeNum
-        return `<tr data-rw-ob-trade="${id}"${marked ? ' class="rw-order-book__row--marked"' : ''}>
-          <td class="rw-order-book__col-check"><input type="checkbox" data-rw-ob-select="${id}" ${checked} aria-label="Select trade ${id}" /></td>
-          <td class="rw-order-book__col-journal"><button type="button" class="rw-order-book__journal-btn" data-rw-ob-journal="${id}" title="Open journal" aria-label="Open journal">${RW_JOURNAL_ICON_SVG}</button></td>
-          <td class="rw-order-book__col-tradeid"><span class="rw-order-book__trade-id">T${id}</span></td>
-          <td class="rw-order-book__asset">${assetLabel()}</td>
-          <td class="${side.cls}">${side.text}</td>
-          <td class="rw-order-book__mono"><button type="button" class="rw-order-book__link" data-rw-ob-mark="${id}" title="Mark this trade on the chart" aria-pressed="${marked ? 'true' : 'false'}">${escapeHtml(formatObDateTime(t.entryTime))}</button></td>
-          <td class="rw-order-book__mono">${escapeHtml(formatObDateTime(t.exitTime))}</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatPrice(t.entryPrice))}</td>
-          <td class="rw-order-book__mono">${naPrice(t.initialStopLoss, opts.formatPrice)}</td>
-          <td class="rw-order-book__mono">${naPrice(t.maxTakeProfit, opts.formatPrice)}</td>
-          <td class="rw-order-book__mono">${t.maxRiskReward == null || !Number.isFinite(t.maxRiskReward) ? 'N/A' : `${t.maxRiskReward.toFixed(2)}R`}</td>
-          <td class="rw-order-book__mono">${t.qty} lots</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatPrice(t.exitPrice))}</td>
-          <td class="rw-order-book__mono rw-order-book__pnl${pnlClass(t.pnl)}">${escapeHtml(opts.formatMoney(t.pnl))}</td>
-          <td class="rw-order-book__mono">${escapeHtml(opts.formatMoney(0))}</td>
-        </tr>`
-      })
-      .join('')
-    return `${vizToggle}<table class="rw-order-book__table">${head}<tbody>${body}</tbody></table>${pagerHtml(pages)}`
+    if (!rows.length) return emptyHtml('No closed trades yet.')
+    const extra = (columns: Column<ClosedReplayTrade>[]) => (moreColumns ? columns : [])
+    const price = (n: number) => escapeHtml(opts.formatPrice(n))
+    const columns: Column<ClosedReplayTrade>[] = [
+      { head: 'Trade', cell: (t) => `<span class="rw-order-book__trade-id">T${t.tradeNum}</span> ${nameHtml(t)}` },
+      ...extra([{ head: 'Opened', cls: FULL, cell: (t) => escapeHtml(formatObDateTime(t.entryTime)) }]),
+      {
+        head: 'Closed',
+        cls: FULL,
+        cell: (t) =>
+          `<button type="button" class="rw-order-book__link" data-rw-ob-mark="${t.tradeNum}" title="Mark this trade on the chart" aria-pressed="${highlightedTrade === t.tradeNum}">${escapeHtml(formatObDateTime(t.exitTime))}</button>`,
+      },
+      ...extra([{ head: 'Lots', cell: (t) => lots(t.qty) }]),
+      { head: 'Entry', cell: (t) => price(t.entryPrice) },
+      { head: 'Exit', cell: (t) => price(t.exitPrice) },
+      ...extra([
+        { head: 'Initial SL', cell: (t) => naPrice(t.initialStopLoss, opts.formatPrice) },
+        { head: 'Max TP', cell: (t) => naPrice(t.maxTakeProfit, opts.formatPrice) },
+        { head: 'Max RR', cell: (t) => (t.maxRiskReward == null ? 'None' : `${t.maxRiskReward.toFixed(2)}R`) },
+        { head: 'Commission', cell: (t) => escapeHtml(opts.formatMoney(t.commission ?? 0)) },
+      ]),
+      { head: 'Why it closed', cls: FULL, cell: (t) => EXIT_REASON[t.exitReason] ?? '' },
+      { head: 'Result', cls: FULL, cell: (t) => pnlHtml(t.pnl, closedTradeR(t)) },
+      {
+        head: 'Journal',
+        cls: FULL,
+        cell: (t) =>
+          `<button type="button" class="rw-order-book__journal-btn" data-rw-ob-journal="${t.tradeNum}" title="Open journal" aria-label="Open journal for trade ${t.tradeNum}">${RW_JOURNAL_ICON_SVG}</button>`,
+      },
+    ]
+    return (
+      tableHtml(
+        columns,
+        rows,
+        (t) => `data-rw-ob-trade="${t.tradeNum}"${highlightedTrade === t.tradeNum ? ' class="rw-order-book__row--marked"' : ''}`,
+      ) + pagerHtml(pages)
+    )
   }
 
   function pagerHtml(pages: number): string {
+    if (pages <= 1) return ''
     const prevDisabled = page <= 1 ? 'disabled' : ''
     const nextDisabled = page >= pages ? 'disabled' : ''
-    const sizeOpts = PAGE_SIZES.map(
-      (n) => `<option value="${n}"${n === rowsPerPage ? ' selected' : ''}>${n}</option>`,
-    ).join('')
     const pageOpts = Array.from({ length: pages }, (_, i) => {
       const n = i + 1
       return `<option value="${n}"${n === page ? ' selected' : ''}>${n}</option>`
     }).join('')
     return `<div class="rw-order-book__pager">
-      <label class="rw-order-book__pager-size">Rows per page
-        <select data-rw-ob-page-size aria-label="Rows per page">${sizeOpts}</select>
-      </label>
       <div class="rw-order-book__pager-nav">
         <button type="button" class="rw-order-book__page-btn" data-rw-ob-page="prev" ${prevDisabled} aria-label="Previous page">${icons.chartNavLeft}</button>
         <label class="rw-order-book__pager-page">
@@ -360,9 +406,16 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
   }
 
   function paintTabs() {
-    root.querySelectorAll<HTMLButtonElement>('[data-rw-ob-tab]').forEach((btn) => {
+    const counts = {
+      open: last.positions.length,
+      pending: last.pendingOrders.length,
+      closed: last.closedTrades.length,
+    }
+    tabsEl.querySelectorAll<HTMLButtonElement>('[data-rw-ob-tab]').forEach((btn) => {
       const on = btn.dataset.rwObTab === tab
       btn.setAttribute('aria-selected', on ? 'true' : 'false')
+      const count = btn.querySelector('.rw-order-book__count')
+      if (count) count.textContent = String(counts[btn.dataset.rwObTab as OrderBookTab])
     })
   }
 
@@ -371,9 +424,10 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     const table =
       tab === 'open' ? renderOpen() : tab === 'pending' ? renderPending() : renderClosed()
     const wrapEnd = table.indexOf('</table>')
-    const tableHtml = wrapEnd >= 0 ? table.slice(0, wrapEnd + 8) : table
+    const markup = wrapEnd >= 0 ? table.slice(0, wrapEnd + 8) : table
     const pager = wrapEnd >= 0 ? table.slice(wrapEnd + 8) : ''
-    bodyEl.innerHTML = tableHtml
+    headEl.innerHTML = tab === 'closed' && last.closedTrades.length ? resultsHtml() : ''
+    bodyEl.innerHTML = markup
     footEl.innerHTML = pager
     lastSig = signature(last)
   }
@@ -382,19 +436,13 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     last.positions.forEach((pos) => {
       const cell = bodyEl.querySelector(`[data-rw-ob-upnl="${CSS.escape(pos.id)}"]`)
       if (!cell) return
-      const mark = last.bidAsk
-        ? positionMarkPrice(pos.direction, last.bidAsk.bid, last.bidAsk.ask)
-        : last.markPrice
-      const uPnl = positionUnrealized(pos, mark)
-      cell.textContent = opts.formatMoney(uPnl)
-      cell.classList.toggle('rw-order-book__pnl--up', uPnl > 0)
-      cell.classList.toggle('rw-order-book__pnl--down', uPnl < 0)
+      cell.innerHTML = positionResultHtml(pos)
     })
   }
 
   function sync(data: OrderBookSyncInput) {
     last = data
-    const pages = Math.max(1, Math.ceil(currentRows() / rowsPerPage) || 1)
+    const pages = Math.max(1, Math.ceil(currentRows() / ROWS_PER_PAGE) || 1)
     if (page > pages) page = pages
     const sig = signature(data)
     if (sig === lastSig) {
@@ -410,30 +458,38 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     const tabBtn = t.closest<HTMLElement>('[data-rw-ob-tab]')
     if (tabBtn?.dataset.rwObTab) {
       const next = tabBtn.dataset.rwObTab as OrderBookTab
-      if (next === tab) return
-      tab = next
-      page = 1
-      menuId = null
+      if (next !== tab) {
+        tab = next
+        page = 1
+        fullRender()
+      }
+      opts.onTabPicked?.(next)
+      return
+    }
+    const viz = t.closest<HTMLElement>('[data-rw-ob-viz]')?.dataset.rwObViz
+    if (viz === 'drawing' || viz === 'arrows') {
+      historicalVizMode = viz
+      saveHistoricalVizMode()
+      if (highlightedTrade != null) opts.onHighlightTrade?.(highlightedTrade, viz)
       fullRender()
       return
     }
-    const more = t.closest<HTMLElement>('[data-rw-ob-more]')
-    if (more?.dataset.rwObMore) {
-      ev.stopPropagation()
-      const id = more.dataset.rwObMore
-      menuId = menuId === id ? null : id
+    if (t.closest('[data-rw-ob-columns]')) {
+      moreColumns = !moreColumns
       fullRender()
       return
     }
+    const half = t.closest<HTMLElement>('[data-rw-ob-half]')?.dataset.rwObHalf
+    if (half) return opts.onCloseHalf(half)
+    const entry = t.closest<HTMLElement>('[data-rw-ob-entry]')?.dataset.rwObEntry
+    if (entry) return opts.onStopToEntry(entry)
     const closeBtn = t.closest<HTMLElement>('[data-rw-ob-close]')
     if (closeBtn?.dataset.rwObClose) {
-      menuId = null
       opts.onClosePosition(closeBtn.dataset.rwObClose)
       return
     }
     const cancelBtn = t.closest<HTMLElement>('[data-rw-ob-cancel]')
     if (cancelBtn?.dataset.rwObCancel) {
-      menuId = null
       opts.onCancelPendingOrder(cancelBtn.dataset.rwObCancel)
       return
     }
@@ -466,66 +522,21 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
       fullRender()
       return
     }
-    if (!t.closest('.rw-order-book__menu-wrap')) closeMenu()
   }
 
   function onChange(ev: Event) {
     const t = ev.target as HTMLElement | null
     if (!t) return
-    if (t.matches('[data-rw-ob-viz-mode]')) {
-      const radio = t as HTMLInputElement
-      const mode = radio.value as HistoricalTradesVisualization
-      if (mode === 'drawing' || mode === 'arrows') {
-        historicalVizMode = mode
-        saveHistoricalVizMode()
-        if (highlightedTrade != null) {
-          opts.onHighlightTrade?.(highlightedTrade, historicalVizMode)
-        }
-        fullRender()
-      }
-      return
-    }
-    if (t.matches('[data-rw-ob-page-size]')) {
-      const n = Number((t as HTMLSelectElement).value)
-      rowsPerPage = (PAGE_SIZES as readonly number[]).includes(n)
-        ? (n as (typeof PAGE_SIZES)[number])
-        : 10
-      page = 1
-      fullRender()
-      return
-    }
     if (t.matches('[data-rw-ob-page-jump]')) {
       page = Math.max(1, Number((t as HTMLSelectElement).value) || 1)
       fullRender()
       return
     }
-    if (t.matches('[data-rw-ob-select-all]')) {
-      const on = (t as HTMLInputElement).checked
-      const ids = [...last.closedTrades]
-        .reverse()
-        .slice((page - 1) * rowsPerPage, page * rowsPerPage)
-        .map((tr) => String(tr.tradeNum))
-      if (on) ids.forEach((id) => selected.add(id))
-      else ids.forEach((id) => selected.delete(id))
-      fullRender()
-      return
-    }
-    const sel = t.closest<HTMLInputElement>('[data-rw-ob-select]')
-    if (sel?.dataset.rwObSelect) {
-      if (sel.checked) selected.add(sel.dataset.rwObSelect)
-      else selected.delete(sel.dataset.rwObSelect)
-    }
-  }
-
-  function onDocClick(ev: Event) {
-    const t = ev.target as Node | null
-    if (t && root.contains(t)) return
-    closeMenu()
   }
 
   root.addEventListener('click', onRootClick)
+  tabsEl.addEventListener('click', onRootClick)
   root.addEventListener('change', onChange)
-  document.addEventListener('click', onDocClick)
 
   fullRender()
 
@@ -534,13 +545,12 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
     selectTab(next: OrderBookTab) {
       tab = next
       page = 1
-      menuId = null
       fullRender()
     },
     destroy() {
       root.removeEventListener('click', onRootClick)
       root.removeEventListener('change', onChange)
-      document.removeEventListener('click', onDocClick)
+      tabsEl.removeEventListener('click', onRootClick)
     },
   }
 }

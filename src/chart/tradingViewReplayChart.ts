@@ -28,12 +28,17 @@ export type TvReplayChartApi = {
   getVisibleRange?: () => { from: number; to: number } | null
   getTimeScale: () => TvTimeScaleApi
   onVisibleRangeChanged?: () => TvSubscription
+  onDataLoaded?: () => { subscribe: (obj: object | null, cb: () => void, once?: boolean) => void }
+  selection?: () => { clear: () => void }
   createShape: (
     point: { time: number },
     options: Record<string, unknown>,
   ) => Promise<string | null>
   removeEntity: (id: string) => void
 }
+
+/** The faded area right of the scissor line, in TradingView's own page coordinates. */
+export type TvCutWash = { left: number; color: string }
 
 export type TvReplayWidgetApi = {
   resetCache: () => void
@@ -43,13 +48,15 @@ export type TvReplayWidgetApi = {
 const REPLAY_VISIBLE_SEC = 2 * 60 * 60
 /** Used on interval-swap refit and legacy fit paths. */
 const REPLAY_BAR_SPACING = 6
-/** Default boot viewport — 2 hours on the time axis (120 × 1m slots). */
+/** Longest sub-minute window on open. */
 const DEFAULT_BOOT_WINDOW_SEC = 2 * 60 * 60
-/**
- * Where the replay cursor sits in the boot window. 0.5 gives a 1h lookback of revealed
- * candles on the left and 1h of empty space on the right for replay to fill.
- */
-const BOOT_CURSOR_ANCHOR_RATIO = 0.5
+/** Width of one candle slot on open, the same for every interval. */
+const BOOT_CANDLE_PX = 14
+/** Narrow screens use thinner candles to keep enough of them in view; very wide ones fatter. */
+const BOOT_MIN_CANDLES = 40
+const BOOT_MAX_CANDLES = 140
+/** Where the replay cursor sits on open: history fills the chart, with some room to replay into. */
+const BOOT_CURSOR_ANCHOR_RATIO = 0.85
 const DEFAULT_BOOT_BAR_SPACING = 6
 const REPLAY_RIGHT_OFFSET = 12
 /** Bars to show after switching 1m/5m/15m so candles keep normal width. */
@@ -91,6 +98,8 @@ export type TvReplayChartController = {
     pastCount: number,
     barPeriodSec?: number,
   ) => void
+  /** Swap in a longer version of the current series without repainting or moving the cursor. */
+  extendSeries: (bars: Bar[], addedBefore: number) => void
   setReplayData: (
     pastBars: Bar[],
     allBars: Bar[],
@@ -113,7 +122,8 @@ export type TvReplayChartController = {
   setReplayPickPreview: (splitIndex: number, allBars: Bar[]) => void
   clearReplayPickPreview: () => void
   clearReplay: () => void
-  scrollReplayCursorIntoView: () => void
+  /** `keepTraderView`: leave the chart alone if the trader has already moved it. */
+  scrollReplayCursorIntoView: (keepTraderView?: boolean) => void
   /**
    * Show the window a footer range button (5d, 1d, ...) names: `spanSec` of history ending at
    * the replay cursor, plus a small empty margin on the right.
@@ -153,6 +163,9 @@ export type TvReplayChartController = {
   setReplayCursorVisible: (visible: boolean) => void
   /** Freeze pan/zoom while scissors pick is active (prevents chart drift / overlay misalignment). */
   setViewportFreeze: (viewport: TvLockedViewport | null) => void
+  /** Covers the chart with its own picture until `endCutTransition`, so a cut never shows it empty. */
+  beginCutTransition: (wash: TvCutWash) => void
+  endCutTransition: () => void
   setReplayLockedViewport: (viewport: TvLockedViewport | null) => void
   /** Replace series + replay cursor in one refresh while keeping pan/zoom (interval changes). */
   swapInterval: (
@@ -281,7 +294,16 @@ export function createTvReplayChartController(opts: {
    * inside TradingView's own document, so they can be positioned against the plot without
    * depending on anything about our side of the iframe.
    */
-  let resetBridgeEl: HTMLCanvasElement | null = null
+  /** One picture per canvas area, each inside the element that holds the real canvas. */
+  let resetBridgeEls: HTMLElement[] = []
+  /** `hold`: covering a chart that has no candles yet. `reveal`: gliding onto the new ones. */
+  let resetBridgePhase: 'idle' | 'hold' | 'reveal' = 'idle'
+  let resetBridgePlot: HTMLCanvasElement | null = null
+  /** Two prices and where they sat when the picture was taken. */
+  let resetBridgeScale: { high: number; low: number; yHigh: number; yLow: number } | null = null
+  let resetBridgeSeq = 0
+  let resetAwaitingData = false
+  let cutTransition = false
   let resetBridgeTimer: ReturnType<typeof setTimeout> | null = null
   let frozenLegend: { el: HTMLElement; clone: HTMLElement; visibility: string } | null = null
 
@@ -298,7 +320,14 @@ export function createTvReplayChartController(opts: {
       clearTimeout(resetBridgeTimer)
       resetBridgeTimer = null
     }
-    if (resetBridgeEl) resetBridgeEl.style.display = 'none'
+    resetBridgeSeq++
+    resetBridgePhase = 'idle'
+    resetBridgePlot = null
+    resetBridgeScale = null
+    resetAwaitingData = false
+    cutTransition = false
+    for (const el of resetBridgeEls) el.remove()
+    resetBridgeEls = []
     thawLegend()
   }
 
@@ -343,6 +372,10 @@ export function createTvReplayChartController(opts: {
     // text near-black — invisible on a dark chart. Kept as `fixed` so placement still comes from
     // the measured rect and not from wherever the parent happens to put it.
     parent.insertBefore(clone, el.nextSibling)
+    // TradingView's containers can offset `fixed` children, so measure and take the shift out.
+    const placed = clone.getBoundingClientRect()
+    clone.style.left = `${r.x * 2 - placed.x}px`
+    clone.style.top = `${r.y * 2 - placed.y}px`
     frozenLegend = { el, clone, visibility: el.style.visibility }
     el.style.visibility = 'hidden'
   }
@@ -364,43 +397,152 @@ export function createTvReplayChartController(opts: {
     return canvases.length ? { rect: target, canvases } : null
   }
 
-  const showResetBridge = () => {
+  const plotScale = (height: number) => {
+    const yHigh = height * 0.25
+    const yLow = height * 0.75
+    const high = priceForPlotY(yHigh)
+    const low = priceForPlotY(yLow)
+    return high != null && low != null && high > low ? { high, low, yHigh, yLow } : null
+  }
+
+  /** Stands a picture of the chart over the chart itself. Returns false when there is nothing to copy. */
+  const coverChart = (wash?: TvCutWash): boolean => {
     const doc = opts.getIframeDocument?.()
-    if (!doc?.body) return
-    try {
-      const plot = mainPlotCanvases(doc)
-      if (!plot) return
-      const { rect, canvases } = plot
-      const dpr = doc.defaultView?.devicePixelRatio || 1
-      let el = resetBridgeEl
-      if (!el || !el.isConnected) {
-        el = doc.createElement('canvas')
-        el.style.position = 'fixed'
-        el.style.pointerEvents = 'none'
-        el.style.zIndex = '40'
-        doc.body.appendChild(el)
-        resetBridgeEl = el
+    if (!doc?.body) return false
+    // While held, the chart underneath may be empty: the picture already up is the good one.
+    if (resetBridgePhase === 'hold' && resetBridgePlot?.isConnected) return true
+    hideResetBridge()
+    const plot = mainPlotCanvases(doc)
+    if (!plot) return false
+    const same = (x: DOMRect, y: DOMRect) =>
+      Math.abs(x.x - y.x) < 1 &&
+      Math.abs(x.y - y.y) < 1 &&
+      Math.abs(x.width - y.width) < 1 &&
+      Math.abs(x.height - y.height) < 1
+    // The plot, both scales and any indicator panes: whatever the reset empties.
+    const layers: { rect: DOMRect; sources: HTMLCanvasElement[] }[] = []
+    for (const source of doc.querySelectorAll('canvas')) {
+      const rect = source.getBoundingClientRect()
+      if (rect.width < 20 || rect.height < 12 || !source.width || !source.height) continue
+      const layer = layers.find((l) => same(l.rect, rect))
+      if (layer) layer.sources.push(source)
+      else layers.push({ rect, sources: [source] })
+    }
+    const dpr = doc.defaultView?.devicePixelRatio || 1
+    const covers: [HTMLElement, HTMLElement][] = []
+    for (const { rect, sources } of layers) {
+      const parent = sources[0]!.parentElement
+      if (!parent) continue
+      const origin = parent.getBoundingClientRect()
+      const box = doc.createElement('div')
+      box.setAttribute('data-rw-reset-bridge', '')
+      box.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;z-index:5;left:${rect.x - origin.x - parent.clientLeft}px;top:${rect.y - origin.y - parent.clientTop}px;width:${rect.width}px;height:${rect.height}px`
+      const copy = doc.createElement('canvas')
+      copy.width = Math.max(1, Math.round(rect.width * dpr))
+      copy.height = Math.max(1, Math.round(rect.height * dpr))
+      copy.style.cssText = 'display:block;width:100%;height:100%;transform-origin:0 0'
+      const g = copy.getContext('2d')
+      if (!g) continue
+      for (const source of sources) g.drawImage(source, 0, 0, copy.width, copy.height)
+      if (same(rect, plot.rect)) {
+        resetBridgePlot = copy
+        if (wash) {
+          // Keep the candles after the cut as faded as the picker showed them.
+          const from = Math.max(0, wash.left - rect.x) * dpr
+          g.fillStyle = wash.color
+          g.fillRect(from, 0, copy.width - from, copy.height)
+        }
       }
-      el.width = Math.max(1, Math.round(rect.width * dpr))
-      el.height = Math.max(1, Math.round(rect.height * dpr))
-      el.style.left = `${rect.x}px`
-      el.style.top = `${rect.y}px`
-      el.style.width = `${rect.width}px`
-      el.style.height = `${rect.height}px`
-      const g = el.getContext('2d')
-      if (!g) return
-      g.clearRect(0, 0, el.width, el.height)
-      for (const src of canvases) {
-        if (src === el || !src.width || !src.height) continue
-        g.drawImage(src, 0, 0, el.width, el.height)
+      box.append(copy)
+      covers.push([parent, box])
+    }
+    if (!resetBridgePlot) return false
+    // Attached together, after every canvas has been copied.
+    for (const [parent, box] of covers) parent.append(box)
+    resetBridgeScale = plotScale(plot.rect.height)
+    resetBridgeEls = covers.map(([, box]) => box)
+    resetBridgePhase = 'hold'
+    freezeLegend(doc)
+    return true
+  }
+
+  /** Never leave a stale picture up if the new candles or the frames stop coming. */
+  const armResetBridgeTimeout = () => {
+    if (resetBridgeTimer) clearTimeout(resetBridgeTimer)
+    resetBridgeTimer = setTimeout(hideResetBridge, 2500)
+  }
+
+  /** Glides the picture onto the new price scale while it fades into the redrawn chart. */
+  const revealChart = () => {
+    const covers = resetBridgeEls
+    const doc = resetBridgePlot?.ownerDocument
+    const view = doc?.defaultView
+    if (!doc || !view || resetBridgePhase !== 'hold') return
+    const seq = ++resetBridgeSeq
+    const ms = cutTransition ? 280 : 120
+    const height = resetBridgePlot?.getBoundingClientRect().height ?? 0
+    let last = ''
+    let steady = 0
+    let frames = 0
+    const settle = () => {
+      if (seq !== resetBridgeSeq || opts.isDisposed()) return
+      const now = plotScale(height)
+      const key = now ? `${now.high.toFixed(5)}|${now.low.toFixed(5)}` : ''
+      steady = key === last ? steady + 1 : 0
+      last = key
+      // The scale re-fits a frame or two after the candles arrive.
+      if (++frames < 30 && (frames < 3 || steady < 2)) {
+        view.requestAnimationFrame(settle)
+        return
       }
-      el.style.display = 'block'
+      resetBridgePhase = 'reveal'
+      // A fresh copy with the new values; the original would sit under the fading picture.
       freezeLegend(doc)
-      const view = doc.defaultView ?? window
-      view.requestAnimationFrame(() => view.requestAnimationFrame(hideResetBridge))
-      // The rAF pair does the work; this only guarantees the chart is never left behind a
-      // stale image if the frames stop coming (background tab, teardown mid-reset).
-      resetBridgeTimer = setTimeout(hideResetBridge, 400)
+      if (resetBridgeTimer) clearTimeout(resetBridgeTimer)
+      resetBridgeTimer = setTimeout(hideResetBridge, ms + 400)
+      const before = resetBridgeScale
+      const calm = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      if (before && resetBridgePlot && !calm) {
+        const yHigh = plotYForPrice(before.high)
+        const yLow = plotYForPrice(before.low)
+        if (yHigh != null && yLow != null && yLow > yHigh) {
+          const scale = (yLow - yHigh) / (before.yLow - before.yHigh)
+          const shift = yHigh - before.yHigh * scale
+          if (scale > 0.05 && scale < 20 && (Math.abs(scale - 1) > 0.002 || Math.abs(shift) > 0.5)) {
+            resetBridgePlot.animate(
+              [{ transform: 'none' }, { transform: `translateY(${shift}px) scaleY(${scale})` }],
+              { duration: ms, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', fill: 'forwards' },
+            )
+          }
+        }
+      }
+      for (const el of covers) {
+        el.animate([{ opacity: 1 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], {
+          duration: calm ? 1 : ms,
+          fill: 'forwards',
+        }).onfinish = () => {
+          if (resetBridgeEls === covers) hideResetBridge()
+        }
+      }
+    }
+    view.requestAnimationFrame(settle)
+  }
+
+  const showResetBridge = () => {
+    try {
+      if (!coverChart()) return
+      armResetBridgeTimeout()
+      resetAwaitingData = true
+      const seq = ++resetBridgeSeq
+      chart()?.onDataLoaded?.().subscribe(
+        null,
+        () => {
+          if (seq !== resetBridgeSeq) return
+          resetAwaitingData = false
+          revealChart()
+        },
+        true,
+      )
     } catch {
       hideResetBridge()
     }
@@ -1202,22 +1344,48 @@ export function createTvReplayChartController(opts: {
     return mid >= from - dataSpan && mid <= to + dataSpan
   }
 
-  const scrollReplayCursorIntoView = () => {
-    const revealed = opts.replayFeed.getRevealedCount()
-    const allTv = opts.replayFeed.getAllBars()
-    if (!allTv.length || revealed < 1) return
-    const anchorIdx = Math.min(revealed, allTv.length) - 1
-    applyViewportAroundBarIndex(anchorIdx, { preserveBarSpacing: false })
+  /** Only the newest re-assert loop may run; older ones would pull the chart their own way. */
+  let bootViewportRun = 0
+  let traderMovedView = false
+  let traderInputDoc: Document | null = null
+
+  const watchTraderInput = () => {
+    const doc = opts.getIframeDocument?.()
+    if (!doc || traderInputDoc === doc) return
+    traderInputDoc = doc
+    const took = () => {
+      traderMovedView = true
+      bootViewportRun++
+    }
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown']) {
+      doc.addEventListener(type, took, { capture: true, passive: true })
+    }
+  }
+
+  /** Read fresh each time: history added on the left renumbers every candle. */
+  const cursorBarIndex = (): number =>
+    Math.min(opts.replayFeed.getRevealedCount(), opts.replayFeed.getAllBars().length) - 1
+
+  const scrollReplayCursorIntoView = (keepTraderView = false) => {
+    if (cursorBarIndex() < 0) return
+    watchTraderInput()
+    if (keepTraderView && traderMovedView) return
+    traderMovedView = false
+    const run = ++bootViewportRun
+    if (!keepTraderView || !bootViewportLooksApplied(cursorBarIndex())) {
+      applyViewportAroundBarIndex(cursorBarIndex(), { preserveBarSpacing: false })
+    }
 
     // TV can re-fit to the data span right after resetData/getBars settle, which collapses
     // the window. Re-assert the bar layout until it sticks.
     const verifyBootViewport = (attempt = 0) => {
+      if (run !== bootViewportRun) return
       if (attempt >= BOOT_VIEWPORT_VERIFY_DELAYS.length || opts.isDisposed()) return
       // A pinned viewport means playback or the trader now owns the view — re-asserting the
       // boot window here would yank them back to it.
       if (frozenViewport || replayLockedViewport) return
-      if (!bootViewportLooksApplied(anchorIdx)) {
-        applyViewportAroundBarIndex(anchorIdx, { preserveBarSpacing: false })
+      if (!bootViewportLooksApplied(cursorBarIndex())) {
+        applyViewportAroundBarIndex(cursorBarIndex(), { preserveBarSpacing: false })
       }
       window.setTimeout(
         () => verifyBootViewport(attempt + 1),
@@ -1264,11 +1432,15 @@ export function createTvReplayChartController(opts: {
     return DEFAULT_BOOT_BAR_SPACING
   }
 
-  const defaultBootViewSpanSec = (periodSec: number): number => {
+  /** Candle slots across the chart on open. */
+  const bootVisibleBars = (): number => {
+    const periodSec = Math.max(1, opts.replayFeed.getBarPeriodSec())
     if (periodSec < 60) {
-      return Math.min(DEFAULT_BOOT_WINDOW_SEC, TICK_SWAP_VISIBLE_BARS * periodSec)
+      return Math.max(20, Math.min(TICK_SWAP_VISIBLE_BARS, Math.round(DEFAULT_BOOT_WINDOW_SEC / periodSec)))
     }
-    return DEFAULT_BOOT_WINDOW_SEC
+    const width = timeScale()?.width() ?? 0
+    const fit = width >= 50 ? Math.round(width / BOOT_CANDLE_PX) : 80
+    return Math.max(BOOT_MIN_CANDLES, Math.min(BOOT_MAX_CANDLES, fit))
   }
 
   /** Index of the last bar TV currently has in the series (truncated feed ends at the cursor). */
@@ -1304,9 +1476,7 @@ export function createTvReplayChartController(opts: {
    * cursor (revealed candles) and how many sit right of it (empty replay space).
    */
   const bootViewportLayout = (anchorIdx: number) => {
-    const period = Math.max(1, opts.replayFeed.getBarPeriodSec())
-    const viewSpan = defaultBootViewSpanSec(period)
-    const totalBars = Math.max(20, Math.min(600, Math.round(viewSpan / period)))
+    const totalBars = bootVisibleBars()
     const barsAfter = Math.max(1, Math.round(totalBars * (1 - BOOT_CURSOR_ANCHOR_RATIO)))
     // rightOffset is measured from the last bar in the series, not from the cursor.
     const rightOffset = Math.max(1, barsAfter + (anchorIdx - lastSeriesBarIndex()))
@@ -2210,6 +2380,13 @@ export function createTvReplayChartController(opts: {
       if (!sessionOpts?.deferRefresh) scheduleFullRefresh(true)
     },
 
+    extendSeries(bars, addedBefore) {
+      opts.replayFeed.extendSeries(bars, addedBefore)
+      if (lastPastCount > 0) lastPastCount += addedBefore
+      if (lastPickPreviewSplit >= 0) lastPickPreviewSplit += addedBefore
+      sessionBarsKey = ''
+    },
+
     primeIntervalFeed(bars, resolution, pastCount, barPeriodSec) {
       const key = `${resolution}|${bars.length}|${bars[0]?.time ?? ''}|${bars[bars.length - 1]?.time ?? ''}`
       sessionBarsKey = key
@@ -2522,6 +2699,22 @@ export function createTvReplayChartController(opts: {
       return priceForPlotY(plotY)
     },
 
+    beginCutTransition(wash) {
+      try {
+        // The click that picked the candle also selected it in TradingView.
+        chart()?.selection?.().clear()
+        if (!coverChart(wash)) return
+        cutTransition = true
+        armResetBridgeTimeout()
+      } catch {
+        hideResetBridge()
+      }
+    },
+
+    endCutTransition() {
+      if (cutTransition && !resetAwaitingData) revealChart()
+    },
+
     dispose() {
       if (refreshTimer) window.clearTimeout(refreshTimer)
       if (pickPreviewClampTimer) window.clearTimeout(pickPreviewClampTimer)
@@ -2531,9 +2724,6 @@ export function createTvReplayChartController(opts: {
       cancelIncrementalViewportRaf()
       clearCursorTimer()
       hideResetBridge()
-      thawLegend()
-      resetBridgeEl?.remove()
-      resetBridgeEl = null
     },
   }
 }
