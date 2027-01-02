@@ -76,8 +76,27 @@ export function canUseScalperAutoBreakEven(): boolean {
 export function isScalperModeActive(prefs: ReplayScalperModePrefs): boolean {
   return (
     (prefs.stopLoss.enabled && prefs.stopLoss.value > 0) ||
-    (prefs.takeProfit.enabled && prefs.takeProfit.value > 0)
+    (prefs.takeProfit.enabled && prefs.takeProfit.value > 0) ||
+    (prefs.autoBreakEven && canUseScalperAutoBreakEven())
   )
+}
+
+/**
+ * The same distance written in the other unit, at the given price. Pips get one decimal and
+ * percent two, with more only where that would distort a small distance or round it to zero.
+ */
+export function convertScalperDistance(
+  value: number,
+  to: ScalperDistanceUnit,
+  price: number,
+  pipSize: number,
+): number | null {
+  if (!(value > 0) || !(price > 0) || !(pipSize > 0)) return null
+  const next = to === 'pips' ? (price * value) / 100 / pipSize : ((value * pipSize) / price) * 100
+  if (!Number.isFinite(next)) return null
+  const fixed = to === 'pips' ? 1 : 2
+  const small = to === 'pips' ? 1 : 0.1
+  return Number(next < small ? next.toPrecision(2) : next.toFixed(fixed))
 }
 
 function distanceFromEntry(entryPrice: number, setting: ScalperProtectionSetting): number {
@@ -157,7 +176,8 @@ export function applyScalperProtection(
     account.setTakeProfit(position.id, prices.takeProfit)
     changed = true
   }
-  if (prefs.autoBreakEven && prices.stopLoss != null) {
+  // Any stop will do: the one set here or the one the trade was opened with.
+  if (prefs.autoBreakEven && (position.stopLoss ?? prices.stopLoss) != null) {
     account.setAutoBreakEven?.(position.id, true)
     changed = true
   }

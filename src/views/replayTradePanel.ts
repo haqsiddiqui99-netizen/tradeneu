@@ -5,8 +5,13 @@ import {
   type ReplayInstrumentSizing,
 } from '../replay/replayInstrumentSizing'
 import {
+  closedTradeR,
   isValidPendingOrderPrice,
   orderMarginUsd,
+  positionRewardUsd,
+  positionUnrealized,
+  type ClosedReplayTrade,
+  type OpenPosition,
   type PositionDirection,
 } from '../replay/replayPositions'
 
@@ -38,6 +43,14 @@ export type TradePanelChallenge = {
   totalLimit: number
   profitLeft: number
   profitGoal: number
+}
+
+/** The trades the card under Buy and Sell talks about. */
+export type TradePanelTrades = {
+  open: OpenPosition[]
+  /** Price an open trade would close at now. */
+  markFor: (pos: OpenPosition) => number
+  closed: ClosedReplayTrade[]
 }
 
 type Prefs = { mode: 'risk' | 'lots'; risk: number; slOn: boolean; tpOn: boolean; hidden: boolean }
@@ -82,6 +95,12 @@ export type MountReplayTradePanelOpts = {
   getScalperDistances: (price: number) => { stop: number | null; target: number | null }
   getCommission: () => number
   formatPrice: (n: number) => string
+  getTrades: () => TradePanelTrades | null
+  formatMoney: (n: number) => string
+  onStopToEntry: (id: string) => void
+  onCloseHalf: (id: string) => void
+  onCloseTrade: (id: string) => void
+  onNote: (tradeNum: number) => void
   onOrder: (direction: PositionDirection) => void
   onMoreOptions: () => void
   onPreview: (direction: PositionDirection | null) => void
@@ -101,13 +120,17 @@ export function mountReplayTradePanel(opts: MountReplayTradePanelOpts) {
   let edited = false
   let suggestedFor = ''
   let challenge: TradePanelChallenge | null = null
+  /** Open trade on the card; the newest one until the trader picks another. */
+  let shownId: string | null = null
+  let knownIds: string[] = []
+  let lastTradeNum: number | null = null
 
   const el = document.createElement('aside')
   el.className = 'rw-tp'
   el.setAttribute('aria-label', 'Trade')
   const levelRow = (key: 'sl' | 'tp', label: string) => `
     <div class="rw-tp__row">
-      <button type="button" class="rw-tp__switch" role="switch" data-tp-switch="${key}" aria-label="${label}"></button>
+      <button type="button" class="app-switch" role="switch" data-tp-switch="${key}" aria-label="${label}"></button>
       <label for="rw-tp-${key}">${label}</label>
       <div class="rw-tp__field"><input id="rw-tp-${key}" inputmode="decimal" autocomplete="off" data-tp-distance="${key}" /><span data-tp-unit></span></div>
     </div>`
@@ -170,7 +193,30 @@ export function mountReplayTradePanel(opts: MountReplayTradePanelOpts) {
       <button type="button" class="rw-tp__buy" data-tp-order="long">Buy<small></small></button>
       <button type="button" class="rw-tp__sell" data-tp-order="short">Sell<small></small></button>
     </div>
-    <button type="button" class="rw-tp__more" data-tp-more hidden title="Part targets and break-even">More options</button>`
+    <button type="button" class="rw-tp__more" data-tp-more hidden title="Part targets and break-even">More options</button>
+    <section class="rw-tp__trade" data-tp-trade aria-label="Your open trade" hidden>
+      <div class="rw-tp__trade-head"><strong>Your open trade</strong><span data-tp-trade-name></span>
+        <span class="rw-tp__pick" data-tp-pick hidden>
+          <button type="button" data-tp-pick-step="-1" aria-label="Older trade">‹</button><span></span><button type="button" data-tp-pick-step="1" aria-label="Newer trade">›</button>
+        </span>
+      </div>
+      <div class="rw-tp__trade-now"><b data-tp-trade-pnl></b><span data-tp-trade-r></span></div>
+      <div class="rw-tp__track" data-tp-track aria-hidden="true"><i></i><u></u><b></b></div>
+      <div class="rw-tp__ends"><span data-tp-end="sl"></span><span data-tp-end="tp"></span></div>
+      <p class="rw-tp__ratio" data-tp-ratio></p>
+      <div class="rw-tp__acts">
+        <button type="button" data-tp-act="entry" title="Move the stop loss to the entry price">Stop to entry</button>
+        <button type="button" data-tp-act="half">Close half</button>
+        <button type="button" data-tp-act="close">Close trade</button>
+      </div>
+    </section>
+    <section class="rw-tp__trade" data-tp-last aria-label="Your last trade" hidden>
+      <div class="rw-tp__trade-head"><strong>Your last trade</strong><span data-tp-last-name></span></div>
+      <div class="rw-tp__trade-now"><b data-tp-last-pnl></b><span data-tp-last-r></span></div>
+      <p class="rw-tp__ratio" data-tp-last-why></p>
+      <div class="rw-tp__acts rw-tp__acts--one"><button type="button" data-tp-act="note"></button></div>
+    </section>
+    <p class="rw-tp__total" data-tp-total hidden><span></span><b></b></p>`
   opts.root.appendChild(el)
 
   const q = <T extends HTMLElement>(selector: string) => el.querySelector(selector) as T
@@ -319,6 +365,131 @@ export function mountReplayTradePanel(opts: MountReplayTradePanelOpts) {
     setText(opts.openButton.querySelector('b'), `${lotText(p.qty)} lots`)
     setText(opts.openButton.querySelector('small'), p.wrong == null ? 'No stop loss' : `Risk ${usd(p.wrong)}`)
     syncChallenge(p.wrong)
+    syncTrades()
+  }
+
+  const paintMoney = (node: HTMLElement, n: number) => {
+    setText(node, `${n > 0 ? '+' : ''}${opts.formatMoney(n)}`)
+    node.classList.toggle('rw-tp__gain', n > 0)
+    node.classList.toggle('rw-tp__down', n < 0)
+  }
+  const rText = (r: number | null) => {
+    if (r == null) return ''
+    const shown = Math.round(r * 10) / 10 || 0
+    return `${shown > 0 ? '+' : ''}${shown.toFixed(1)}R`
+  }
+  const tradeName = (t: { direction: PositionDirection; qty: number }) =>
+    `${t.direction === 'long' ? 'Buy' : 'Sell'} ${lotText(t.qty)} lots`
+
+  function syncTrades() {
+    const trades = opts.getTrades()
+    const open = trades?.open ?? []
+    const closed = trades?.closed ?? []
+    const ids = open.map((pos) => pos.id)
+    const added = ids.filter((id) => !knownIds.includes(id))
+    if (added.length || !shownId || !ids.includes(shownId)) shownId = (added.at(-1) ?? ids.at(-1)) || null
+    knownIds = ids
+    const at = ids.indexOf(shownId ?? '')
+    const pos = open[at]
+    const card = q('[data-tp-trade]')
+    card.hidden = !pos
+    if (pos && trades) syncOpenTrade(pos, trades.markFor(pos), at, ids.length)
+
+    const last = closed.at(-1)
+    q('[data-tp-last]').hidden = !!pos || !last
+    lastTradeNum = last?.tradeNum ?? null
+    if (!pos && last) {
+      setText(q('[data-tp-last-name]'), tradeName(last))
+      paintMoney(q('[data-tp-last-pnl]'), last.pnl)
+      setText(q('[data-tp-last-r]'), rText(closedTradeR(last)))
+      const why = { take_profit: 'Closed at the take profit.', stop_loss: 'Closed at the stop loss.', manual: 'You closed it.' }
+      const noted = !!last.journal
+      setText(
+        q('[data-tp-last-why]'),
+        `${why[last.exitReason]}${noted ? '' : ' Write down why you took it while you remember.'}`,
+      )
+      setText(q('[data-tp-act="note"]'), noted ? 'Open note' : 'Add a note')
+    }
+
+    const total = q('[data-tp-total]')
+    total.hidden = !closed.length
+    if (closed.length) {
+      setText(total.querySelector('span'), `Session total, ${closed.length} ${closed.length === 1 ? 'trade' : 'trades'}`)
+      paintMoney(total.querySelector('b')!, closed.reduce((sum, trade) => sum + trade.pnl, 0))
+    }
+  }
+
+  function syncOpenTrade(pos: OpenPosition, mark: number, at: number, count: number) {
+    // Shorter words once the "1 of 2" arrows need room on the same line.
+    setText(q('[data-tp-trade] strong'), count > 1 ? 'Open trades' : 'Your open trade')
+    setText(q('[data-tp-trade-name]'), count > 1 ? tradeName(pos).replace(' lots', '') : tradeName(pos))
+    const pick = q('[data-tp-pick]')
+    pick.hidden = count < 2
+    setText(pick.querySelector('span'), `${at + 1} of ${count}`)
+    q<HTMLButtonElement>('[data-tp-pick-step="-1"]').disabled = at <= 0
+    q<HTMLButtonElement>('[data-tp-pick-step="1"]').disabled = at >= count - 1
+
+    const now = positionUnrealized(pos, mark)
+    paintMoney(q('[data-tp-trade-pnl]'), now)
+    const firstRisk = pos.initialStopLoss == null ? 0 : Math.abs(positionUnrealized(pos, pos.initialStopLoss))
+    setText(q('[data-tp-trade-r]'), rText(firstRisk > 0 ? now / firstRisk : null))
+
+    const left = (pos.takeProfitTargets ?? []).filter((target) => !target.filled).map((target) => target.price)
+    const target = left.length
+      ? pos.direction === 'long'
+        ? Math.max(...left)
+        : Math.min(...left)
+      : pos.takeProfit
+    const stop = pos.stopLoss
+    // After commission, so these agree with "If wrong" and "If right" above.
+    const fee = (pos.commission ?? 0) * Math.min(1, pos.qty / (pos.initialQty || pos.qty))
+    const stopMove = stop == null ? 0 : positionUnrealized(pos, stop)
+    const atStop = stop == null ? null : stopMove - fee
+    const grossReward = positionRewardUsd(pos)
+    const reward = grossReward == null ? null : grossReward - fee
+    const track = q('[data-tp-track]')
+    track.hidden = stop == null || target == null || target === stop
+    if (stop != null && target != null && target !== stop) {
+      const share = (price: number) => Math.max(0, Math.min(100, ((price - stop) / (target - stop)) * 100))
+      const entry = share(pos.entryPrice)
+      const price = share(mark)
+      const fill = track.querySelector('i')!
+      fill.style.left = `${Math.min(entry, price)}%`
+      fill.style.width = `${Math.abs(price - entry)}%`
+      track.querySelector('u')!.style.left = `${entry}%`
+      track.querySelector('b')!.style.left = `${price}%`
+      track.classList.toggle('rw-tp__track--down', now < 0)
+    }
+    const end = (key: 'sl' | 'tp', label: string, value: number | null) =>
+      setText(
+        q(`[data-tp-end="${key}"]`),
+        value == null ? `No ${label.toLowerCase()}` : `${label} ${value > 0 ? '+' : value < 0 ? '-' : ''}${usd(value)}`,
+      )
+    end('sl', 'Stop loss', atStop)
+    end('tp', 'Take profit', reward)
+
+    const ratio = q('[data-tp-ratio]')
+    let text = ''
+    let poor = false
+    if (atStop == null) {
+      text = 'Without a stop loss, the loss has no limit.'
+      poor = true
+    } else if (stop === pos.entryPrice) {
+      text = 'Your stop loss is at the entry price.'
+    } else if (stopMove > 0) {
+      text = atStop > 0 ? `Your stop loss keeps ${usd(atStop)} of profit.` : 'Your stop loss only covers the commission.'
+    } else if (reward != null && reward > 0) {
+      const risk = -atStop
+      poor = risk > reward
+      text = `You risk ${usd(risk)} to make ${usd(reward)}. Trades like this must win ${Math.round((risk / (risk + reward)) * 100)}% of the time to break even.`
+    } else text = `You risk ${usd(-atStop)}.`
+    setText(ratio, text)
+    ratio.classList.toggle('rw-tp__ratio--poor', poor)
+
+    q<HTMLButtonElement>('[data-tp-act="entry"]').disabled = stop === pos.entryPrice
+    const half = q<HTMLButtonElement>('[data-tp-act="half"]')
+    half.disabled = pos.qty < 0.02
+    half.title = half.disabled ? 'This is the smallest size, so it cannot be halved' : ''
   }
 
   function syncChallenge(wrong: number | null) {
@@ -410,6 +581,20 @@ export function mountReplayTradePanel(opts: MountReplayTradePanelOpts) {
     if (d.tpOrder) return opts.onOrder(d.tpOrder === 'short' ? 'short' : 'long')
     if (d.tpClose !== undefined || d.tpHide !== undefined) return setShown(false)
     if (d.tpMore !== undefined) return opts.onMoreOptions()
+    if (d.tpPickStep) {
+      shownId = knownIds[knownIds.indexOf(shownId ?? '') + Number(d.tpPickStep)] ?? shownId
+      return syncTrades()
+    }
+    if (d.tpAct === 'note') {
+      if (lastTradeNum != null) opts.onNote(lastTradeNum)
+      return
+    }
+    if (d.tpAct && shownId) {
+      if (d.tpAct === 'entry') opts.onStopToEntry(shownId)
+      else if (d.tpAct === 'half') opts.onCloseHalf(shownId)
+      else opts.onCloseTrade(shownId)
+      return
+    }
     error()
     if (d.tpType) {
       if (type() === 'market') entry = null

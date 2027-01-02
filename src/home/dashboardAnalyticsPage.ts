@@ -91,7 +91,7 @@ const sxaDayOpts = (): { value: number; label: string }[] =>
 // A broad set of IANA zones with friendly city labels, ordered west→east by UTC offset —
 // matches the reference timezone picker. "UTC" itself has no offset prefix; every other
 // entry is labelled "(UTC±H) City", with the offset computed live (so it stays DST-correct).
-const SXA_TIMEZONE_ZONES: { value: string; city: string }[] = [
+export const TIME_ZONES: { value: string; city: string }[] = [
   { value: 'Etc/UTC', city: 'UTC' },
   { value: 'Pacific/Honolulu', city: 'Honolulu' },
   { value: 'America/Anchorage', city: 'Anchorage' },
@@ -159,7 +159,7 @@ const SXA_TIMEZONE_ZONES: { value: string; city: string }[] = [
 
 // Computes a live, DST-correct "(UTC±H)" prefix for a given IANA zone (returns '' for UTC
 // itself, since it never gets an offset prefix in the reference design).
-function sxaTimezoneOffsetLabel(tz: string): string {
+export function timeZoneOffset(tz: string): string {
   if (tz === 'Etc/UTC') return ''
   try {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(new Date())
@@ -403,6 +403,23 @@ function buildFilterBarHtml(): string {
           </div>
         </div>
       </div>`
+}
+
+/** The Monte Carlo part, shared with the new Analytics page. */
+function monteCarloHtml(): string {
+  return `
+        <div class="sxa-section-title sxa-section-title--sim-header"><span data-i18n="analytics.montecarlo">${te('analytics.montecarlo')}</span> ${infoDot('analytics.tip.montecarlo')}</div>
+        <div class="sxa-card" style="margin-bottom:20px;">
+          <div class="sxa-mc-input-grid" data-sxa-mc-input-grid></div>
+          <div style="position:relative;">
+            <canvas data-sxa-mc-canvas style="margin-top:18px;"></canvas>
+            <div class="sxa-mc-tooltip-panel" data-sxa-mc-tooltip></div>
+          </div>
+          <p class="sxa-mc-note" data-i18n="analytics.mc.chartNote">${te('analytics.mc.chartNote')}</p>
+          <div class="sxa-section-title" style="margin:18px 0 10px;" data-i18n="analytics.simulationResults">${te('analytics.simulationResults')}</div>
+          <div class="sxa-sim-stats sxa-sim-stats--wide" data-sxa-mc-stats></div>
+        </div>
+`
 }
 
 export function buildAnalyticsPageHtml(): string {
@@ -672,18 +689,7 @@ export function buildAnalyticsPageHtml(): string {
       </div>
 
       <div class="sxa-tab-panel" data-sxa-panel="simulation">
-        <div class="sxa-section-title sxa-section-title--sim-header"><span data-i18n="analytics.montecarlo">${te('analytics.montecarlo')}</span> ${infoDot('analytics.tip.montecarlo')}</div>
-        <div class="sxa-card" style="margin-bottom:20px;">
-          <div class="sxa-mc-input-grid" data-sxa-mc-input-grid></div>
-          <div style="position:relative;">
-            <canvas data-sxa-mc-canvas style="margin-top:18px;"></canvas>
-            <div class="sxa-mc-tooltip-panel" data-sxa-mc-tooltip></div>
-          </div>
-          <p class="sxa-mc-note" data-i18n="analytics.mc.chartNote">${te('analytics.mc.chartNote')}</p>
-          <div class="sxa-section-title" style="margin:18px 0 10px;" data-i18n="analytics.simulationResults">${te('analytics.simulationResults')}</div>
-          <div class="sxa-sim-stats sxa-sim-stats--wide" data-sxa-mc-stats></div>
-        </div>
-
+${monteCarloHtml()}
         <div class="sxa-section-title sxa-section-title--sim-header">
           <span data-i18n="analytics.rrSimulator">${te('analytics.rrSimulator')}</span>
           ${infoDot('analytics.tip.rrSimulator')}
@@ -1091,7 +1097,7 @@ export function initAnalyticsPage(
       case 'strategy':
         return sxaStrategyOpts()
       case 'timezone':
-        return SXA_TIMEZONE_ZONES.map((z) => ({ value: z.value, label: `${sxaTimezoneOffsetLabel(z.value)}${z.city}` }))
+        return TIME_ZONES.map((z) => ({ value: z.value, label: `${timeZoneOffset(z.value)}${z.city}` }))
       case 'side':
         return sxaSideOpts()
       case 'outcome':
@@ -1354,8 +1360,8 @@ export function initAnalyticsPage(
       singlePills.push({ key: 'strategy', text: key ? translate(key) : filters.strategy })
     }
     if (filters.timezone !== 'Etc/UTC') {
-      const zone = SXA_TIMEZONE_ZONES.find((z) => z.value === filters.timezone)
-      singlePills.push({ key: 'timezone', text: zone ? `${sxaTimezoneOffsetLabel(zone.value)}${zone.city}` : filters.timezone })
+      const zone = TIME_ZONES.find((z) => z.value === filters.timezone)
+      singlePills.push({ key: 'timezone', text: zone ? `${timeZoneOffset(zone.value)}${zone.city}` : filters.timezone })
     }
     if (filters.timeStart !== '00:00' || filters.timeEnd !== '23:59') singlePills.push({ key: 'time', text: `${filters.timeStart} \u2013 ${filters.timeEnd}` })
     if (filters.dateFrom !== null) {
@@ -3858,6 +3864,12 @@ export function initAnalyticsPage(
     void computeMaeStats(trades)
   }
 
+  /** Draws only the Monte Carlo part. Boxes that are already there keep what was typed in them. */
+  function renderMonteCarlo() {
+    if (!root.querySelector('[data-sxa-mc-nsim]')) renderMcInputs(getFilteredTrades())
+    runMonteCarloFromInputs()
+  }
+
   function renderSimulationTab() {
     const trades = getFilteredTrades()
     if (!root.querySelector('[data-sxa-mc-nsim]')) renderMcInputs(trades)
@@ -3927,7 +3939,8 @@ export function initAnalyticsPage(
 
   /** Router entry: flip the visible sub-tab now, draw it after the frame is on screen. */
   function showMainTabDeferred(tab: AnalyticsTabSegment) {
-    activateMainTab(tab)
+    // The new page has more tabs than this one.
+    activateMainTab(tab === 'drawdown' || tab === 'simulation' ? tab : 'performance')
     requestAnimationFrame(() => window.setTimeout(renderStale, 0))
   }
 
@@ -4385,5 +4398,22 @@ export function initAnalyticsPage(
     invalidateAll()
   }
 
-  return { renderAll, showSession, invalidate: invalidateAll, renderStale, showTab: showMainTabDeferred }
+  return { renderAll, showSession, invalidate: invalidateAll, renderStale, showTab: showMainTabDeferred, renderMonteCarlo }
+}
+
+/** The Monte Carlo part on its own, for the new Analytics page. */
+export function mountMonteCarlo(
+  host: HTMLElement,
+  opts: { getTrades: () => SxaTrade[]; getStartingBalance: () => number },
+): { render: (fresh: boolean) => void } {
+  host.innerHTML = '<div class="sxa-analytics" data-sxa-root></div>'
+  const frame = host.firstElementChild!
+  const page = initAnalyticsPage(host, opts)
+  return {
+    /** `fresh` starts over, with boxes filled from the trades; otherwise it only draws again. */
+    render(fresh) {
+      if (fresh) frame.innerHTML = monteCarloHtml()
+      page.renderMonteCarlo()
+    },
+  }
 }

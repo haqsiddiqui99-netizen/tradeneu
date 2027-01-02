@@ -40,6 +40,7 @@ import {
   dashCodeToLocaleTag,
   resolveAppPath,
   resolveViewPath,
+  type AnalyticsTabSegment,
   type AppView,
 } from '../appPaths'
 import {
@@ -89,6 +90,7 @@ import { sessionProgress } from './homeStats'
 import { mountAccountPage } from '../views/mountAccountPage'
 import { mountSubscriptionPage } from '../views/mountSubscriptionPage'
 import { mountBillingPage, type BillingPageHandle, type MountBillingPageOptions } from '../views/mountBillingPage'
+import { mountAnalyticsPage } from './analyticsPage'
 import { buildAnalyticsPageHtml, initAnalyticsPage, type SxaTrade } from './dashboardAnalyticsPage'
 import type { AccountPageHandle, AccountTabKey, ProfileSessionStats } from '../views/mountAccountPage'
 import { postTelemetryEvent } from '../telemetry/telemetryApi'
@@ -381,6 +383,9 @@ function buildDashTopbarHtml(): string {
 /**
  * TraderLocal-style dark dashboard — session launcher & markets.
  */
+/** Set when the trader went back to the Analytics page as it was before. */
+const OLD_ANALYTICS_KEY = 'suplexity-analytics-old'
+
 export async function mountDashboardApp(root: HTMLElement): Promise<void> {
   document.documentElement.removeAttribute('data-theme')
   document.title = `Tradeneu — ${translate('nav.dashboard')}`
@@ -425,7 +430,11 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
           </div>
 
           <div class="sx-dash-testing-panel hidden" data-testing-panel="analytics" role="tabpanel" hidden>
-            <div class="sx-dash-analytics-deepdive" data-sxa-host>${buildAnalyticsPageHtml()}</div>
+            <div data-sx-analytics-page></div>
+            <div data-sx-analytics-old hidden>
+              <div class="an-back"><span data-i18n="an.oldNote">${te('an.oldNote')}</span> <button type="button" class="hb-link" data-sx-analytics-new data-i18n="an.new">${te('an.new')}</button></div>
+              <div class="sx-dash-analytics-deepdive" data-sxa-host>${buildAnalyticsPageHtml()}</div>
+            </div>
                 </div>
 
           <div class="sx-dash-testing-panel hidden" data-testing-panel="trades" role="tabpanel" hidden>
@@ -535,7 +544,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
           navigate({ view: 'testing', tab: 'trades' })
         },
         openAnalytics: (id) => {
-          sxAnalyticsPage?.showSession(id)
+          analytics.showSession(id)
           navigate({ view: 'testing', tab: 'analytics' })
         },
       })
@@ -567,7 +576,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
         applyDashTheme(appRoot, next)
         // Chart.js draws axis labels onto <canvas>, so they don't repaint on their own when
         // the CSS theme variables flip — force a redraw so they pick up the new text color.
-        sxAnalyticsPage?.renderAll()
+        analytics.redraw()
       })
     })
 
@@ -1176,7 +1185,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
           else showHomeTestingSection()
           setTestingTab(view.tab)
         }
-        if (view.tab === 'analytics') sxAnalyticsPage?.showTab(view.analyticsTab ?? 'performance')
+        if (view.tab === 'analytics') analytics.showTab(view.analyticsTab ?? 'performance')
         return
       }
       case 'chart': {
@@ -1242,10 +1251,10 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     if (tab === 'dashboard' || tab === 'sessions') syncRecentSessionsUi()
     if (tab === 'analytics') {
       // Let the new tab paint first; the charts fill in on the next frame.
-      sxAnalyticsPage?.invalidate()
+      analytics.invalidate()
       requestAnimationFrame(() => {
         window.setTimeout(() => {
-          if (activeTestingTab === 'analytics') sxAnalyticsPage?.renderStale()
+          if (activeTestingTab === 'analytics') analytics.draw()
         }, 0)
       })
     }
@@ -1293,9 +1302,7 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
     return rows
   }
 
-  function sxAnalyticsStartingBalance(): number {
-    const rows = sxCollectTradeRows()
-    const sessionIds = new Set(rows.map((r) => r.sessionId))
+  function sxAnalyticsStartingBalance(sessionIds = new Set(sxCollectTradeRows().map((r) => r.sessionId))): number {
     let total = 0
     let counted = 0
     for (const session of listSessions()) {
@@ -1881,13 +1888,64 @@ export async function mountDashboardApp(root: HTMLElement): Promise<void> {
       })
     : null
 
+  const analyticsHost = root.querySelector<HTMLElement>('[data-sx-analytics-page]')
+  const newAnalyticsPage = analyticsHost
+    ? mountAnalyticsPage(analyticsHost, {
+        getSessions: listSessions,
+        getBalance: (ids) => sxAnalyticsStartingBalance(ids),
+        onTabChange: (analyticsTab) => navigate({ view: 'testing', tab: 'analytics', analyticsTab }),
+        openOldView: () => analytics.useOld(true),
+      })
+    : null
+
+  /** The Analytics page, or the one before it for traders who still want that one. */
+  const analytics = {
+    old: localStorage.getItem(OLD_ANALYTICS_KEY) === '1',
+    invalidate() {
+      newAnalyticsPage?.invalidate()
+      sxAnalyticsPage?.invalidate()
+    },
+    draw() {
+      if (analytics.old) sxAnalyticsPage?.renderStale()
+      else newAnalyticsPage?.sync()
+    },
+    redraw() {
+      analytics.invalidate()
+      if (activeTestingTab === 'analytics') analytics.draw()
+    },
+    showTab(tab: AnalyticsTabSegment) {
+      newAnalyticsPage?.showTab(tab)
+      sxAnalyticsPage?.showTab(tab)
+    },
+    showSession(id: string) {
+      newAnalyticsPage?.showSession(id)
+      sxAnalyticsPage?.showSession(id)
+    },
+    show() {
+      if (analyticsHost) analyticsHost.hidden = analytics.old
+      const before = root.querySelector<HTMLElement>('[data-sx-analytics-old]')
+      if (before) before.hidden = !analytics.old
+    },
+    useOld(old: boolean) {
+      analytics.old = old
+      if (old) localStorage.setItem(OLD_ANALYTICS_KEY, '1')
+      else localStorage.removeItem(OLD_ANALYTICS_KEY)
+      analytics.show()
+      analytics.redraw()
+      const next = old ? '[data-sx-analytics-new]' : '[data-an="old"]'
+      root.querySelector<HTMLElement>(next)?.focus({ preventScroll: true })
+    },
+  }
+  analytics.show()
+  root.querySelector('[data-sx-analytics-new]')?.addEventListener('click', () => analytics.useOld(false))
+
   onLocaleChange((code) => {
     document.title = `Tradeneu — ${translate('nav.dashboard')}`
     syncDashLocaleUi(code)
     syncRecentSessionsUi()
     // Chart.js labels and KPI tooltips are built from JS strings, not
     // data-i18n markup, so the deep-dive analytics tab needs a manual re-render.
-    sxAnalyticsPage?.renderAll()
+    analytics.redraw()
     // Sidebar plan tag / note and the guest display name.
     applyAccountTierUi()
     syncSidebarProfile()

@@ -1455,6 +1455,10 @@
 }
 
 @media (max-width: 720px) {
+  /* Half a phone screen is too narrow to read or write in. */
+  .sx-trade-journal-overlay {
+    left: 0;
+  }
   .sx-trade-journal-dialog {
     padding: 18px 18px 26px;
   }

@@ -1,0 +1,69 @@
+/*
+ * The one on/off switch of the app. Put `app-switch` on the element that holds `aria-checked`, or
+ * on a child of it when the words beside the switch belong to the same button. The class is
+ * repeated so that page styles for plain buttons cannot change its shape.
+ */
+.app-switch.app-switch.app-switch {
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 36px;
+  min-width: 36px;
+  height: 22px;
+  min-height: 22px;
+  flex: 0 0 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: #8a90a0;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+/* A finger needs more room than the track. */
+.app-switch.app-switch.app-switch::before {
+  position: absolute;
+  inset: -9px -4px;
+  content: '';
+}
+
+.app-switch.app-switch.app-switch::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  content: '';
+  transition: left 0.15s;
+}
+
+.app-switch.app-switch.app-switch[aria-checked='true'],
+[aria-checked='true'] > .app-switch.app-switch.app-switch {
+  background: #4a63f7;
+}
+
+.app-switch.app-switch.app-switch[aria-checked='true']::after,
+[aria-checked='true'] > .app-switch.app-switch.app-switch::after {
+  left: 17px;
+}
+
+.app-switch.app-switch.app-switch:focus-visible {
+  outline: 2px solid #4a63f7;
+  outline-offset: 2px;
+}
+
+.app-switch.app-switch.app-switch:disabled,
+.app-switch.app-switch.app-switch[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-switch.app-switch.app-switch,
+  .app-switch.app-switch.app-switch::after {
+    transition: none;
+  }
+}

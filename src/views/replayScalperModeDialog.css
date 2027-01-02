@@ -82,7 +82,7 @@
 }
 
 .rw-scalper__card--enabled {
-  border-color: color-mix(in srgb, #089981 48%, var(--rw-border, #e0e3eb));
+  border-color: color-mix(in srgb, #4a63f7 48%, var(--rw-border, #e0e3eb));
 }
 
 .rw-scalper__card-head {
@@ -96,52 +96,6 @@
 .rw-scalper__break-even-copy > span {
   font-size: 16px;
   font-weight: 400;
-}
-
-.rw-scalper__switch {
-  position: relative;
-  width: 48px;
-  height: 21px;
-  flex: 0 0 48px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: #a8afbf;
-  cursor: pointer;
-  transition: background 160ms ease;
-}
-
-.rw-scalper__switch-thumb {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(19, 23, 34, 0.3);
-  transition: transform 160ms ease;
-}
-
-.rw-scalper__switch[aria-checked='true'] {
-  background: #089981;
-}
-
-.rw-scalper__switch[aria-checked='true'] .rw-scalper__switch-thumb {
-  transform: translateX(27px);
-}
-
-.rw-scalper__switch:disabled {
-  cursor: not-allowed;
-  opacity: 0.58;
-}
-
-/* The off track is a fixed mid grey rather than a token, so that it reads as a control instead
-   of as the card behind it. That value glares against the dark panel, so dark needs its own —
-   pitched a step above the card for the same reason. Kept to the unchecked state so the green
-   on-state below, which works on both themes, is left alone. */
-[data-chart-theme='dark'] .rw-scalper__switch[aria-checked='false'] {
-  background: #4a4a4a;
 }
 
 .rw-scalper__field-row {

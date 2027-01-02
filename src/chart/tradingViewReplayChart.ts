@@ -82,6 +82,8 @@ export type TvLockedViewport = {
   rightOffset?: number
   /** TV's own last-bar index when captured — rightOffset is only meaningful against it. */
   tvBaseIndex?: number
+  /** Open time of the last candle shown when captured. Unlike an index, it survives a reload. */
+  lastBarSec?: number
 }
 
 export type TvReplayChartController = {
@@ -166,6 +168,8 @@ export type TvReplayChartController = {
   /** Covers the chart with its own picture until `endCutTransition`, so a cut never shows it empty. */
   beginCutTransition: (wash: TvCutWash) => void
   endCutTransition: () => void
+  /** True while a picture covers a chart that is still refilling: nothing on it can be measured. */
+  isRefilling: () => boolean
   setReplayLockedViewport: (viewport: TvLockedViewport | null) => void
   /** Replace series + replay cursor in one refresh while keeping pan/zoom (interval changes). */
   swapInterval: (
@@ -304,6 +308,8 @@ export function createTvReplayChartController(opts: {
   let resetBridgeSeq = 0
   let resetAwaitingData = false
   let cutTransition = false
+  /** The new candles are another interval: nothing in the picture lines up with them. */
+  let swapTransition = false
   let resetBridgeTimer: ReturnType<typeof setTimeout> | null = null
   let frozenLegend: { el: HTMLElement; clone: HTMLElement; visibility: string } | null = null
 
@@ -326,6 +332,7 @@ export function createTvReplayChartController(opts: {
     resetBridgeScale = null
     resetAwaitingData = false
     cutTransition = false
+    swapTransition = false
     for (const el of resetBridgeEls) el.remove()
     resetBridgeEls = []
     thawLegend()
@@ -479,7 +486,7 @@ export function createTvReplayChartController(opts: {
     const view = doc?.defaultView
     if (!doc || !view || resetBridgePhase !== 'hold') return
     const seq = ++resetBridgeSeq
-    const ms = cutTransition ? 280 : 120
+    const ms = cutTransition ? 280 : swapTransition ? 180 : 120
     const height = resetBridgePlot?.getBoundingClientRect().height ?? 0
     let last = ''
     let steady = 0
@@ -502,7 +509,7 @@ export function createTvReplayChartController(opts: {
       resetBridgeTimer = setTimeout(hideResetBridge, ms + 400)
       const before = resetBridgeScale
       const calm = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      if (before && resetBridgePlot && !calm) {
+      if (before && resetBridgePlot && !calm && !swapTransition) {
         const yHigh = plotYForPrice(before.high)
         const yLow = plotYForPrice(before.low)
         if (yHigh != null && yLow != null && yLow > yHigh) {
@@ -757,6 +764,8 @@ export function createTvReplayChartController(opts: {
         void cc.setVisibleRange({
           from: normalizeChartTimeSec(target.from),
           to: normalizeChartTimeSec(target.to),
+        })?.catch(() => {
+          /* TV refuses a range while it has no candles */
         })
       }
     } catch {
@@ -826,6 +835,8 @@ export function createTvReplayChartController(opts: {
           void cc.setVisibleRange({
             from: normalizeChartTimeSec(target.from),
             to: normalizeChartTimeSec(target.to),
+          })?.catch(() => {
+            /* TV refuses a range while it has no candles */
           })
         }
       } catch {
@@ -912,12 +923,14 @@ export function createTvReplayChartController(opts: {
       const r = c.getVisibleRange()
       if (!r || !Number.isFinite(r.from) || !Number.isFinite(r.to)) return null
       const ts = c.getTimeScale()
+      const lastMs = opts.replayFeed.getAllBars()[lastSeriesBarIndex()]?.time
       return {
         from: normalizeChartTimeSec(r.from),
         to: normalizeChartTimeSec(r.to),
         barSpacing: ts.barSpacing?.(),
         rightOffset: ts.rightOffset?.(),
         tvBaseIndex: tvBaseIndex() ?? undefined,
+        lastBarSec: lastMs == null ? undefined : Math.floor(lastMs / 1000),
       }
     } catch {
       return null
@@ -942,6 +955,13 @@ export function createTvReplayChartController(opts: {
     if (!Number.isFinite(period) || period <= 0 || !Number.isFinite(saved.to)) return null
     const bars = opts.replayFeed.getAllBars()
     if (!bars.length) return null
+    // Counting candles is exact. Dividing time by the interval, below, also counts the hours the
+    // market was closed, which have no candle, and slides the chart by as many slots.
+    if (saved.lastBarSec != null && saved.rightOffset != null && Number.isFinite(saved.rightOffset)) {
+      const wasLast = opts.replayFeed.findBarIndexAtOrBeforeTimeSec(saved.lastBarSec)
+      const removed = wasLast - lastSeriesBarIndex()
+      if (removed >= 0) return saved.rightOffset + removed
+    }
     const edgeSec = normalizeChartTimeSec(saved.to)
     const edgeIdx = opts.replayFeed.findBarIndexAtOrBeforeTimeSec(edgeSec)
     const edgeBar = bars[edgeIdx]
@@ -1157,13 +1177,14 @@ export function createTvReplayChartController(opts: {
     }
 
     try {
+      // Keep the candle size the trader was looking at, as TradingView does on its own charts. A
+      // window scrolled into history means nothing in another interval, so that returns to the cursor.
       const ts = c.getTimeScale()
-      ts.setBarSpacing(REPLAY_BAR_SPACING)
-      ts.setRightOffset(REPLAY_RIGHT_OFFSET)
-      await c.setVisibleRange(
-        { from: firstSec - step * 2, to: lastSec + step * 3 },
-        { percentRightMargin: 12 },
-      )
+      const spacing = ts.barSpacing?.()
+      if (spacing == null || !(spacing >= 2 && spacing <= 40)) ts.setBarSpacing(REPLAY_BAR_SPACING)
+      const offset = ts.rightOffset?.()
+      if (offset == null || !(offset >= 2 && offset <= 40)) ts.setRightOffset(REPLAY_RIGHT_OFFSET)
+      notifyRangeListeners()
     } catch {
       /* TV may reject on small screens */
     }
@@ -1188,6 +1209,7 @@ export function createTvReplayChartController(opts: {
     if (swapOpts?.refit === true) {
       replayLockedViewport = null
       scheduleFullRefresh(true)
+      swapTransition = resetBridgePhase !== 'idle'
       scheduleIntervalSwapRefit(bars, pastCountClamped)
     } else if (
       lockedViewport &&
@@ -1410,7 +1432,9 @@ export function createTvReplayChartController(opts: {
     const margin = Math.max(60, opts.replayFeed.getBarPeriodSec()) * 10
     beginProgrammaticViewportRestore()
     try {
-      void c.setVisibleRange({ from: lastSec - spanSec, to: lastSec + margin })
+      void c.setVisibleRange({ from: lastSec - spanSec, to: lastSec + margin })?.catch(() => {
+        /* TV refuses a range while it has no candles */
+      })
     } catch {
       /* TV may reject a range while it is still loading */
     }
@@ -1702,6 +1726,9 @@ export function createTvReplayChartController(opts: {
     }
 
     const prevPastCount = lastPastCount
+    // Right after an interval change `lastPastCount` is unknown, but the feed knows how many candles
+    // it gave the chart. Fewer now means candles have to go, which a feed-only update cannot do.
+    const dropsShownBars = prevPastCount < 0 && pastCount < opts.replayFeed.getRevealedCount()
 
     if (opts2?.pickPreview) {
       opts.replayFeed.setPickSplitIndex(pastCount - 1)
@@ -1716,7 +1743,10 @@ export function createTvReplayChartController(opts: {
     const sameRevealCount =
       pastCount === prevPastCount && pastBars.length > 0 && !opts2?.pickPreview
     const replayRewind =
-      !opts2?.pickPreview && prevPastCount > 0 && pastCount < prevPastCount
+      !opts2?.pickPreview &&
+      (prevPastCount > 0
+        ? pastCount < prevPastCount
+        : dropsShownBars && (opts2?.stepPreserveView === true || opts2?.decoupledStepOnly === true))
     const replayStepForward =
       opts2?.playing &&
       !opts2?.pickPreview &&
@@ -1745,6 +1775,12 @@ export function createTvReplayChartController(opts: {
         opts.replayFeed.setRevealCountIfChanged(pastCount)
       }
       const last = pastBars[pastCount - 1]
+      // The candle that was still forming may have been finished by this step.
+      const finished = prevPastCount > 0 && pastCount > prevPastCount ? pastBars[prevPastCount - 1] : null
+      if (finished) {
+        opts.replayFeed.patchBarAtIndex(prevPastCount - 1, finished)
+        if (opts2?.decoupled && !opts2.force && streamBars) opts.replayFeed.emitRealtimeBar(barToTv(finished))
+      }
       if (last) opts.replayFeed.patchBarAtIndex(pastCount - 1, last)
     }
 
@@ -1840,7 +1876,7 @@ export function createTvReplayChartController(opts: {
     if (
       !opts2?.pickPreview &&
       replayRewind &&
-      (opts2?.force === true || opts2?.playing || pastCount < prevPastCount)
+      (opts2?.force === true || opts2?.playing || dropsShownBars || pastCount < prevPastCount)
     ) {
       if (holdViewport) {
         refreshWithLockedViewport()
@@ -2187,8 +2223,10 @@ export function createTvReplayChartController(opts: {
     const bars = opts.replayFeed.getAllBars()
     const slotSec = Math.max(1, opts.replayFeed.getBarPeriodSec())
     let best = Infinity
-    for (const ratio of [0.5, 0.35, 0.65]) {
-      const probeX = w * ratio
+    // The spots beside the last candle are for a chart whose middle is still empty.
+    const probes = [w * 0.5, w * 0.35, w * 0.65, geo.refX - geo.spacing, geo.refX - geo.spacing * 5]
+    for (const probeX of probes) {
+      if (probeX < 0 || probeX > w) continue
       const j = Math.round(geo.refIdx + (probeX - geo.refX) / geo.spacing)
       const bar = bars[j]
       if (!bar) continue
@@ -2217,7 +2255,8 @@ export function createTvReplayChartController(opts: {
     if (rightOffset == null || !Number.isFinite(rightOffset)) return null
     const bars = opts.replayFeed.getAllBars()
     if (!bars.length) return null
-    const refX = w - rightOffset * spacing
+    // `refX` is the centre of the last candle: TradingView puts half a slot and one pixel after it.
+    const refX = w - (rightOffset + 0.5) * spacing - 1
     if (!Number.isFinite(refX)) return null
 
     let best: UniformBarGeometry | null = null
@@ -2414,18 +2453,12 @@ export function createTvReplayChartController(opts: {
       if (!canStreamRealtimeBars()) return false
 
       const pastCount = displayBars.length
-      const prevCount = lastPastCount
+      // Right after the feed was primed the count comes from what it gave the chart.
+      const prevCount = lastPastCount < 0 ? opts.replayFeed.getRevealedCount() : lastPastCount
 
+      // Going back needs candles removed, which only a full paint can do.
       if (pastCount < prevCount) return false
-
-      // Feed just primed (lastPastCount reset) — patch forming bar only; do not flood realtime emits.
-      if (prevCount < 0) {
-        const last = displayBars[pastCount - 1]!
-        opts.replayFeed.patchBarAtIndex(pastCount - 1, last)
-        opts.replayFeed.emitRealtimeBar(barToTv(last))
-        lastPastCount = pastCount
-        return true
-      }
+      if (lastPastCount < 0 && pastCount - prevCount > maxRealtimeEmitBatch()) return false
 
       if (pastCount === prevCount && prevCount > 0) {
         const last = displayBars[pastCount - 1]!
@@ -2435,7 +2468,8 @@ export function createTvReplayChartController(opts: {
         return true
       }
 
-      const emitFrom = prevCount > 0 ? prevCount : 0
+      // From the candle that was still forming: this step may have finished it.
+      const emitFrom = Math.max(0, prevCount - 1)
       opts.replayFeed.setRevealCountIfChanged(pastCount)
       for (let i = emitFrom; i < pastCount; i++) {
         const b = displayBars[i]!
@@ -2713,6 +2747,10 @@ export function createTvReplayChartController(opts: {
 
     endCutTransition() {
       if (cutTransition && !resetAwaitingData) revealChart()
+    },
+
+    isRefilling() {
+      return resetBridgePhase === 'hold'
     },
 
     dispose() {

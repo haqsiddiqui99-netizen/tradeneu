@@ -193,7 +193,7 @@ export function createReplayPlaceOrderDialog(opts: {
           </div>
 
           <section class="rw-place-order__toggle-card" data-po-sl-card>
-            <button type="button" class="rw-place-order__switch" role="switch" aria-checked="false" data-po-toggle="sl"><span></span></button>
+            <button type="button" class="app-switch" role="switch" aria-checked="false" data-po-toggle="sl"></button>
             <strong>Stop Loss</strong>
           </section>
           <div class="rw-place-order__expand" data-po-sl-fields hidden>
@@ -216,7 +216,7 @@ export function createReplayPlaceOrderDialog(opts: {
           </div>
 
           <section class="rw-place-order__toggle-card" data-po-tp-card>
-            <button type="button" class="rw-place-order__switch" role="switch" aria-checked="false" data-po-toggle="tp"><span></span></button>
+            <button type="button" class="app-switch" role="switch" aria-checked="false" data-po-toggle="tp"></button>
             <strong>Take Profit</strong>
           </section>
           <div class="rw-place-order__expand" data-po-tp-fields hidden>
@@ -250,7 +250,7 @@ export function createReplayPlaceOrderDialog(opts: {
           </section>
 
           <section class="rw-place-order__toggle-card rw-place-order__toggle-card--break-even" data-po-be-card>
-            <button type="button" class="rw-place-order__switch" role="switch" aria-checked="false" data-po-toggle="be"><span></span></button>
+            <button type="button" class="app-switch" role="switch" aria-checked="false" data-po-toggle="be"></button>
             <strong>Auto Break-even</strong>
             <span class="rw-place-order__pro">Premium</span>
           </section>

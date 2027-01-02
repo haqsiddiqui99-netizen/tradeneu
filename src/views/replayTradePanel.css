@@ -264,46 +264,6 @@
   font-size: 13px;
 }
 
-.rw-tp .rw-tp__switch {
-  position: relative;
-  width: 36px;
-  height: 22px;
-  padding: 0;
-  border-radius: 11px;
-  background: var(--tp-outline);
-}
-
-.rw-tp__switch::before {
-  content: '';
-  position: absolute;
-  inset: -9px -4px;
-}
-
-.rw-tp__switch::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: left 0.15s;
-}
-
-.rw-tp .rw-tp__switch[aria-checked='true'] {
-  background: var(--tp-accent);
-}
-
-.rw-tp__switch[aria-checked='true']::after {
-  left: 17px;
-}
-
-.rw-tp__switch:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .rw-tp__size {
   display: grid;
   gap: 8px;
@@ -413,6 +373,163 @@
 
 .rw-tp .rw-tp__sell {
   background: #c22f47;
+}
+
+.rw-tp__trade {
+  display: grid;
+  gap: 7px;
+  padding-top: 11px;
+  border-top: 1px solid var(--tp-line);
+}
+
+.rw-tp__trade-head,
+.rw-tp__trade-now,
+.rw-tp__ends,
+.rw-tp__total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rw-tp__trade-head strong {
+  font-weight: 700;
+}
+
+.rw-tp__trade-head span,
+.rw-tp__trade-now span,
+.rw-tp__ends,
+.rw-tp__ratio,
+.rw-tp__total {
+  color: var(--tp-muted);
+  font-size: 13px;
+}
+
+.rw-tp__trade-head > [data-tp-trade-name] {
+  flex: 1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rw-tp__pick {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.rw-tp .rw-tp__pick button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--tp-text);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.rw-tp__trade-now b {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.rw-tp__trade .rw-tp__gain,
+.rw-tp__total .rw-tp__gain {
+  color: var(--tp-up);
+}
+
+.rw-tp__trade .rw-tp__down,
+.rw-tp__total .rw-tp__down,
+.rw-tp__ratio--poor {
+  color: var(--tp-down);
+}
+
+/* Stop loss on the left, take profit on the right, whichever way the trade goes. */
+.rw-tp__track {
+  position: relative;
+  height: 8px;
+  margin: 4px 7px 2px;
+  border-radius: 4px;
+  background: var(--tp-soft);
+  box-shadow: inset 0 0 0 1px var(--tp-line);
+}
+
+.rw-tp__track i,
+.rw-tp__track u,
+.rw-tp__track b {
+  position: absolute;
+}
+
+.rw-tp__track i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--tp-up);
+}
+
+.rw-tp__track u {
+  top: -3px;
+  width: 2px;
+  height: 14px;
+  margin-left: -1px;
+  background: var(--tp-outline);
+}
+
+.rw-tp__track b {
+  top: -3px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border: 2px solid var(--tp-panel);
+  border-radius: 50%;
+  background: var(--tp-up);
+}
+
+.rw-tp__track--down i,
+.rw-tp__track--down b {
+  background: var(--tp-down);
+}
+
+.rw-tp__ratio,
+.rw-tp__total {
+  margin: 0;
+}
+
+.rw-tp__acts {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 6px;
+}
+
+.rw-tp__acts--one {
+  grid-template-columns: 1fr;
+}
+
+.rw-tp .rw-tp__acts button {
+  min-height: 34px;
+  padding: 0 4px;
+  border: 1px solid var(--tp-outline);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rw-tp .rw-tp__acts button:hover:not(:disabled),
+.rw-tp .rw-tp__pick button:hover:not(:disabled) {
+  background: var(--tp-soft);
+}
+
+.rw-tp__acts button:disabled,
+.rw-tp__pick button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rw-tp__total {
+  padding-top: 9px;
+  border-top: 1px solid var(--tp-line);
+}
+
+.rw-tp__total b {
+  font-weight: 650;
 }
 
 .rw-tp__go button:hover {
@@ -872,6 +989,16 @@
     align-items: center;
     justify-content: space-between;
     font-size: 17px;
+  }
+
+  .rw-tp .rw-tp__acts button {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  .rw-tp .rw-tp__pick button {
+    width: 40px;
+    height: 40px;
   }
 
   .rw-tp .rw-tp__sheet-head button {

@@ -1,7 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 import type { Bar } from '../types'
 import type { IntervalPick } from '../views/chartIntervalCatalog'
-import { aggregateOHLCV, barBucketEndSec, barBucketStartSec } from './aggregateBars'
+import { barBucketEndSec, barBucketStartSec } from './aggregateBars'
 
 const SUB_BAR_SEC = 60
 
@@ -28,8 +28,8 @@ export function canDecoupleMinuteReplay(chartPick: IntervalPick, replayPick: Int
 }
 
 /**
- * Minute chart + coarser minute replay step (e.g. 1m chart, 3m replay): advance N chart bars
- * per play tick instead of using aggregated step-bar transport.
+ * Minute chart + coarser minute replay step (e.g. 1m chart, 3m replay): the replay walks the chart
+ * bars and reveals several per step.
  */
 export function chartBarsPerReplayStep(chartPick: IntervalPick, replayPick: IntervalPick): number {
   const chartSec = chartPick.stepSec ?? 60
@@ -60,17 +60,55 @@ export function effectiveReplayStepSec(stepBars: Bar[], pickStepSec: number): nu
   return pickStepSec
 }
 
+/**
+ * Bars a decoupled replay walks over. Minute steps walk the 1m candles themselves and jump several
+ * at a time (see {@link steppedReplayIndex}), so the cursor can stand on any minute.
+ */
 export function buildReplayStepBars(
   source1m: Bar[],
   replayPick: IntervalPick,
   subMinuteStepBars?: Bar[],
 ): Bar[] {
-  const step = replayPick.stepSec ?? 60
-  if (step < 60) {
+  if (isSubMinuteReplayPick(replayPick)) {
     return subMinuteStepBars?.length ? subMinuteStepBars.slice() : []
   }
-  if (step <= 60) return source1m.slice()
-  return aggregateOHLCV(source1m, step)
+  return source1m.slice()
+}
+
+/** Seconds covered by one bar of {@link buildReplayStepBars}. */
+export function replayStepBarSec(stepBars: Bar[], replayPick: IntervalPick): number {
+  return isSubMinuteReplayPick(replayPick)
+    ? effectiveReplayStepSec(stepBars, replayPick.stepSec ?? 60)
+    : 60
+}
+
+/**
+ * 1-based index one replay step away. Steps end on the clock, like the candles of that interval:
+ * a 5m step from 10:07 stops at 10:10, and one that meets a market break stops at the next candle
+ * that traded.
+ */
+export function steppedReplayIndex(
+  bars: Bar[],
+  index: number,
+  direction: 1 | -1,
+  replayStepSec: number,
+): number {
+  if (direction > 0) {
+    const next = bars[index]
+    if (!next) return index + 1
+    return alignedReplayIndex(bars, index + 1, replayStepSec)
+  }
+  const current = bars[Math.min(index, bars.length) - 1]
+  if (!current) return 1
+  return Math.max(1, lowerBoundBarIndex(bars, barBucketStartSec(Number(current.time), replayStepSec)))
+}
+
+/** Index of the last bar inside the replay step that holds bar `index` (1-based). */
+export function alignedReplayIndex(bars: Bar[], index: number, replayStepSec: number): number {
+  const bar = bars[index - 1]
+  if (!bar) return index
+  const end = barBucketEndSec(barBucketStartSec(Number(bar.time), replayStepSec), replayStepSec)
+  return Math.max(index, lowerBoundBarIndex(bars, end))
 }
 
 /** Exclusive wall-clock end of replay cursor after revealing `stepIndex` step bars (1-based). */
@@ -81,7 +119,7 @@ export function cursorEndSecForStepIndex(
 ): number {
   if (!stepBars.length || stepIndex < 1) return 0
   const i = Math.max(0, Math.min(stepBars.length - 1, Math.round(stepIndex) - 1))
-  return Number(stepBars[i]!.time) + replayStepSec
+  return barBucketEndSec(Number(stepBars[i]!.time), replayStepSec)
 }
 
 /** First bar index where `bar.time >= tSec`. */
@@ -119,7 +157,7 @@ export function stepIndexForCursorEnd(
   let hi = stepBars.length
   while (lo < hi) {
     const mid = (lo + hi) >> 1
-    const end = Number(stepBars[mid]!.time) + replayStepSec
+    const end = barBucketEndSec(Number(stepBars[mid]!.time), replayStepSec)
     if (end <= cursorEndSec) lo = mid + 1
     else hi = mid
   }

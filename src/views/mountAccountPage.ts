@@ -652,7 +652,7 @@ export function mountAccountPage(root: HTMLElement, opts: MountAccountPageOption
         row(
           te('pf.ask'),
           te('pf.ask.hint'),
-          `<button type="button" class="pf-switch" role="switch" aria-checked="${now.ask}" aria-label="${te('pf.ask')}" data-pf="flipAsk"><i aria-hidden="true"></i><span>${te(now.ask ? 'pf.on' : 'pf.off')}</span></button>`,
+          `<button type="button" class="pf-switch" role="switch" aria-checked="${now.ask}" aria-label="${te('pf.ask')}" data-pf="flipAsk"><i class="app-switch" aria-hidden="true"></i><span>${te(now.ask ? 'pf.on' : 'pf.off')}</span></button>`,
         ),
     )
     const slippage =

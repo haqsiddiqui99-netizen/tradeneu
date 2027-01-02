@@ -117,7 +117,7 @@ export function createChartLayoutSetupMenu(opts: {
     (row) => `<div class="rw-laysetup__sync">
       <span class="rw-laysetup__sync-lbl">${row.label}</span>
       <span class="rw-laysetup__info" title="${escapeHtml(row.info)}" aria-label="${escapeHtml(row.info)}">${ICO_INFO}</span>
-      <button type="button" class="rw-laysetup__tgl" data-rw-sync="${row.key}" role="switch" aria-label="${escapeHtml(`Sync ${row.label.toLowerCase()}`)}"${syncLocked ? ' aria-disabled="true"' : ''}></button>
+      <button type="button" class="app-switch rw-laysetup__tgl" data-rw-sync="${row.key}" role="switch" aria-label="${escapeHtml(`Sync ${row.label.toLowerCase()}`)}"${syncLocked ? ' aria-disabled="true"' : ''}></button>
     </div>`,
   ).join('')
 
@@ -145,7 +145,6 @@ export function createChartLayoutSetupMenu(opts: {
     const sync = opts.getSync()
     root.querySelectorAll<HTMLButtonElement>('[data-rw-sync]').forEach((btn) => {
       const on = !!sync[btn.dataset.rwSync as keyof ChartLayoutSync]
-      btn.classList.toggle('rw-laysetup__tgl--on', on)
       btn.setAttribute('aria-checked', on ? 'true' : 'false')
     })
   }

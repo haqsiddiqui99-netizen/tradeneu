@@ -395,13 +395,12 @@ export function createSessionModal(options?: {
               <div class="sx-auto-end-bar">
                 <button
                   type="button"
-                  class="sx-auto-end-switch"
+                  class="app-switch"
                   id="sx-session-auto-end"
                   role="switch"
                   aria-checked="false"
                   aria-labelledby="sx-auto-end-label"
                 >
-                  <span class="sx-auto-end-switch__thumb" aria-hidden="true"></span>
                 </button>
                 <span class="sx-auto-end-text" id="sx-auto-end-label">
                   <span class="sx-auto-end-title">Auto-update end date</span>
@@ -1237,7 +1236,6 @@ export function createSessionModal(options?: {
 
   function setAutoEndOn(on: boolean) {
     autoEndSwitch.setAttribute('aria-checked', on ? 'true' : 'false')
-    autoEndSwitch.classList.toggle('sx-auto-end-switch--on', on)
   }
 
   /** Pick a random window of 1–30 days inside the coverage range, starting on a weekday. */

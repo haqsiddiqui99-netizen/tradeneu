@@ -51,8 +51,10 @@ export const REPLAY_SPEED_MS = REPLAY_BARS_PER_SEC.map((bps) => Math.round(1000 
 export class ReplayController {
   private bars: Bar[]
   private state: ReplayState
-  /** Chart bars revealed per play tick (1 = one bar; 3 = three 1m bars when replay step is 3m). */
-  private barsPerAdvance = 1
+  /** Index one play tick further; null moves one bar (a 3m step on 1m bars reveals up to three). */
+  private advanceFrom: ((index: number) => number) | null = null
+  /** Time of the candle {@link ReplayState.loopStartIndex} stands on, to find it in another series. */
+  private loopStartSec: number | null = null
   private tickTimer: ReturnType<typeof setTimeout> | null = null
   /** Bumped on pause/stop so in-flight ticks cannot schedule another. */
   private playbackGen = 0
@@ -90,12 +92,8 @@ export class ReplayController {
     return idx >= 0 ? idx : 0
   }
 
-  getBarsPerAdvance(): number {
-    return this.barsPerAdvance
-  }
-
-  setBarsPerAdvance(count: number) {
-    this.barsPerAdvance = Math.max(1, Math.min(64, Math.round(count)))
+  setAdvance(advance: ((index: number) => number) | null) {
+    this.advanceFrom = advance
   }
 
   setLoop(enabled: boolean) {
@@ -105,6 +103,8 @@ export class ReplayController {
   setLoopStartIndex(i: number) {
     this.state.loopStartIndex =
       this.bars.length > 0 ? Math.max(1, Math.min(this.bars.length, Math.round(i))) : 1
+    const bar = this.bars[this.state.loopStartIndex - 1]
+    this.loopStartSec = bar ? Number(bar.time) : null
   }
 
   setSpeedIndex(i: number) {
@@ -248,7 +248,10 @@ export class ReplayController {
       return
     }
 
-    this.state.index = Math.min(this.bars.length, this.state.index + this.barsPerAdvance)
+    this.state.index = Math.min(
+      this.bars.length,
+      Math.max(this.state.index + 1, this.advanceFrom?.(this.state.index) ?? 0),
+    )
     if (!this.isLive(gen)) return
     this.emit()
     if (!this.isLive(gen)) return
@@ -268,6 +271,17 @@ export class ReplayController {
     this.state.playing = false
     this.state.index = bars.length > 0 ? Math.max(1, Math.min(Math.round(index), bars.length)) : 1
     this.emit()
+  }
+
+  /** Like {@link replaceBarsAt} for the same market in other bars: the start keeps its time. */
+  switchBarsAt(bars: Bar[], index: number) {
+    const startSec = this.loopStartSec
+    if (startSec != null && bars.length) {
+      let n = 0
+      while (n < bars.length && Number(bars[n]!.time) <= startSec) n += 1
+      this.state.loopStartIndex = Math.max(1, n)
+    }
+    this.replaceBarsAt(bars, index)
   }
 
   setEndLoader(load: (() => Promise<boolean> | null) | null) {

@@ -8,7 +8,6 @@ import {
 } from './tradingViewReplayFeed'
 import { filterTvBarsStrictlyInPeriod, tvNextTimeForEmptyRequest } from './tradingViewBarLimits'
 import { providerLabelFromDataSource } from '../data/marketDataSourceLabel'
-import { resolveChartTimezone } from '../data/sessionDateRange'
 import type {
   TvBar,
   TvDatafeed,
@@ -25,6 +24,7 @@ const SUPPORTED_RESOLUTIONS = [
   '5',
   '10',
   '15',
+  '20',
   '30',
   '45',
   '60',
@@ -162,7 +162,9 @@ function symbolInfoFor(symbol: string, exchangeOverride?: string): TvLibrarySymb
     description: asset?.name ?? s,
     type: asset ? catalogTypeToTv(asset.category) : 'stock',
     session: '24x7',
-    timezone: resolveChartTimezone(),
+    // Candles are cut on UTC hours and days; any other zone here makes TradingView move their times
+    // (15:30 to 15:00 in India). The axis shows the trader's own zone through the widget's timezone.
+    timezone: 'Etc/UTC',
     exchange,
     minmov: 1,
     pricescale: priceScaleForSymbol(s, asset?.category),

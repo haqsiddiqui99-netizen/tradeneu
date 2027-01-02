@@ -10,29 +10,22 @@ import { downloadTradesCsv } from './tradesCsv'
 import { mountUndoToast } from './undoToast'
 
 /**
- * The Trades page: every closed trade in one short list. Clicking a trade shows
+ * The Trades page: every closed trade, as a short list or as a full table to
+ * compare trades in, with the columns the trader picks. Clicking a trade shows
  * what was risked, where it got in and out, and the trader's own review.
  *
  * Shares the filter buttons, search, chart and message styles of the Sessions
  * page (`.ss-*`); its own parts are `.tp-*`.
  */
 
-const PER_PAGE = 10
+const LIST_PAGE = 10
+const TABLE_PAGE = 25
 const NOTE_MAX = 400
 const CHART = { w: 640, h: 170, pad: 10 }
 
-const TABS = ['all', 'won', 'lost', 'even', 'todo'] as const
+const TABS = ['all', 'won', 'lost', 'even'] as const
 type Tab = (typeof TABS)[number]
-const SORTS = ['new', 'old', 'best', 'worst'] as const
-type Sort = (typeof SORTS)[number]
-
-const SORT_KEYS: Record<Sort, MessageKey> = {
-  new: 'trades.sort.new',
-  old: 'trades.sort.old',
-  best: 'sessions.sort.best',
-  worst: 'sessions.sort.worst',
-}
-const EXIT_KEYS: Record<ClosedReplayTrade['exitReason'], MessageKey> = {
+export const EXIT_KEYS: Record<ClosedReplayTrade['exitReason'], MessageKey> = {
   stop_loss: 'trades.col.stopLoss',
   take_profit: 'trades.col.takeProfit',
   manual: 'trades.by.hand',
@@ -60,6 +53,25 @@ export type TradesPage = {
 
 export type TradeRow = HomeTrade & { raw: ClosedReplayTrade; stars: number; note: string }
 
+type ColumnId =
+  | 'name' | 'num' | 'session' | 'opened' | 'closed' | 'held' | 'taken' | 'order' | 'lots' | 'entry' | 'stop'
+  | 'exit' | 'best' | 'result' | 'r' | 'fee' | 'by' | 'stars'
+
+/** The column the trades are sorted by, and whether the highest or latest comes first. */
+type Order = { id: ColumnId; down: boolean }
+
+/** One column of the full table. */
+type Column = {
+  id: ColumnId
+  label: MessageKey
+  text: (r: TradeRow) => string
+  /** What the column sorts by; empty values always go last. */
+  by: (r: TradeRow) => number | string | null
+  number?: boolean
+  /** Hidden until the trader turns it on. */
+  extra?: boolean
+}
+
 type Group = {
   id: string
   part: 'trade' | 'time' | 'journal'
@@ -74,6 +86,7 @@ type Group = {
 
 const asIs = (v: string) => v
 const yesNo = (v: string) => t(v === 'yes' ? 'common.yes' : 'common.no')
+const yesFirst = (a: string, b: string) => b.localeCompare(a)
 const upward = (a: string, b: string) => Number(a) - Number(b)
 const downward = (a: string, b: string) => Number(b) - Number(a)
 const at = (r: TradeRow) => new Date(r.entrySec * 1000)
@@ -94,18 +107,98 @@ const GROUPS: Group[] = [
   { id: 'hour', part: 'time', label: 'trades.filter.hourOfDay', values: (r) => [String(at(r).getHours())], name: (v) => `${v.padStart(2, '0')}:00`, order: upward },
   { id: 'month', part: 'time', label: 'trades.filter.month', values: (r) => [String(at(r).getMonth())], name: (v) => monthShortLabel(2024, Number(v)), order: upward },
   { id: 'year', part: 'time', label: 'trades.filter.year', values: (r) => [String(at(r).getFullYear())], name: asIs, order: downward },
+  { id: 'odd', part: 'time', label: 'trades.tab.odd', values: (r) => [isOdd(r) ? 'yes' : 'no'], name: yesNo, order: yesFirst },
+  { id: 'todo', part: 'journal', label: 'trades.tab.todo', values: (r) => [r.reviewed ? 'no' : 'yes'], name: yesNo, order: yesFirst },
   { id: 'tag', part: 'journal', label: 'trades.f.tag', values: (r) => r.raw.journal?.tags ?? [], name: asIs },
   { id: 'tagNot', part: 'journal', label: 'trades.f.tagNot', values: (r) => r.raw.journal?.tags ?? [], name: asIs, not: true },
   { id: 'stars', part: 'journal', label: 'trades.f.stars', values: (r) => (r.stars ? [String(r.stars)] : []), name: (v) => tCount('unit.stars', Number(v)), order: downward },
   { id: 'emotion', part: 'journal', label: 'trades.filter.emotions', values: (r) => r.raw.journal?.emotions ?? [], name: asIs },
   { id: 'well', part: 'journal', label: 'trades.f.well', values: (r) => r.raw.journal?.reflectionWentWell ?? [], name: asIs },
   { id: 'improve', part: 'journal', label: 'trades.f.improve', values: (r) => r.raw.journal?.reflectionToImprove ?? [], name: asIs },
-  { id: 'chart', part: 'journal', label: 'trades.f.chart', values: (r) => [hasPicture(r, true)], name: yesNo, order: (a, b) => b.localeCompare(a) },
-  { id: 'image', part: 'journal', label: 'trades.f.image', values: (r) => [hasPicture(r, false)], name: yesNo, order: (a, b) => b.localeCompare(a) },
+  { id: 'chart', part: 'journal', label: 'trades.f.chart', values: (r) => [hasPicture(r, true)], name: yesNo, order: yesFirst },
+  { id: 'image', part: 'journal', label: 'trades.f.image', values: (r) => [hasPicture(r, false)], name: yesNo, order: yesFirst },
 ]
+
+const NONE = '–'
+const exitName = (r: TradeRow) => t(EXIT_KEYS[r.raw.exitReason] ?? 'trades.by.hand')
+const orderOf = (r: TradeRow) => orderName(r.raw.entryKind ?? 'market')
+const priceOr = (p: number | null | undefined) => (p == null ? NONE : price(p))
+const COLUMNS: Column[] = [
+  { id: 'num', label: 'trades.col.num', text: (r) => num(r.raw.tradeNum), by: (r) => r.raw.tradeNum, number: true, extra: true },
+  { id: 'result', label: 'sessions.col.result', text: (r) => usd(r.pnl, true), by: (r) => r.pnl, number: true },
+  { id: 'r', label: 'trades.fact.r', text: (r) => (r.risk ? rText(r.pnl / r.risk) : NONE), by: (r) => (r.risk ? r.pnl / r.risk : null), number: true },
+  { id: 'session', label: 'trades.col.session', text: (r) => r.sessionName, by: (r) => r.sessionName, extra: true },
+  { id: 'opened', label: 'trades.col.opened', text: (r) => when(r.entrySec), by: (r) => r.entrySec },
+  { id: 'closed', label: 'trades.fact.closed', text: (r) => when(r.exitSec), by: (r) => r.exitSec },
+  {
+    id: 'held',
+    label: 'trades.fact.openFor',
+    text: (r) => (isOdd(r) ? NONE : lasted(r.exitSec - r.entrySec)),
+    by: (r) => (isOdd(r) ? null : r.exitSec - r.entrySec),
+    extra: true,
+  },
+  {
+    id: 'taken',
+    label: 'trades.fact.taken',
+    text: (r) => (r.raw.entryRealTime ? when(r.raw.entryRealTime / 1000) : NONE),
+    by: (r) => r.raw.entryRealTime ?? null,
+    extra: true,
+  },
+  { id: 'order', label: 'trades.f.order', text: orderOf, by: orderOf },
+  { id: 'lots', label: 'trades.col.lots', text: (r) => lotsNumber(r.raw.qty), by: (r) => r.raw.qty, number: true },
+  { id: 'entry', label: 'trades.fact.in', text: (r) => price(r.raw.entryPrice), by: (r) => r.raw.entryPrice, number: true },
+  { id: 'stop', label: 'trades.col.stopLoss', text: (r) => priceOr(r.raw.initialStopLoss), by: (r) => r.raw.initialStopLoss ?? null, number: true },
+  { id: 'exit', label: 'trades.fact.out', text: (r) => price(r.raw.exitPrice), by: (r) => r.raw.exitPrice, number: true },
+  { id: 'best', label: 'trades.best', text: (r) => priceOr(bestPrice(r)), by: bestPrice, number: true },
+  { id: 'by', label: 'trades.f.by', text: exitName, by: exitName },
+  { id: 'fee', label: 'trades.col.fee', text: (r) => (r.raw.commission == null ? NONE : usd(r.raw.commission)), by: (r) => r.raw.commission ?? null, number: true, extra: true },
+  { id: 'stars', label: 'trades.f.stars', text: (r) => (r.stars ? starsText(r.stars) : NONE), by: (r) => r.stars || null, extra: true },
+]
+const USUAL = COLUMNS.filter((c) => !c.extra).map((c) => c.id)
+/** The trade's own column: always there, so it is not one of the column choices. */
+const NAME: Column = { id: 'name', label: 'trades.col.trade', text: (r) => r.symbol, by: (r) => r.symbol }
+const columnOf = (id: ColumnId) => (id === 'name' ? NAME : COLUMNS.find((c) => c.id === id)!)
+/** Besides the numbers, these start with the highest or latest when clicked. */
+const HIGH_FIRST: ColumnId[] = ['opened', 'closed', 'held', 'taken', 'stars']
+/** Choices of the sort list, which phones show because they have no column headings. */
+const SORTS: { value: string; label: MessageKey; order: Order }[] = [
+  { value: 'new', label: 'trades.sort.new', order: { id: 'opened', down: true } },
+  { value: 'old', label: 'trades.sort.old', order: { id: 'opened', down: false } },
+  { value: 'best', label: 'sessions.sort.best', order: { id: 'result', down: true } },
+  { value: 'worst', label: 'sessions.sort.worst', order: { id: 'result', down: false } },
+]
+
+const LOOK_KEY = 'suplexity-trades-view'
+
+function readLook(): { table: boolean; columns: Set<ColumnId> } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LOOK_KEY) ?? '{}') as { view?: string; columns?: unknown }
+    const ids = saved.columns
+    const columns = Array.isArray(ids) ? COLUMNS.filter((c) => ids.includes(c.id)).map((c) => c.id) : USUAL
+    return { table: saved.view === 'table', columns: new Set(columns) }
+  } catch {
+    return { table: false, columns: new Set(USUAL) }
+  }
+}
+
+/** Closed before it opened: the replay used to go back with the trade still open. */
+function isOdd(r: TradeRow): boolean {
+  return r.exitSec < r.entrySec
+}
+
+/** The furthest the price went the trader's way, never worse than where they got in or out. */
+function bestPrice(r: TradeRow): number | null {
+  const x = r.raw
+  const dir = r.direction === 'long' ? 1 : -1
+  const gain = (p: number) => (p - x.entryPrice) * dir
+  const best = x.maxTakeProfit != null && gain(x.maxTakeProfit) > gain(x.exitPrice) ? x.maxTakeProfit : x.exitPrice
+  if (gain(best) > 0) return best
+  return x.maxTakeProfit != null ? x.entryPrice : null
+}
+
 const PARTS = ['trade', 'time', 'journal'] as const
 
-function sideName(direction: string): string {
+export function sideName(direction: string): string {
   return t(direction === 'long' ? 'trades.side.buy' : 'trades.side.sell')
 }
 
@@ -113,18 +206,21 @@ function orderName(kind: string): string {
   return t(ORDER_KEYS[kind as keyof typeof ORDER_KEYS] ?? 'trades.entryKind.market')
 }
 
-function rText(r: number, digits = 1): string {
+export function rText(r: number, digits = 1): string {
   const text = num(Math.abs(r), digits)
   return `${r < 0 ? '−\u2060' : r > 0 ? '+' : ''}${text}R`
 }
 
+function lotsNumber(qty: number): string {
+  return new Intl.NumberFormat(activeLocaleTag(), qty >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 2 }).format(qty)
+}
+
 function lotsText(qty: number): string {
-  const n = new Intl.NumberFormat(activeLocaleTag(), qty >= 1 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 2 }).format(qty)
-  return t('trades.lots', { n })
+  return t('trades.lots', { n: lotsNumber(qty) })
 }
 
 /** "11 min", "3 hr 10 min", "2 days 4 hr". */
-function lasted(sec: number): string {
+export function lasted(sec: number): string {
   const unit = (v: number, u: 'day' | 'hour' | 'minute') =>
     new Intl.NumberFormat(activeLocaleTag(), { style: 'unit', unit: u, unitDisplay: 'short' }).format(v)
   const min = Math.max(0, Math.round(sec / 60))
@@ -139,7 +235,7 @@ function starsText(n: number): string {
   return '★'.repeat(n) + '☆'.repeat(5 - n)
 }
 
-function readRows(sessions: StoredSession[]): TradeRow[] {
+export function readRows(sessions: StoredSession[]): TradeRow[] {
   const raw = new Map<string, ClosedReplayTrade>()
   for (const s of sessions) for (const x of s.replayState?.account.closedTrades ?? []) raw.set(`${s.id}:${x.tradeNum}`, x)
   return collectHomeTrades(sessions)
@@ -160,7 +256,6 @@ function inTab(r: TradeRow, tab: Tab): boolean {
   if (tab === 'won') return r.pnl > 0
   if (tab === 'lost') return r.pnl < 0
   if (tab === 'even') return r.pnl === 0
-  if (tab === 'todo') return !r.reviewed
   return true
 }
 
@@ -170,7 +265,7 @@ const CHEVRON =
 export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): TradesPage {
   let rows: TradeRow[] = []
   let tab: Tab = 'all'
-  let sort: Sort = 'new'
+  let order: Order = { id: 'opened', down: true }
   let sessionId = ''
   let query = ''
   let words = ''
@@ -179,7 +274,9 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
   const picks = new Map<string, Set<string>>()
   let moreOpen = false
   let page = 0
-  let openKey: string | null = null
+  const openKeys = new Set<string>()
+  const look = readLook()
+  const perPage = () => (look.table ? TABLE_PAGE : LIST_PAGE)
   const selected = new Set<string>()
 
   /** Trades left by every filter but the tabs, then by the tabs too (oldest first), then as listed. */
@@ -218,16 +315,31 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       if (r.entrySec < first || r.entrySec > last) return false
       return groups.every((g) => g.values(r).some((v) => picks.get(g.id)!.has(v)) !== Boolean(g.not))
     })
-    if (tab === 'even' && !rows.some((r) => r.pnl === 0)) tab = 'all'
+    if (tab === 'even' && !rows.some((r) => inTab(r, tab))) tab = 'all'
     kept = base.filter((r) => inTab(r, tab))
     sum = summarizeTrades(kept)
-    listed =
-      sort === 'old'
-        ? kept
-        : sort === 'new'
-          ? [...kept].reverse()
-          : [...kept].sort((a, b) => (sort === 'best' ? b.pnl - a.pnl : a.pnl - b.pnl))
-    page = Math.min(page, Math.max(0, Math.ceil(listed.length / PER_PAGE) - 1))
+    listed = inOrder(kept)
+    page = Math.min(page, Math.max(0, Math.ceil(listed.length / perPage()) - 1))
+  }
+
+  function inOrder(list: TradeRow[]): TradeRow[] {
+    const { by } = columnOf(order.id)
+    // Trades with the same value keep the newest on top when the order runs downwards.
+    return (order.down ? [...list].reverse() : [...list]).sort((a, b) => {
+      const x = by(a)
+      const y = by(b)
+      if (x == null || y == null) return Number(x == null) - Number(y == null)
+      const up = typeof x === 'string' ? x.localeCompare(String(y), activeLocaleTag()) : x - Number(y)
+      return order.down ? -up : up
+    })
+  }
+
+  function saveLook() {
+    try {
+      localStorage.setItem(LOOK_KEY, JSON.stringify({ view: look.table ? 'table' : 'list', columns: [...look.columns] }))
+    } catch {
+      // Storage is full or blocked: the choice still holds until the page is closed.
+    }
   }
 
   function clearAll() {
@@ -235,7 +347,7 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     sessionId = query = words = from = to = ''
     picks.clear()
     page = 0
-    openKey = null
+    openKeys.clear()
     selected.clear()
   }
 
@@ -295,9 +407,8 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       won: t('trades.tab.won'),
       lost: t('trades.tab.lost'),
       even: t('trades.tab.even', { money: '$0' }),
-      todo: t('trades.tab.todo'),
     }
-    return TABS.filter((id) => id !== 'even' || rows.some((r) => r.pnl === 0))
+    return TABS.filter((id) => id !== 'even' || rows.some((r) => inTab(r, id)))
       .map(
         (id) =>
           `<button type="button" data-tp="tab:${id}" data-tp-key="tab:${id}" aria-pressed="${id === tab}">${esc(label[id])} <span>${num(base.filter((r) => inTab(r, id)).length)}</span></button>`,
@@ -318,13 +429,36 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     const names = new Map(rows.map((r) => [r.sessionId, r.sessionName]))
     return `<div class="ss-tools">
       <div class="ss-tabs" role="group" aria-label="${te('sessions.show')}" data-tp-tabs></div>
-      <div class="ss-find">
+      <div class="tp-right"><div class="ss-find">
         <input type="search" autocomplete="off" data-tp-field="query" data-tp-key="query" aria-label="${te('trades.find')}" placeholder="${te('trades.find')}" value="${esc(query)}">
         <select data-tp-field="session" data-tp-key="session" aria-label="${te('trades.allSessions')}">${option('', t('trades.allSessions'), !sessionId)}${[...names].map(([id, name]) => option(id, name, id === sessionId)).join('')}</select>
-        <select data-tp-field="sort" data-tp-key="sort" aria-label="${te('sessions.sort')}">${SORTS.map((s) => option(s, t(SORT_KEYS[s]), s === sort)).join('')}</select>
+        <select class="tp-sort" data-tp-field="sort" data-tp-key="sort" aria-label="${te('sessions.sort')}"></select>
         <button type="button" class="hb-btn" data-tp="more" data-tp-key="more" aria-expanded="${moreOpen}">${esc(moreLabel())}</button>
-      </div>
+      </div><div class="tp-look" data-tp-look>${viewHtml()}</div></div>
     </div>`
+  }
+
+  function sortHtml(): string {
+    const now = SORTS.find((s) => s.order.id === order.id && s.order.down === order.down)
+    return (
+      SORTS.map((s) => option(s.value, t(s.label), s === now)).join('') +
+      (now ? '' : option('column', t('trades.sort.column', { name: t(columnOf(order.id).label) }), true))
+    )
+  }
+
+  /** The switch between the two views, and the column choices of the full table. */
+  function viewHtml(): string {
+    const view = (id: 'list' | 'table') =>
+      `<button type="button" data-tp="view:${id}" data-tp-key="view:${id}" aria-pressed="${look.table === (id === 'table')}">${te(`trades.view.${id}`)}</button>`
+    const choices = COLUMNS.map(
+      (c) => `<label><input type="checkbox" data-tp-column="${c.id}"${look.columns.has(c.id) ? ' checked' : ''}><span>${te(c.label)}</span></label>`,
+    ).join('')
+    return `<div class="ss-tabs tp-views" role="group" aria-label="${te('trades.view')}">${view('list')}${view('table')}</div>${
+      look.table
+        ? `<details class="tp-multi tp-columns"><summary><span>${te('trades.columns')}</span></summary>
+        <div class="tp-choices" role="group" aria-label="${te('trades.columns')}">${choices}<button type="button" class="hb-link" data-tp="usual">${te('trades.columnsUsual')}</button></div></details>`
+        : ''
+    }`
   }
 
   function choiceText(g: Group): string {
@@ -347,6 +481,7 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
 
   function moreHtml(): string {
     if (!moreOpen) return ''
+    const anyOdd = rows.some(isOdd) || Boolean(picks.get('odd')?.size)
     const input = (id: 'from' | 'to' | 'words', label: MessageKey, type: string, value: string) =>
       `<label class="tp-field"><span>${te(label)}</span><input type="${type}" data-tp-field="${id}" value="${esc(value)}"></label>`
     const own = {
@@ -356,7 +491,7 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     }
     return PARTS.map(
       (p) =>
-        `<fieldset><legend class="hb-h3">${te(`trades.part.${p}`)}</legend><div class="tp-fields">${own[p]}${GROUPS.filter((g) => g.part === p)
+        `<fieldset><legend class="hb-h3">${te(`trades.part.${p}`)}</legend><div class="tp-fields">${own[p]}${GROUPS.filter((g) => g.part === p && (g.id !== 'odd' || anyOdd))
           .map(groupHtml)
           .join('')}</div></fieldset>`,
     ).join('')
@@ -367,20 +502,70 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     return `<span class="hb-mute">${te('trades.showing', { n: num(kept.length), total: num(rows.length) })}</span> <button type="button" class="hb-link" data-tp="clear">${te('trades.clearFilters')}</button>`
   }
 
+  function titleOf(r: TradeRow): string {
+    return `${sideName(r.direction)} ${r.symbol}, ${when(r.entrySec)}`
+  }
+
+  function pickHtml(r: TradeRow): string {
+    return `<label class="tp-check"><input type="checkbox" data-tp-pick data-tp-key="pick:${esc(r.key)}" aria-label="${te('trades.pick', { trade: titleOf(r) })}"${selected.has(r.key) ? ' checked' : ''}></label>`
+  }
+
+  function arrowHtml(r: TradeRow): string {
+    const open = openKeys.has(r.key)
+    const label = t(open ? 'trades.hideDetails' : 'trades.showDetails')
+    return `<button type="button" class="tp-arrow" data-tp="toggle" data-tp-key="open:${esc(r.key)}" aria-expanded="${open}" title="${esc(label)}" aria-label="${esc(`${label}: ${titleOf(r)}`)}">${CHEVRON}</button>`
+  }
+
+  /** A second click on the same column turns the order around. */
+  function sortByColumn(id: ColumnId) {
+    order = { id, down: order.id === id ? !order.down : Boolean(columnOf(id).number) || HIGH_FIRST.includes(id) }
+  }
+
+  /** A column heading that sorts the trades when clicked. */
+  function headHtml(id: ColumnId, label: MessageKey = columnOf(id).label): string {
+    const arrow = order.id !== id ? '<span aria-hidden="true">↕</span>' : `<span>${order.down ? '↓' : '↑'}</span>`
+    return `<button type="button" class="tp-head" data-tp="sort:${id}" data-tp-key="sort:${id}" title="${te('trades.sort.column', { name: t(label) })}">${te(label)}${arrow}</button>`
+  }
+
+  function sortAttr(id: ColumnId): string {
+    return order.id === id ? ` aria-sort="${order.down ? 'descending' : 'ascending'}"` : ''
+  }
+
+  function tableHtml(shown: TradeRow[], pickAll: string): string {
+    const columns = COLUMNS.filter((c) => look.columns.has(c.id))
+    const head = columns
+      .map((c) => `<th scope="col"${c.number ? ' class="tp-n"' : ''}${sortAttr(c.id)}>${headHtml(c.id)}</th>`)
+      .join('')
+    const cell = (r: TradeRow, c: Column) => {
+      const tone = c.id !== 'result' || r.pnl === 0 ? '' : r.pnl > 0 ? ' hb-t-up' : ' hb-t-down'
+      const odd = c.id === 'closed' && isOdd(r) ? `<span class="tp-odd">${te('trades.tab.odd')}</span>` : ''
+      return `<td${c.number ? ` class="tp-n${tone}"` : ''}>${esc(c.text(r))}${odd}</td>`
+    }
+    const body = shown
+      .map((r) => {
+        const open = openKeys.has(r.key)
+        return `<tr class="tp-row${open ? ' tp-row--open' : ''}" data-trade="${esc(r.key)}"><td class="tp-t-pick">${pickHtml(r)}</td><td class="tp-t-arrow">${arrowHtml(r)}</td><th scope="row" class="tp-t-name">${esc(r.symbol)} <span class="tp-side">${esc(sideName(r.direction))}</span></th>${columns.map((c) => cell(r, c)).join('')}</tr>${
+          open ? `<tr class="tp-opened" data-trade="${esc(r.key)}"><td colspan="${columns.length + 3}"><div class="tp-wide">${detailsHtml(r)}</div></td></tr>` : ''
+        }`
+      })
+      .join('')
+    return `<div class="tp-scroll" data-tp-scroll tabindex="0" role="region" aria-label="${te('trades.title')}"><table class="tp-table"><thead><tr><td class="tp-t-pick">${pickAll}</td><th scope="col" class="tp-t-arrow">${te('trades.col.details')}</th><th scope="col" class="tp-t-name"${sortAttr('name')}>${headHtml('name')}</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+  }
+
   function rowHtml(r: TradeRow): string {
     const x = r.raw
-    const open = r.key === openKey
+    const open = openKeys.has(r.key)
     const side = sideName(r.direction)
-    const title = `${side} ${r.symbol}, ${when(r.entrySec)}`
+    const title = titleOf(r)
     const tone = r.pnl > 0 ? ' hb-t-up' : r.pnl < 0 ? ' hb-t-down' : ''
     const link = t(r.reviewed ? 'trades.seeNote' : 'trades.addNote')
     const review = r.stars
       ? `<span class="tp-stars" role="img" aria-label="${esc(tCount('unit.stars', r.stars))}">${starsText(r.stars)}</span>`
       : `<button type="button" class="hb-link" data-tp="journal" data-tp-key="note:${esc(r.key)}" aria-label="${esc(`${link}: ${title}`)}">${esc(link)}</button>`
     return `<li class="tp-row" data-trade="${esc(r.key)}"><div class="tp-grid">
-      <label class="tp-check"><input type="checkbox" data-tp-pick data-tp-key="pick:${esc(r.key)}" aria-label="${te('trades.pick', { trade: title })}"${selected.has(r.key) ? ' checked' : ''}></label>
-      <div class="ss-name"><button type="button" data-tp="toggle" data-tp-key="open:${esc(r.key)}" aria-expanded="${open}">${CHEVRON}<span><strong>${esc(r.symbol)} <span class="tp-side">${esc(side)}</span></strong><span class="ss-note">${esc(r.sessionName)}</span></span></button></div>
-      <div class="tp-when"><span>${esc(when(r.entrySec))}</span><span class="ss-note">${te('trades.held', { time: lasted(r.exitSec - r.entrySec) })}</span></div>
+      ${pickHtml(r)}${arrowHtml(r)}
+      <div class="ss-name"><strong>${esc(r.symbol)} <span class="tp-side">${esc(side)}</span></strong><span class="ss-note" title="${esc(r.sessionName)}">${esc(r.sessionName)}</span></div>
+      <div class="tp-when"><span>${esc(when(r.entrySec))}</span>${isOdd(r) ? `<span class="tp-odd">${te('trades.tab.odd')}</span>` : `<span class="ss-note">${te('trades.held', { time: lasted(r.exitSec - r.entrySec) })}</span>`}</div>
       <div class="tp-price"><span>${te('trades.inOut', { a: price(x.entryPrice), b: price(x.exitPrice) })}</span><span class="ss-note">${esc(lotsText(x.qty))}</span></div>
       <div class="tp-result"><strong class="ss-big${tone}">${esc(usd(r.pnl, true))}</strong><span class="ss-note">${r.risk ? esc(rText(r.pnl / r.risk)) : ''}</span></div>
       <div class="tp-by">${te(EXIT_KEYS[x.exitReason] ?? 'trades.by.hand')}</div>
@@ -407,17 +592,16 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     if (!r.risk || stop == null) return ''
     const dir = r.direction === 'long' ? 1 : -1
     const gain = (p: number) => (p - x.entryPrice) * dir
-    const best = x.maxTakeProfit != null && gain(x.maxTakeProfit) > gain(x.exitPrice) ? x.maxTakeProfit : x.exitPrice
-    const known = x.maxTakeProfit != null || gain(best) > 0
+    const best = bestPrice(r)
     const low = gain(stop)
-    const high = Math.max(0, gain(best))
+    const high = best == null ? 0 : gain(best)
     const place = (p: number) => Math.min(100, Math.max(0, ((gain(p) - low) / (high - low)) * 100))
     const a = place(x.entryPrice)
     const b = place(x.exitPrice)
     const tone = r.pnl < 0 ? ' tp-track--down' : ''
     const inText = price(x.entryPrice)
     const outText = price(x.exitPrice)
-    return `<div class="tp-ends"><span><span class="ss-note">${te('trades.col.stopLoss')}</span>${esc(price(stop))}</span>${known ? `<span><span class="ss-note">${te('trades.best')}</span>${esc(price(gain(best) > 0 ? best : x.entryPrice))}</span>` : ''}</div>
+    return `<div class="tp-ends"><span><span class="ss-note">${te('trades.col.stopLoss')}</span>${esc(price(stop))}</span>${best == null ? '' : `<span><span class="ss-note">${te('trades.best')}</span>${esc(price(best))}</span>`}</div>
       <div class="tp-track${tone}" aria-hidden="true"><i style="left:${Math.min(a, b).toFixed(1)}%;width:${Math.abs(a - b).toFixed(1)}%"></i><i class="tp-track__in" style="left:${a.toFixed(1)}%"></i><i class="tp-track__out" style="left:${b.toFixed(1)}%"></i></div>
       <p class="ss-note">${te('trades.track', { in: inText, out: outText })}</p>`
   }
@@ -426,19 +610,26 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     const x = r.raw
     const j = x.journal
     const track = trackHtml(r)
-    const facts: [string, string][] = [
-      [t('trades.fact.closed'), when(r.exitSec)],
-      [t('trades.col.size'), lotsText(x.qty)],
-      [t('trades.f.order'), orderName(x.entryKind ?? 'market')],
-      [t('trades.fact.openFor'), lasted(r.exitSec - r.entrySec)],
-      [t('trades.f.by'), t(EXIT_KEYS[x.exitReason] ?? 'trades.by.hand')],
+    const all: [ColumnId, string, string][] = [
+      ['closed', t('trades.fact.closed'), when(r.exitSec)],
+      ['lots', t('trades.col.size'), lotsText(x.qty)],
+      ['order', t('trades.f.order'), orderOf(r)],
+      ['by', t('trades.f.by'), exitName(r)],
     ]
-    if (r.risk) facts.push([t('trades.fact.r'), rText(r.pnl / r.risk, 2)])
-    if (!track) {
-      facts.push([t('trades.fact.in'), price(x.entryPrice)], [t('trades.fact.out'), price(x.exitPrice)])
-      if (x.initialStopLoss != null) facts.push([t('trades.col.stopLoss'), price(x.initialStopLoss)])
+    if (look.table) {
+      all.unshift(['opened', t('trades.col.opened'), when(r.entrySec)])
+      all.push(['result', t('sessions.col.result'), usd(r.pnl, true)])
     }
-    if (x.entryRealTime) facts.push([t('trades.fact.taken'), when(x.entryRealTime / 1000)])
+    all.push(['session', t('trades.col.session'), r.sessionName])
+    if (!isOdd(r)) all.push(['held', t('trades.fact.openFor'), lasted(r.exitSec - r.entrySec)])
+    if (r.risk) all.push(['r', t('trades.fact.r'), rText(r.pnl / r.risk, 2)])
+    if (!track) {
+      all.push(['entry', t('trades.fact.in'), price(x.entryPrice)], ['exit', t('trades.fact.out'), price(x.exitPrice)])
+      if (x.initialStopLoss != null) all.push(['stop', t('trades.col.stopLoss'), price(x.initialStopLoss)])
+    }
+    if (x.entryRealTime) all.push(['taken', t('trades.fact.taken'), when(x.entryRealTime / 1000)])
+    // The row above already says what its own columns show.
+    const facts = look.table ? all.filter(([id]) => !look.columns.has(id)) : all
     const chips = [...(j?.tags ?? []), ...(j?.reflectionWentWell ?? []), ...(j?.reflectionToImprove ?? []), ...(j?.emotions ?? [])]
     const note = r.note.length > NOTE_MAX ? `${r.note.slice(0, NOTE_MAX).trimEnd()}…` : r.note
     const review = [
@@ -448,33 +639,37 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       r.reviewed ? '' : `<p>${te(r.pnl < 0 ? 'trades.ask.lost' : 'trades.ask.won')}</p>`,
     ].join('')
     return `<div class="ss-more tp-more-row">
-      <div><h3 class="hb-h3">${esc(headline(r))}</h3>${r.hasStop ? '' : `<p class="ss-note">${te('trades.h.noStop')}</p>`}${track}
-        <dl class="ss-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
+      <div><h3 class="hb-h3">${esc(headline(r))}</h3>${r.hasStop ? '' : `<p class="ss-note">${te('trades.h.noStop')}</p>`}${isOdd(r) ? `<p class="tp-oddtext">${te('trades.odd.text')}</p>` : ''}${track}
+        <dl class="ss-facts">${facts.map(([, k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
       <div class="tp-own"><h3 class="hb-h3">${te('trades.col.review')}</h3>${review}<button type="button" class="hb-btn" data-tp="journal" data-tp-key="journal:${esc(r.key)}">${te(r.reviewed ? 'trades.journal' : 'trades.write')}</button></div>
     </div>`
   }
 
   function shownRows(): TradeRow[] {
-    return listed.slice(page * PER_PAGE, (page + 1) * PER_PAGE)
+    return listed.slice(page * perPage(), (page + 1) * perPage())
   }
 
   function listHtml(): string {
     const shown = shownRows()
     const total = listed.length
     if (!total) return `<p class="ss-nomatch">${te('trades.none')}</p>`
-    const pages = Math.ceil(total / PER_PAGE)
+    const pages = Math.ceil(total / perPage())
     const every = shown.every((r) => selected.has(r.key))
-    const col = (cls: string, key: MessageKey) => `<span class="${cls}">${te(key)}</span>`
+    const col = (cls: string, id: ColumnId, key?: MessageKey) =>
+      `<span class="${cls}${order.id === id ? ' tp-sorted' : ''}">${headHtml(id, key)}</span>`
     const jump =
       pages > 2
         ? `<select data-tp-field="page" data-tp-key="page" aria-label="${te('trades.pageOf', { n: num(page + 1), total: num(pages) })}">${Array.from({ length: pages }, (_, i) => option(String(i), t('trades.pageOf', { n: num(i + 1), total: num(pages) }), i === page)).join('')}</select>`
         : ''
-    return `<div class="tp-grid ss-cols">
-        <label class="tp-check"><input type="checkbox" data-tp-pick-page data-tp-key="pick-page" aria-label="${te('trades.pickAll')}"${every ? ' checked' : ''}></label>
-        ${col('ss-col-session', 'trades.col.trade')}${col('tp-when', 'trades.col.opened')}${col('tp-price', 'trades.col.price')}${col('tp-result', 'sessions.col.result')}${col('tp-by', 'trades.f.by')}${col('tp-review', 'trades.col.review')}
+    const pickAll = `<label class="tp-check"><input type="checkbox" data-tp-pick-page data-tp-key="pick-page" aria-label="${te('trades.pickAll')}"${every ? ' checked' : ''}></label>`
+    const tradesHtml = look.table
+      ? tableHtml(shown, pickAll)
+      : `<div class="tp-grid ss-cols">
+        ${pickAll}<span class="tp-col-arrow">${te('trades.col.details')}</span>${col('tp-col-name', 'name')}${col('tp-when', 'opened')}${col('tp-price', 'entry', 'trades.col.price')}${col('tp-result', 'result')}${col('tp-by', 'by')}${col('tp-review', 'stars', 'trades.col.review')}
       </div>
-      <ul aria-label="${te('trades.title')}">${shown.map(rowHtml).join('')}</ul>
-      <div class="tp-foot"><span class="hb-mute">${te('trades.range', { from: num(page * PER_PAGE + 1), to: num(page * PER_PAGE + shown.length), total: num(total) })}</span>
+      <ul aria-label="${te('trades.title')}">${shown.map(rowHtml).join('')}</ul>`
+    return `${tradesHtml}
+      <div class="tp-foot"><span class="hb-mute">${te('trades.range', { from: num(page * perPage() + 1), to: num(page * perPage() + shown.length), total: num(total) })}</span>
         ${pages > 1 ? `<div class="ss-find">${jump}<button type="button" class="hb-btn" data-tp="prev" data-tp-key="prev"${page ? '' : ' disabled'}>${te('trades.prev')}</button><button type="button" class="hb-btn" data-tp="next" data-tp-key="next"${page < pages - 1 ? '' : ' disabled'}>${te('trades.next')}</button></div>` : ''}
       </div>`
   }
@@ -513,8 +708,13 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     put('tabs', tabsHtml())
     put('sum', sumHtml())
     put('info', infoHtml())
+    const across = part('scroll')?.scrollLeft ?? 0
     put('list', listHtml())
+    const scroll = part('scroll')
+    if (scroll) scroll.scrollLeft = across
     put('sel', selectedHtml())
+    const sorts = byKey('sort')
+    if (sorts) sorts.innerHTML = sortHtml()
     const more = byKey('more')
     if (more) more.textContent = moreLabel()
   }
@@ -525,9 +725,14 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     keepFocus(fill)
   }
 
+  function toggle(key: string) {
+    if (!openKeys.delete(key)) openKeys.add(key)
+    update()
+  }
+
   function refilter() {
     page = 0
-    openKey = null
+    openKeys.clear()
     selected.clear()
     update()
   }
@@ -558,8 +763,9 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
   function reveal(key: string) {
     const i = listed.findIndex((r) => r.key === key)
     if (i < 0) return
-    page = Math.floor(i / PER_PAGE)
-    openKey = key
+    page = Math.floor(i / perPage())
+    openKeys.clear()
+    openKeys.add(key)
     update()
     const button = byKey(`open:${key}`)
     button?.focus({ preventScroll: true })
@@ -580,7 +786,7 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       if (now) deps.saveTrades(id, now.filter((x) => !keys.has(`${id}:${x.tradeNum}`)))
     }
     selected.clear()
-    openKey = null
+    openKeys.clear()
     render()
     toast.show(t('trades.deleted', { trades: tCount('unit.trades', gone.length) }), () => {
       for (const [id, trades] of bySession) {
@@ -603,14 +809,38 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       return
     }
     const el = target.closest<HTMLElement>('[data-tp]')
-    if (!el) return
+    if (!el) {
+      // Anywhere else on a row opens it too, unless the trader is marking text to copy.
+      const row = target.closest('label, input, a, button, .tp-more-row') ? null : target.closest<HTMLElement>('.tp-row')
+      if (row && !String(getSelection() ?? '')) toggle(row.dataset.trade!)
+      return
+    }
     const [what, value] = (el.dataset.tp ?? '').split(':')
     const key = el.closest<HTMLElement>('[data-trade]')?.dataset.trade ?? ''
     if (what === 'tab') {
       tab = value as Tab
       refilter()
     } else if (what === 'toggle') {
-      openKey = openKey === key ? null : key
+      toggle(key)
+    } else if (what === 'view') {
+      look.table = value === 'table'
+      saveLook()
+      page = 0
+      compute()
+      keepFocus(() => {
+        part('look')!.innerHTML = viewHtml()
+        fill()
+      })
+    } else if (what === 'usual') {
+      look.columns = new Set(USUAL)
+      saveLook()
+      body.querySelectorAll<HTMLInputElement>('[data-tp-column]').forEach((box) => {
+        box.checked = look.columns.has(box.dataset.tpColumn as ColumnId)
+      })
+      update()
+    } else if (what === 'sort') {
+      sortByColumn(value as ColumnId)
+      page = 0
       update()
     } else if (what === 'journal') deps.openJournal(key)
     else if (what === 'more') {
@@ -627,7 +857,7 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       byKey('query')?.focus({ preventScroll: true })
     } else if (what === 'prev' || what === 'next') {
       page += what === 'next' ? 1 : -1
-      openKey = null
+      openKeys.clear()
       update()
     } else if (what === 'pick-all') {
       for (const r of listed) selected.add(r.key)
@@ -661,6 +891,14 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
       update()
       return
     }
+    const column = box?.dataset.tpColumn as ColumnId | undefined
+    if (box && column) {
+      if (box.checked) look.columns.add(column)
+      else look.columns.delete(column)
+      saveLook()
+      update()
+      return
+    }
     const details = box?.closest<HTMLElement>('[data-tp-group]')
     if (box && details) {
       const group = GROUPS.find((g) => g.id === details.dataset.tpGroup)!
@@ -674,12 +912,15 @@ export function mountTradesPage(host: HTMLElement, deps: TradesPageDeps): Trades
     }
     const field = el.dataset.tpField
     if (field === 'session') sessionId = el.value
-    else if (field === 'sort') sort = el.value as Sort
-    else if (field === 'from') from = el.value
+    else if (field === 'sort') {
+      const choice = SORTS.find((s) => s.value === el.value)
+      if (!choice) return
+      order = choice.order
+    } else if (field === 'from') from = el.value
     else if (field === 'to') to = el.value
     else if (field === 'page') {
       page = Number(el.value)
-      openKey = null
+      openKeys.clear()
       update()
       return
     } else return

@@ -2,6 +2,7 @@ import './replayScalperModeDialog.css'
 import { icons } from '../icons'
 import { syncChartThemeToElement } from '../styles/syncChartTheme'
 import {
+  convertScalperDistance,
   DEFAULT_SCALPER_MODE_PREFS,
   normalizeScalperModePrefs,
   readScalperModePrefs,
@@ -27,9 +28,7 @@ function protectionRow(key: ProtectionKey, label: string): string {
   return `
     <section class="rw-scalper__card" data-scalper-card="${key}">
       <div class="rw-scalper__card-head">
-        <button type="button" class="rw-scalper__switch" role="switch" aria-checked="false" data-scalper-toggle="${key}">
-          <span class="rw-scalper__switch-thumb"></span>
-        </button>
+        <button type="button" class="app-switch" role="switch" aria-checked="false" aria-label="${label}" data-scalper-toggle="${key}"></button>
         <span class="rw-scalper__label">${label}</span>
       </div>
       <div class="rw-scalper__field-row">
@@ -51,6 +50,8 @@ function protectionRow(key: ProtectionKey, label: string): string {
 
 export function createReplayScalperModeDialog(opts: {
   canUseAutoBreakEven: () => boolean
+  /** Current chart price and pip size, used to convert between % and pips. */
+  getMarket: () => { price: number; pipSize: number } | null
   onSaved?: (prefs: ReplayScalperModePrefs) => void
 }): ReplayScalperModeDialogApi {
   const dlg = document.createElement('dialog')
@@ -65,9 +66,7 @@ export function createReplayScalperModeDialog(opts: {
       <div class="rw-scalper__body">
         ${ROWS.map((row) => protectionRow(row.key, row.label)).join('')}
         <section class="rw-scalper__break-even" data-scalper-break-even-card>
-          <button type="button" class="rw-scalper__switch" role="switch" aria-checked="false" data-scalper-break-even>
-            <span class="rw-scalper__switch-thumb"></span>
-          </button>
+          <button type="button" class="app-switch" role="switch" aria-checked="false" aria-label="Auto Break-even" data-scalper-break-even></button>
           <div class="rw-scalper__break-even-copy">
             <span>Auto Break-even</span>
             <small>Move Stop Loss to entry when price reaches 1R.</small>
@@ -135,6 +134,31 @@ export function createReplayScalperModeDialog(opts: {
       })
   }
 
+  /** What was typed before the last unit change, so switching back gives exactly that number. */
+  const beforeSwitch = new Map<ProtectionKey, { value: string; converted: string }>()
+
+  function changeUnit(key: ProtectionKey, unit: ScalperDistanceUnit): void {
+    if (readUnit(key) === unit) return
+    setUnit(key, unit)
+    showError()
+    const input = values.get(key)
+    if (!input) return
+    const shown = input.value
+    const earlier = beforeSwitch.get(key)
+    beforeSwitch.delete(key)
+    if (earlier && earlier.converted === shown) {
+      input.value = earlier.value
+      return
+    }
+    const market = opts.getMarket()
+    const next = market
+      ? convertScalperDistance(Number(shown), unit, market.price, market.pipSize)
+      : null
+    if (next == null) return
+    input.value = String(next)
+    beforeSwitch.set(key, { value: shown, converted: input.value })
+  }
+
   /** Pips move in whole points; percent distances are far smaller, so step by 0.1. */
   function stepValue(key: ProtectionKey, direction: 'up' | 'down'): void {
     const input = values.get(key)
@@ -154,6 +178,7 @@ export function createReplayScalperModeDialog(opts: {
   }
 
   function applyPrefs(prefs: ReplayScalperModePrefs): void {
+    beforeSwitch.clear()
     for (const row of ROWS) {
       const setting = prefs[row.key]
       setSwitch(toggleButton(row.key), setting.enabled)
@@ -163,7 +188,7 @@ export function createReplayScalperModeDialog(opts: {
       paintEnabled(row.key)
     }
     const premium = opts.canUseAutoBreakEven()
-    setSwitch(breakEvenBtn, premium && prefs.autoBreakEven && prefs.stopLoss.enabled)
+    setSwitch(breakEvenBtn, premium && prefs.autoBreakEven)
     if (breakEvenBtn) {
       breakEvenBtn.disabled = !premium
       breakEvenBtn.title = premium ? 'Move Stop Loss to entry at 1R' : 'Premium Plan required'
@@ -188,8 +213,7 @@ export function createReplayScalperModeDialog(opts: {
         unit: readUnit(row.key),
       }
     }
-    next.autoBreakEven =
-      opts.canUseAutoBreakEven() && next.stopLoss.enabled && switchOn(breakEvenBtn)
+    next.autoBreakEven = opts.canUseAutoBreakEven() && switchOn(breakEvenBtn)
     return next
   }
 
@@ -210,7 +234,6 @@ export function createReplayScalperModeDialog(opts: {
       const key = toggle.dataset.scalperToggle as ProtectionKey
       setSwitch(toggle, !switchOn(toggle))
       paintEnabled(key)
-      if (key === 'stopLoss' && !switchOn(toggle)) setSwitch(breakEvenBtn, false)
       showError()
       return
     }
@@ -229,14 +252,10 @@ export function createReplayScalperModeDialog(opts: {
         ProtectionKey,
         ScalperDistanceUnit,
       ]
-      setUnit(key, unit)
+      changeUnit(key, unit)
       return
     }
     if (target.closest('[data-scalper-break-even]') && breakEvenBtn && !breakEvenBtn.disabled) {
-      if (!switchOn(toggleButton('stopLoss'))) {
-        showError('Enable Stop Loss before Auto Break-even.')
-        return
-      }
       setSwitch(breakEvenBtn, !switchOn(breakEvenBtn))
       showError()
       return

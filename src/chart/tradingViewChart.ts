@@ -238,6 +238,7 @@ export type TradingViewChartHandle = {
   setViewportFreeze: (viewport: TvLockedViewport | null) => void
   beginCutTransition: (wash: import('./tradingViewReplayChart').TvCutWash) => void
   endCutTransition: () => void
+  isRefilling: () => boolean
   setReplayLockedViewport: (viewport: TvLockedViewport | null) => void
   /** Apply a deferred resetCache/resetData after TV finishes initializing. */
   flushPendingRefresh: () => void
@@ -3887,6 +3888,9 @@ export async function createTradingViewChart(
 
     endCutTransition() {
       replayCtrl?.endCutTransition()
+    },
+    isRefilling() {
+      return replayCtrl?.isRefilling() ?? false
     },
 
     setReplayLockedViewport(viewport) {

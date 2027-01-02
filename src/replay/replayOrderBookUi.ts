@@ -1,6 +1,7 @@
 import { resolveChartTimezone } from '../data/sessionDateRange'
 import { icons } from '../icons'
 import {
+  closedTradeR,
   positionMarkPrice,
   positionUnrealized,
   type ClosedReplayTrade,
@@ -83,31 +84,10 @@ function pnlClass(n: number): string {
 const lots = (n: number) => String(Number(n.toFixed(2)))
 
 /** Profit measured against the money first put at risk: +2.0R is twice the risk. */
-function resultInR(
-  pnl: number,
-  trade: { entryPrice: number; initialStopLoss?: number | null },
-  size: number,
-): number | null {
-  if (trade.initialStopLoss == null) return null
-  const risk = Math.abs(trade.entryPrice - trade.initialStopLoss) * size
-  return risk > 0 ? pnl / risk : null
-}
-
 function rText(r: number | null, digits = 1): string {
   if (r == null || !Number.isFinite(r)) return ''
   const size = Math.abs(r).toFixed(digits)
   return `${Number(size) === 0 ? '' : r > 0 ? '+' : '-'}${size}R`
-}
-
-/**
- * R of a closed trade from its prices alone, less its share of commission. Works for trades
- * saved before the contract size was kept with them.
- */
-function closedTradeR(t: ClosedReplayTrade): number | null {
-  const move = t.direction === 'long' ? t.exitPrice - t.entryPrice : t.entryPrice - t.exitPrice
-  const r = resultInR(move, t, 1)
-  const gross = t.pnl + (t.commission ?? 0)
-  return r == null ? null : gross !== 0 && t.commission ? r * (t.pnl / gross) : r
 }
 
 type Column<T> = { head: string; cell: (row: T) => string; cls?: string }
@@ -320,7 +300,7 @@ export function mountReplayOrderBook(root: HTMLElement, opts: MountReplayOrderBo
   }
 
   const EXIT_REASON: Record<ClosedReplayTrade['exitReason'], string> = {
-    manual: 'You closed it',
+    manual: 'Manual',
     take_profit: 'Take profit',
     stop_loss: 'Stop loss',
   }

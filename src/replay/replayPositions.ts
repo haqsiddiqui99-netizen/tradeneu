@@ -339,6 +339,45 @@ export function positionMarkPrice(
   return direction === 'long' ? bid : ask
 }
 
+function resultInR(
+  pnl: number,
+  trade: { entryPrice: number; initialStopLoss?: number | null },
+  size: number,
+): number | null {
+  if (trade.initialStopLoss == null) return null
+  const risk = Math.abs(trade.entryPrice - trade.initialStopLoss) * size
+  return risk > 0 ? pnl / risk : null
+}
+
+/**
+ * R of a closed trade from its prices alone, less its share of commission. Works for trades
+ * saved before the contract size was kept with them.
+ */
+export function closedTradeR(t: ClosedReplayTrade): number | null {
+  const move = t.direction === 'long' ? t.exitPrice - t.entryPrice : t.entryPrice - t.exitPrice
+  const r = resultInR(move, t, 1)
+  const gross = t.pnl + (t.commission ?? 0)
+  return r == null ? null : gross !== 0 && t.commission ? r * (t.pnl / gross) : r
+}
+
+/** Result in dollars if every target still waiting is reached, or null when there is none. */
+export function positionRewardUsd(pos: OpenPosition): number | null {
+  const long = pos.direction === 'long'
+  const targets = (pos.takeProfitTargets ?? [])
+    .filter((target) => !target.filled)
+    .sort((a, b) => (long ? a.price - b.price : b.price - a.price))
+  if (!targets.length) return pos.takeProfit == null ? null : positionUnrealized(pos, pos.takeProfit)
+  let left = pos.qty
+  let total = 0
+  targets.forEach((target, i) => {
+    const share = normalizeReplayQty(((pos.initialQty ?? pos.qty) * target.percent) / 100)
+    const qty = i === targets.length - 1 ? left : Math.min(left, share)
+    total += positionUnrealized({ ...pos, qty }, target.price)
+    left -= qty
+  })
+  return total
+}
+
 export function positionPoints(pos: OpenPosition, markPrice: number): number {
   const raw = pos.direction === 'long' ? markPrice - pos.entryPrice : pos.entryPrice - markPrice
   const pipSize = pos.pipSize ?? 0.001

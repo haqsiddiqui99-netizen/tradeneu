@@ -3123,10 +3123,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
   background: rgba(0, 0, 0, 0.04);
 }
 
-.rw-chart-replay-dock.rw-replay-dock--floating .rw-replay-dock__switch {
-  margin-left: 6px;
-}
-
 /* ── TradingView-style bar replay strip (legacy full-width) ─────────────── */
 .rw-chart-wrap > .rw-chart-replay-dock.rw-replay-dock--tv {
   grid-column: 1;
@@ -4248,64 +4244,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
   opacity: 0.45;
 }
 
-/* Sync-timeframe switch: on = the replay step follows the chart header. */
-.rw-replay-dock__sync {
-  position: relative;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 24px;
-  margin: 0 2px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: #c4c8d2;
-  cursor: pointer;
-  transition: background 0.16s ease;
-}
-
-.rw-replay-dock__sync:hover {
-  background: #b4b9c6;
-}
-
-.rw-replay-dock__sync--on,
-.rw-replay-dock__sync--on:hover {
-  background: #22ab94;
-}
-
-.rw-replay-dock__sync-knob {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(19, 23, 34, 0.28);
-  transition: transform 0.16s ease;
-}
-
-/* 44 track − 3 inset × 2 − 18 knob = 20px of travel. */
-.rw-replay-dock__sync--on .rw-replay-dock__sync-knob {
-  transform: translateX(20px);
-}
-
-.rw-root[data-chart-theme='dark'] .rw-replay-dock__sync {
-  background: #434651;
-}
-
-.rw-root[data-chart-theme='dark'] .rw-replay-dock__sync:hover {
-  background: #4f535f;
-}
-
-/* Restated at dark-theme weight so the two rules above cannot outrank the on state. */
-.rw-root[data-chart-theme='dark'] .rw-replay-dock__sync--on,
-.rw-root[data-chart-theme='dark'] .rw-replay-dock__sync--on:hover {
-  background: #22ab94;
-}
-
 .rw-replay-dock__interval-chev {
   display: inline-flex;
   align-items: center;
@@ -4349,15 +4287,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
   transform: translateY(-1px);
 }
 
-.rw-replay-dock__switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  margin-left: 4px;
-  cursor: pointer;
-}
-
 .rw-replay-dock__clear-filter {
   width: 32px;
   height: 32px;
@@ -4389,44 +4318,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
 .rw-replay-dock__clear-filter svg {
   width: 18px;
   height: 18px;
-}
-
-.rw-replay-dock__switch-input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.rw-replay-dock__switch-ui {
-  position: relative;
-  display: block;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: #e0e3eb;
-  transition: background 0.15s ease;
-}
-
-.rw-replay-dock__switch-ui::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(19, 23, 34, 0.18);
-  transition: transform 0.15s ease;
-}
-
-.rw-replay-dock__switch-input:checked + .rw-replay-dock__switch-ui {
-  background: #22ab94;
-}
-
-.rw-replay-dock__switch-input:checked + .rw-replay-dock__switch-ui::after {
-  transform: translateX(16px);
 }
 
 .rw-chart-replay-dock__stack--compact {
@@ -6920,10 +6811,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
 
 .rw-root[data-chart-theme='dark'] .rw-replay-dock__step:hover {
   background: rgba(255, 255, 255, 0.06);
-}
-
-.rw-root[data-chart-theme='dark'] .rw-replay-dock__switch-ui {
-  background: #434651;
 }
 
 .rw-root[data-chart-theme='dark'] .rw-replay-dock__select {
@@ -10208,10 +10095,6 @@ body.rw-replay-dock-dragging .rw-chart-canvas > .rw-chart-replay-dock {
 .rw-root--fxr .rw-chart-replay-dock.rw-replay-dock--tv .rw-replay-dock__play,
 .rw-root--fxr .rw-chart-replay-dock.rw-replay-dock--tv .rw-replay-dock__play--active {
   border-radius: 0;
-}
-
-.rw-root--fxr .rw-chart-replay-dock.rw-replay-dock--floating .rw-replay-dock__switch-input:checked + .rw-replay-dock__switch-ui {
-  background: #22ab94;
 }
 
 .rw-root--fxr .rw-chart-nav-hoverzone {

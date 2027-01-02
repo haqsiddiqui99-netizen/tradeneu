@@ -1,5 +1,6 @@
 import './tradeJournalDialog.css'
 import {
+  closedTradeR,
   normalizeJournalScreenshots,
   normalizeJournalVoiceNotes,
   type ClosedReplayTrade,
@@ -78,7 +79,7 @@ function naValue(v: number | null | undefined): string {
 function exitReasonLabel(reason: ClosedReplayTrade['exitReason']): string {
   if (reason === 'take_profit') return 'Take profit'
   if (reason === 'stop_loss') return 'Stop loss'
-  return 'Manual close'
+  return 'Manual'
 }
 
 export const REFLECTION_OPTIONS: Record<'wentWell' | 'toImprove', string[]> = {
@@ -223,10 +224,11 @@ export function openTradeJournalDialog(entry: TradeJournalDialogEntry, opts?: { 
     day: 'numeric',
     year: '2-digit',
   })
-  const rMultipleText =
-    typeof trade.maxRiskReward === 'number' && Number.isFinite(trade.maxRiskReward)
-      ? `${trade.maxRiskReward >= 0 ? '+' : ''}${trade.maxRiskReward.toFixed(2)}R`
-      : 'N/A'
+  const signedR = (r: number | null | undefined) => {
+    if (typeof r !== 'number' || !Number.isFinite(r)) return 'N/A'
+    const shown = Math.round(r * 100) / 100 || 0
+    return `${shown > 0 ? '+' : ''}${shown.toFixed(2)}R`
+  }
   const sessionLabel = sessionForHour(new Date(entryTimeMs).getUTCHours())
 
   const journal = trade.journal
@@ -299,13 +301,14 @@ export function openTradeJournalDialog(entry: TradeJournalDialogEntry, opts?: { 
         <h1 class="sx-trade-journal-dialog__title"><span class="sx-trade-journal-dialog__trade-id">T${trade.tradeNum}</span>${escapeHtml(asset)}, <span class="${sideCls}">${side}</span><span class="sx-trade-journal-dialog__datetime">${escapeHtml(entryTimeText)}</span></h1>
         <div class="sx-trade-journal-dialog__snapshot-strip">
           <div class="sx-trade-journal-dialog__snap-row">
+            ${snapChipHtml('P&L', escapeHtml(formatSignedMoney(trade.pnl)), trade.pnl >= 0 ? 'sx-trade-journal-dialog__snap-value--gain' : 'sx-trade-journal-dialog__snap-value--loss')}
+            ${snapChipHtml('R-multiple', escapeHtml(signedR(closedTradeR(trade))))}
             ${snapChipHtml('Entry', escapeHtml(String(trade.entryPrice)))}
             ${snapChipHtml('Exit', escapeHtml(String(trade.exitPrice)))}
             ${snapChipHtml('Initial SL', escapeHtml(naValue(trade.initialStopLoss)))}
             ${snapChipHtml('Max TP', escapeHtml(naValue(trade.maxTakeProfit)))}
             ${snapChipHtml('Size', escapeHtml(`${trade.qty} lots`))}
-            ${snapChipHtml('P&L', escapeHtml(formatSignedMoney(trade.pnl)), trade.pnl >= 0 ? 'sx-trade-journal-dialog__snap-value--gain' : 'sx-trade-journal-dialog__snap-value--loss')}
-            ${snapChipHtml('R-multiple', escapeHtml(rMultipleText))}
+            ${snapChipHtml('Max RR', escapeHtml(signedR(trade.maxRiskReward)))}
             ${snapChipHtml('Duration', escapeHtml(durationText))}
             ${snapChipHtml('Session', escapeHtml(sessionLabel))}
             ${snapChipHtml('Exit reason', escapeHtml(exitReasonLabel(trade.exitReason)))}

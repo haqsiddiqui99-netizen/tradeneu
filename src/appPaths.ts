@@ -29,7 +29,7 @@ export type AppPage = 'landing' | 'login' | 'dashboard' | 'chart' | 'admin'
 export const TESTING_TAB_SEGMENTS = ['dashboard', 'sessions', 'trades', 'analytics'] as const
 export type TestingTabSegment = (typeof TESTING_TAB_SEGMENTS)[number]
 
-export const ANALYTICS_TAB_SEGMENTS = ['performance', 'drawdown', 'simulation'] as const
+export const ANALYTICS_TAB_SEGMENTS = ['performance', 'times', 'drawdown', 'simulation', 'everything'] as const
 export type AnalyticsTabSegment = (typeof ANALYTICS_TAB_SEGMENTS)[number]
 
 export const SETTINGS_TAB_SEGMENTS = [

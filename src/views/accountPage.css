@@ -435,33 +435,6 @@
   cursor: pointer;
 }
 
-.sx-desk .pf-switch i {
-  position: relative;
-  width: 46px;
-  height: 26px;
-  border-radius: 13px;
-  background: var(--hb-mute);
-}
-
-.sx-desk .pf-switch i::after {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--desk-panel);
-  content: '';
-}
-
-.sx-desk .pf-switch[aria-checked='true'] i {
-  background: var(--hb-up);
-}
-
-.sx-desk .pf-switch[aria-checked='true'] i::after {
-  left: 23px;
-}
-
 .sx-desk .pf-big {
   display: flex;
   flex-wrap: wrap;

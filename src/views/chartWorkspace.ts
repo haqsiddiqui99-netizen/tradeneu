@@ -4,16 +4,18 @@ import './symbolSearchModal.css'
 import '../chart/chartPositionOverlay.css'
 import { icons } from '../icons'
 import { findAsset } from '../assetCatalog'
-import { aggregateOHLCV } from '../chart/aggregateBars'
+import { aggregateOHLCV, barBucketEndSec } from '../chart/aggregateBars'
 import {
+  alignedReplayIndex,
   buildReplayStepBars,
   canDecoupleReplay,
   isSubMinuteReplayPick,
   cursorEndSecForStepIndex,
   decoupledChartReplayDisplay,
   effectiveReplayStepSec,
+  replayStepBarSec,
   stepIndexForCursorEnd,
-  chartBarsPerReplayStep,
+  steppedReplayIndex,
   usesMinuteBarSkipReplay,
 } from '../chart/replayDecouple'
 import {
@@ -186,7 +188,7 @@ import {
   renderReplayJournalStats,
 } from '../replay/replayJournalUi'
 import { mountReplayOrderBook } from '../replay/replayOrderBookUi'
-import { mountReplayTradePanel, type TradePanelMarket } from './replayTradePanel'
+import { mountReplayTradePanel, type TradePanelMarket, type TradePanelTrades } from './replayTradePanel'
 import { openTradeJournalDialog, type TradeJournalDialogEntry, type TradeJournalListRow } from '../replay/tradeJournalDialog'
 import { mountPartialCloseDialog } from '../replay/partialCloseDialog'
 import {
@@ -1485,13 +1487,13 @@ export function mountChartWorkspace(
   replaySyncTfRow.className = 'rw-intmenu__sync'
   replaySyncTfRow.innerHTML = `<span class="rw-intmenu__sync-label">Sync with chart</span><button
       type="button"
-      class="rw-replay-dock__sync"
+      class="app-switch"
       data-rw-replay-sync-tf
       role="switch"
       aria-checked="false"
       title="Sync timeframe (Alt + 6)"
       aria-label="Sync with chart"
-    ><span class="rw-replay-dock__sync-knob" aria-hidden="true"></span></button>`
+    ></button>`
   const replaySyncTfBtn = replaySyncTfRow.querySelector('[data-rw-replay-sync-tf]') as HTMLButtonElement | null
   const qtyInput = host.querySelector('[data-rw-order-qty]') as HTMLInputElement | null
   const orderTypeSelect = host.querySelector('[data-rw-order-type]') as HTMLSelectElement | null
@@ -2337,6 +2339,10 @@ export function mountChartWorkspace(
   }
   const scalperModeDialog = createReplayScalperModeDialog({
     canUseAutoBreakEven: canUseScalperAutoBreakEven,
+    getMarket: () => {
+      const market = deskHooks.getMarket()
+      return market ? { price: market.price, pipSize: market.sizing.pipSize } : null
+    },
     onSaved: (prefs) => {
       scalperPrefs = prefs
       paintScalperModeButton()
@@ -2967,7 +2973,22 @@ export function mountChartWorkspace(
     onOrder: (direction: 'long' | 'short') => void
     onMoreOptions: () => void
     onPreview: (direction: 'long' | 'short' | null) => void
-  } = { getMarket: () => null, onOrder: () => {}, onMoreOptions: () => {}, onPreview: () => {} }
+    getTrades: () => TradePanelTrades | null
+    onStopToEntry: (id: string) => void
+    onCloseHalf: (id: string) => void
+    onCloseTrade: (id: string) => void
+    onNote: (tradeNum: number) => void
+  } = {
+    getMarket: () => null,
+    onOrder: () => {},
+    onMoreOptions: () => {},
+    onPreview: () => {},
+    getTrades: () => null,
+    onStopToEntry: () => {},
+    onCloseHalf: () => {},
+    onCloseTrade: () => {},
+    onNote: () => {},
+  }
   const tradePanelOpenBtn = host.querySelector('[data-rw-tp-open]') as HTMLButtonElement | null
   const tradePanel =
     qtyInput && orderTypeSelect && tradePanelOpenBtn
@@ -2992,6 +3013,12 @@ export function mountChartWorkspace(
           },
           getCommission: readDefaultCommission,
           formatPrice: formatSessionPrice,
+          getTrades: () => deskHooks.getTrades(),
+          formatMoney,
+          onStopToEntry: (id) => deskHooks.onStopToEntry(id),
+          onCloseHalf: (id) => deskHooks.onCloseHalf(id),
+          onCloseTrade: (id) => deskHooks.onCloseTrade(id),
+          onNote: (tradeNum) => deskHooks.onNote(tradeNum),
           onOrder: (direction) => deskHooks.onOrder(direction),
           onMoreOptions: () => deskHooks.onMoreOptions(),
           onPreview: (direction) => deskHooks.onPreview(direction),
@@ -4293,7 +4320,8 @@ export function mountChartWorkspace(
         id,
         quantity,
         pos.direction === 'long' ? bid : ask,
-        { exitTime: Number(b.time), exitReason: 'manual' },
+        // A wide candle starts before an order that filled inside it.
+        { exitTime: Math.max(Number(b.time), pos.entryTime), exitReason: 'manual' },
       )
       if (!closed) return
       schedulePersistReplay()
@@ -4460,25 +4488,41 @@ export function mountChartWorkspace(
       highlightedTradeNum = null
     })
 
+    const closeHalf = (id: string) => {
+      const pos = replayAccount.getPositions().find((item) => item.id === id)
+      if (pos) closeByHand(id, Math.max(0.01, Math.floor(pos.qty * 50 + 1e-6) / 100))
+    }
+    const stopToEntry = (id: string) => {
+      const pos = replayAccount.getPositions().find((item) => item.id === id)
+      if (!pos) return
+      if (!isValidReplayExitPrice(pos.direction, 'stop_loss', pos.entryPrice, currentMarkForPosition(pos))) {
+        showReplayError('This trade is not in profit yet, so the stop loss cannot move to the entry price.')
+        return
+      }
+      setPositionExitPrice(id, 'stop_loss', pos.entryPrice)
+    }
+    const openJournalFor = (tradeNum: number) => {
+      const entry = buildJournalEntry(tradeNum)
+      if (entry) openTradeJournalDialog(entry)
+    }
+    deskHooks.getTrades = () => ({
+      open: replayAccount.getPositions(),
+      markFor: currentMarkForPosition,
+      closed: replayAccount.getClosedTrades(),
+    })
+    deskHooks.onCloseHalf = closeHalf
+    deskHooks.onStopToEntry = stopToEntry
+    deskHooks.onCloseTrade = openPartialClose
+    deskHooks.onNote = openJournalFor
+
     const orderBookEl = host.querySelector('[data-rw-order-book]') as HTMLElement | null
     const orderBookTabsEl = host.querySelector('[data-rw-ob-tabs]') as HTMLElement | null
     const orderBook = orderBookEl && orderBookTabsEl
       ? mountReplayOrderBook(orderBookEl, {
           tabsHost: orderBookTabsEl,
           onTabPicked: () => setTradeDockOpen(true),
-          onCloseHalf: (id) => {
-            const pos = replayAccount.getPositions().find((item) => item.id === id)
-            if (pos) closeByHand(id, Math.max(0.01, Math.floor(pos.qty * 50 + 1e-6) / 100))
-          },
-          onStopToEntry: (id) => {
-            const pos = replayAccount.getPositions().find((item) => item.id === id)
-            if (!pos) return
-            if (!isValidReplayExitPrice(pos.direction, 'stop_loss', pos.entryPrice, currentMarkForPosition(pos))) {
-              showReplayError('This trade is not in profit yet, so the stop loss cannot move to the entry price.')
-              return
-            }
-            setPositionExitPrice(id, 'stop_loss', pos.entryPrice)
-          },
+          onCloseHalf: closeHalf,
+          onStopToEntry: stopToEntry,
           formatPrice: formatSessionPrice,
           formatMoney,
           onClosePosition: (id) => {
@@ -4519,10 +4563,7 @@ export function mountChartWorkspace(
                 applyTradeHighlight(mode)
               })
           },
-          onOpenJournal: (tradeNum) => {
-            const entry = buildJournalEntry(tradeNum)
-            if (entry) openTradeJournalDialog(entry)
-          },
+          onOpenJournal: openJournalFor,
         })
       : null
     if (orderBook) cleanupFns.push(() => orderBook.destroy())
@@ -4623,8 +4664,30 @@ export function mountChartWorkspace(
       const pick = resolveIntervalPick(replayTimeframe)
       if (!pick || pick.kind !== 'time') return undefined
       const bars = r.getBars()
-      const end = cursorEndSecForStepIndex(bars, effectiveReplayStepSec(bars, pick.stepSec ?? 60), index)
+      const end = cursorEndSecForStepIndex(bars, replayBarSec(bars), index)
       return end > 0 ? end : undefined
+    }
+
+    /** Seconds covered by one bar of the series being replayed, which can be finer than the step. */
+    function replayBarSec(bars: Bar[]): number {
+      const replayPick = resolveIntervalPick(replayTimeframe)
+      if (replayPick && isDecoupledReplay()) return replayStepBarSec(bars, replayPick)
+      return effectiveReplayStepSec(bars, resolveIntervalPick(chartTimeframe)?.stepSec ?? 60)
+    }
+
+    /**
+     * Chart candles can only show what closed by `endSec`. Keep the exact time when they fall short,
+     * so orders are not checked twice over the same minutes and a finer interval returns to it.
+     * Call before the candles are handed to the replay.
+     */
+    function rememberCoupledCursor(index: number, endSec: number | null | undefined) {
+      coupledCursorMemory = null
+      const pick = resolveIntervalPick(chartTimeframe)
+      if (endSec == null || pick?.kind !== 'time' || (pick.stepSec ?? 60) < 60) return
+      const landed = Math.max(1, Math.min(index, chartBars.length))
+      if (cursorEndSecForStepIndex(chartBars, pick.stepSec ?? 60, landed) < endSec) {
+        coupledCursorMemory = { endSec, tf: chartTimeframe, index: landed }
+      }
     }
 
     function buildReplaySnapshot(): SessionReplaySnapshot {
@@ -5028,7 +5091,9 @@ export function mountChartWorkspace(
       if (accountChanged) schedulePersistReplay()
       evaluatePropIfNeeded(b)
       tradePanel?.sync()
-      syncReplayWhen(b)
+      // A candle still forming has one opening time however far the replay is into it.
+      const r = isDecoupledReplay() ? state.replay : null
+      syncReplayWhen(r ? (r.getBars()[r.getState().index - 1] ?? b) : b)
       syncSessionStrip(b)
       feedChartSplitGrid()
     }
@@ -5522,14 +5587,21 @@ export function mountChartWorkspace(
       return !!(chartPick && replayPick && canDecoupleReplay(chartPick, replayPick))
     }
 
-    function syncReplayBarsPerAdvance() {
-      const chartPick = resolveIntervalPick(chartTimeframe)
-      const replayPick = resolveIntervalPick(replayTimeframe)
-      if (!chartPick || !replayPick) {
-        replay.setBarsPerAdvance(1)
-        return
-      }
-      replay.setBarsPerAdvance(chartBarsPerReplayStep(chartPick, replayPick))
+    /** Seconds of one replay step when it reveals several bars of the replayed series, else null. */
+    function replayJumpSec(): number | null {
+      if (chartTimeframe === replayTimeframe) return null
+      const pick = resolveIntervalPick(replayTimeframe)
+      if (pick?.kind !== 'time') return null
+      const stepSec = pick.stepSec ?? 60
+      return stepSec > replayBarSec(replay.getBars()) ? stepSec : null
+    }
+
+    /** 1-based index one replay step before or after `index`. */
+    function steppedIndex(index: number, direction: 1 | -1): number {
+      const jumpSec = replayJumpSec()
+      return jumpSec == null
+        ? Math.max(1, index + direction)
+        : steppedReplayIndex(replay.getBars(), index, direction, jumpSec)
     }
 
     /** Prime or paint TV chart-interval bars while replay transport uses a different step. */
@@ -5569,7 +5641,7 @@ export function mountChartWorkspace(
       const chartPick = resolveIntervalPick(chartTimeframe)
       if (!chartPick || !canDecoupleReplay(chartPick, replayPick)) return null
       ensureReplayStepSourceBarsCached(replayPick)
-      const replayStepSec = effectiveReplayStepSec(stepBars, replayPick.stepSec ?? 60)
+      const replayStepSec = replayStepBarSec(stepBars, replayPick)
       const cursorEndSec = cursorEndSecForStepIndex(stepBars, replayStepSec, index)
       const subMinute = isSubMinuteReplayPick(replayPick)
       const fineBars =
@@ -5598,6 +5670,7 @@ export function mountChartWorkspace(
 
     let decoupledLegendStep = -1
     let decoupledLegendBarCount = -1
+    let decoupledPlayTicks = 0
 
     function lockChartViewport(snap: TvLockedViewport | null) {
       if (!snap) return
@@ -5861,7 +5934,8 @@ export function mountChartWorkspace(
       chartBarCount = isDecoupledReplay() ? replay.getBars().length : chartBars.length
       syncReplayTransportUi(index)
       syncTradeNavUi(cursorBar ? Number(cursorBar.time) : undefined)
-      if (!replayPlaying || !decoupled || index % 15 === 0) {
+      decoupledPlayTicks = replayPlaying && decoupled ? (decoupledPlayTicks + 1) % 15 : 0
+      if (decoupledPlayTicks === 0) {
         syncChartIndicators(allBars, displayBars)
       }
       schedulePersistReplay()
@@ -6184,6 +6258,7 @@ export function mountChartWorkspace(
 
       // Same candles, longer series: stops and targets keep being checked from the same place.
       replay.extendBars(nextReplay, replayShift)
+      if (coupledCursorMemory) coupledCursorMemory.index += replayShift
       if (replayStepWanted != null) replayStepWanted += replayShift
       sessionReplayStartIndex = sessionStartReplayIndex(nextReplay, activeSession.startDate)
       replay.setLoopStartIndex(sessionReplayStartIndex)
@@ -6315,7 +6390,10 @@ export function mountChartWorkspace(
     /** Keep some candles ready ahead of the cursor, whether it is playing or stepped by hand. */
     function maybeExtendSessionBars(replayIndex: number) {
       if (moreBarsTask || Date.now() < aheadRetryAt) return
-      if (replayIndex < replay.getBars().length - SESSION_LAZY_LOAD_MARGIN_BARS) return
+      const jumpSec = replayJumpSec()
+      const stepBars = jumpSec == null ? 1 : jumpSec / replayBarSec(replay.getBars())
+      const margin = Math.max(SESSION_LAZY_LOAD_MARGIN_BARS, stepBars * 3)
+      if (replayIndex < replay.getBars().length - margin) return
       if (!canLoadMoreBars('after')) return
       void loadMoreBars('after').then((ok) => {
         if (!ok) aheadRetryAt = Date.now() + 30_000
@@ -6328,6 +6406,7 @@ export function mountChartWorkspace(
       return loadMoreBars('before')
     }
 
+    replay.setAdvance((index) => steppedIndex(index, 1))
     replay.setEndLoader(() => {
       if (!canLoadMoreBars('after')) return null
       return loadMoreBars('after').then((ok) => {
@@ -6438,8 +6517,8 @@ export function mountChartWorkspace(
     lockedTvViewport = null
     pendingTvViewportRestore = null
     state.tvChart?.setReplayLockedViewport(null)
+    if (savedIndexFromTime != null) rememberCoupledCursor(initialReplayIndex, savedCursorEndSec)
     replay.replaceBarsAt(chartBars, initialReplayIndex)
-    syncReplayBarsPerAdvance()
     state.replay = replay
     syncTickLineOverlayActive()
     syncTickLineOverlay(initialReplayIndex)
@@ -7164,7 +7243,6 @@ export function mountChartWorkspace(
     function syncReplayTimeframeUi() {
       if (replaySyncTfBtn) {
         replaySyncTfBtn.setAttribute('aria-checked', replayAutoSelectInterval ? 'true' : 'false')
-        replaySyncTfBtn.classList.toggle('rw-replay-dock__sync--on', replayAutoSelectInterval)
       }
       syncReplayIntervalBtnTitle()
       refreshReplayIntervalMenu?.()
@@ -7184,22 +7262,19 @@ export function mountChartWorkspace(
       }
     }
 
-    /** Replay interval matches chart — use chart bar series and map cursor from step bars if needed. */
-    function snapReplayToChartBars() {
-      const stepBars = replay.getBars()
-      const stepIdx = replay.getState().index
-      const replayPick = resolveIntervalPick(replayTimeframe)
+    /** Replay walks the chart's own candles, from the one closed at the current time. */
+    function snapReplayToChartBars(nextReplayPill: string) {
+      const cursorEnd = replayCursorEndSecForSnapshot()
       const chartPick = resolveIntervalPick(chartTimeframe)
-      let chartIdx = stepIdx
-      if (chartPick && replayPick && chartTimeframe !== replayTimeframe) {
-        const cursorEnd = cursorEndSecForStepIndex(stepBars, replayPick.stepSec ?? 60, stepIdx)
-        chartIdx = stepIndexForCursorEnd(chartBars, chartPick.stepSec ?? 60, cursorEnd)
-      }
-      replayTimeframe = chartTimeframe
-      if (replayDockTf) replayDockTf.textContent = chartTimeframe
+      const chartIdx =
+        isDecoupledReplay() && cursorEnd != null
+          ? stepIndexForCursorEnd(chartBars, chartPick?.stepSec ?? 60, cursorEnd)
+          : replay.getState().index
+      replayTimeframe = nextReplayPill
+      if (replayDockTf) replayDockTf.textContent = nextReplayPill
       replayStepSourceBars = []
-      replay.replaceBarsAt(chartBars, chartIdx)
-      syncReplayTimeframeUi()
+      rememberCoupledCursor(chartIdx, cursorEnd)
+      replay.switchBarsAt(chartBars, chartIdx)
     }
 
     async function applyReplayIntervalPick(pick: IntervalPick) {
@@ -7219,8 +7294,8 @@ export function mountChartWorkspace(
         syncPlayBtnPaused()
         nextReplayTickDecoupledStepOnly = true
         nextReplayTickChartViewSnap = coupledSnap
-        snapReplayToChartBars()
-        syncReplayBarsPerAdvance()
+        snapReplayToChartBars(chartTimeframe)
+        syncReplayTimeframeUi()
         restoreChartViewportSoon(coupledSnap)
         return
       }
@@ -7234,40 +7309,11 @@ export function mountChartWorkspace(
           null
         lockChartViewport(replayViewSnapAtPick)
 
-        const prevStepBars = replay.getBars()
-        const prevIndex = replay.getState().index
-        const prevReplayPick = resolveIntervalPick(replayTimeframe)
-        const prevCursorEnd =
-          prevReplayPick && usesMinuteBarSkipReplay(chartPick, prevReplayPick)
-            ? cursorEndSecForStepIndex(
-                chartBars,
-                chartPick.stepSec ?? 60,
-                prevIndex,
-              )
-            : isDecoupledReplay() && prevReplayPick
-              ? cursorEndSecForStepIndex(
-                  prevStepBars,
-                  effectiveReplayStepSec(prevStepBars, prevReplayPick.stepSec ?? 60),
-                  prevIndex,
-                )
-              : cursorEndSecForStepIndex(chartBars, chartPick.stepSec ?? 60, prevIndex)
-
-        replayTimeframe = pick.pill
-        if (replayDockTf) replayDockTf.textContent = pick.pill
-        replayStepSourceBars = []
-
-        const chartIdx = stepIndexForCursorEnd(
-          chartBars,
-          chartPick.stepSec ?? 60,
-          prevCursorEnd,
-        )
         replay.pause()
         syncPlayBtnPaused()
-        syncReplayBarsPerAdvance()
         nextReplayTickDecoupledStepOnly = true
         nextReplayTickChartViewSnap = replayViewSnapAtPick
-        replay.replaceBarsAt(chartBars, chartIdx)
-        onReplayTick(replay.slice(), chartIdx)
+        snapReplayToChartBars(pick.pill)
         restoreChartViewportSoon(replayViewSnapAtPick)
         return
       }
@@ -7288,17 +7334,7 @@ export function mountChartWorkspace(
         return
       }
 
-      const prevStepBars = replay.getBars()
-      const prevIndex = replay.getState().index
-      const prevReplayPick = resolveIntervalPick(replayTimeframe)
-      const prevCursorEnd =
-        isDecoupledReplay() && prevReplayPick
-          ? cursorEndSecForStepIndex(
-              prevStepBars,
-              effectiveReplayStepSec(prevStepBars, prevReplayPick.stepSec ?? 60),
-              prevIndex,
-            )
-          : cursorEndSecForStepIndex(chartBars, chartPick.stepSec ?? 60, prevIndex)
+      const prevCursorEnd = replayCursorEndSecForSnapshot() ?? 0
 
       // Capture pan/zoom before async second-bar load so replay step change does not move the chart.
       const replayViewSnapAtPick =
@@ -7322,15 +7358,14 @@ export function mountChartWorkspace(
       }
       replayStepSourceBars = isSubMinuteReplayPick(pick) ? stepBars : []
 
-      const replayStepSec = effectiveReplayStepSec(stepBars, pick.stepSec ?? 60)
-      const stepIndex = stepIndexForCursorEnd(stepBars, replayStepSec, prevCursorEnd)
+      const stepIndex = stepIndexForCursorEnd(stepBars, replayStepBarSec(stepBars, pick), prevCursorEnd)
       replay.pause()
       syncPlayBtnPaused()
-      replay.setBarsPerAdvance(1)
+      coupledCursorMemory = null
       nextReplayTickDecoupledStepOnly = true
       nextReplayTickChartViewSnap = replayViewSnapAtPick
       nextReplayTickDecoupledFeedPrimed = false
-      replay.replaceBarsAt(stepBars, stepIndex)
+      replay.switchBarsAt(stepBars, stepIndex)
       paintDecoupledReplayStepChange(stepIndex, replayViewSnapAtPick)
     }
 
@@ -7369,57 +7404,20 @@ export function mountChartWorkspace(
       const cursorTime = slice.length ? slice[slice.length - 1]!.time : null
       let cursorTimeSec = cursorTime != null ? Number(cursorTime) : null
 
-      const replayPickBeforeChartChange = resolveIntervalPick(replayTimeframe)
-      const prevReplayTransport = replay.getBars()
-      const prevReplayStepSec =
-        replayPickBeforeChartChange != null
-          ? effectiveReplayStepSec(
-              prevReplayTransport,
-              replayPickBeforeChartChange.stepSec ?? 60,
-            )
-          : 60
-      // Coupled replay steps the chart's own bars, so its cursor is measured in the chart step.
-      // Without this, going coupled → decoupled has no cursor to keep and lands on the last bar,
-      // revealing the rest of the session.
-      const wasDecoupled = isDecoupledReplay()
-      const rememberedCursor = coupledCursorMemory
-      coupledCursorMemory = null
-      // A coarser replay step on a finer chart (e.g. 5m step on a 1m chart) keeps the transport in
-      // replay-step bars, so the cursor must be measured in that step, not the chart's.
-      const transportIsReplayStep =
-        !wasDecoupled &&
-        replayPickBeforeChartChange != null &&
-        prevPick != null &&
-        usesMinuteBarSkipReplay(prevPick, replayPickBeforeChartChange)
       const preserveCursorEndSec =
-        !wasDecoupled &&
-        rememberedCursor != null &&
-        rememberedCursor.tf === chartTimeframe &&
-        rememberedCursor.index === replay.getState().index
-          ? rememberedCursor.endSec
-          : replayPickBeforeChartChange &&
-              (wasDecoupled ||
-                transportIsReplayStep ||
-                (prevPick?.kind === 'time' && (prevPick.stepSec ?? 60) >= 60))
-            ? cursorEndSecForStepIndex(
-                prevReplayTransport,
-                wasDecoupled || transportIsReplayStep
-                  ? prevReplayStepSec
-                  : effectiveReplayStepSec(prevReplayTransport, prevPick?.stepSec ?? 60),
-                replay.getState().index,
-              )
-            : null
+        isDecoupledReplay() || (prevPick?.kind === 'time' && (prevPick.stepSec ?? 60) >= 60)
+          ? (replayCursorEndSecForSnapshot() ?? null)
+          : null
+      coupledCursorMemory = null
       // A coupled replay can only stand on whole chart candles, so it shows the ones closed by the
-      // cursor; the candle still forming would otherwise show minutes not yet played. Month bars
-      // are excluded because their length varies.
+      // cursor; the candle still forming would otherwise show minutes not yet played.
       const coupledCursorSwap =
         preserveCursorEndSec != null &&
         !enteringTickKind &&
         !enteringSeconds &&
         !leavingSubMinute &&
         pick.kind === 'time' &&
-        (pick.stepSec ?? 60) >= 60 &&
-        (pick.stepSec ?? 60) <= 7 * 86400
+        (pick.stepSec ?? 60) >= 60
 
       // Sync prime before any await: TV may already be on 4h/1h and requesting getBars.
       // Without this, a resolution mismatch returns [] until later prime+resetData.
@@ -7686,14 +7684,14 @@ export function mountChartWorkspace(
           if (replayDockTf) replayDockTf.textContent = chartTimeframe
         }
 
+        // Switching back to a finer chart before stepping returns to the same minute.
+        if (coupledCursorSwap && !decoupledActive) rememberCoupledCursor(nextIndex, preserveCursorEndSec)
+
         if (decoupledActive) {
           const resolvedStepBars = isSubMinuteReplayPick(replayPickResolved!)
             ? replayStepSourceBars
             : buildReplayStepBars(source1mBars, replayPickResolved!)
-          const resolvedReplayStepSec = effectiveReplayStepSec(
-            resolvedStepBars,
-            replayPickResolved!.stepSec ?? 60,
-          )
+          const resolvedReplayStepSec = replayStepBarSec(resolvedStepBars, replayPickResolved!)
           const stepIndex =
             preserveCursorEndSec != null
               ? stepIndexForCursorEnd(
@@ -7718,7 +7716,7 @@ export function mountChartWorkspace(
           }).display.length
           if (tickLoadUsedProgressive) {
             skipTvReplayPaintOnce = true
-            replay.replaceBarsAt(resolvedStepBars, stepIndex)
+            replay.switchBarsAt(resolvedStepBars, stepIndex)
             skipTvReplayPaintOnce = false
           } else if (state.tvChart) {
             lockChartViewport(tvViewSnap)
@@ -7731,15 +7729,15 @@ export function mountChartWorkspace(
                 barPeriodSec: intervalPickBarPeriodSec(pick),
               })
             }
-            replay.replaceBarsAt(resolvedStepBars, stepIndex)
+            replay.switchBarsAt(resolvedStepBars, stepIndex)
             paintDecoupledReplayStepChange(stepIndex, tvViewSnap)
             skipTvReplayPaintOnce = false
           } else {
-            replay.replaceBarsAt(resolvedStepBars, stepIndex)
+            replay.switchBarsAt(resolvedStepBars, stepIndex)
           }
         } else if (tickLoadUsedProgressive) {
           skipTvReplayPaintOnce = true
-          replay.replaceBarsAt(chartBars, nextIndex)
+          replay.switchBarsAt(chartBars, nextIndex)
           skipTvReplayPaintOnce = false
         } else if (state.tvChart) {
           skipTvReplayPaintOnce = true
@@ -7762,7 +7760,7 @@ export function mountChartWorkspace(
           if (tickAtLiveEnd || (pick.kind === 'tick' && tvPast >= tvSeries.length)) {
             state.tvChart.clearReplay()
           }
-          replay.replaceBarsAt(chartBars, nextIndex)
+          replay.switchBarsAt(chartBars, nextIndex)
           skipTvReplayPaintOnce = false
           // Don't re-apply the old (e.g. 1m) viewport onto a refit hour/4h chart — freezes TV.
           if (tvViewSnap && !intervalRefit) {
@@ -7778,17 +7776,7 @@ export function mountChartWorkspace(
           state.tvChart.flushPendingRefresh()
         } else {
           if (intervalRefit) nextReplayTickFit = true
-          replay.replaceBarsAt(chartBars, nextIndex)
-        }
-
-        // Keep the played-to time when the new candles cannot show it, so switching back to a finer
-        // chart before stepping returns to the same minute instead of the candle's open.
-        if (coupledCursorSwap && !decoupledActive) {
-          const landedIndex = replay.getState().index
-          const landedEnd = cursorEndSecForStepIndex(chartBars, pick.stepSec ?? 60, landedIndex)
-          if (landedEnd < preserveCursorEndSec!) {
-            coupledCursorMemory = { endSec: preserveCursorEndSec!, tf: chartTimeframe, index: landedIndex }
-          }
+          replay.switchBarsAt(chartBars, nextIndex)
         }
 
         state.redrawDrawings?.()
@@ -8011,12 +7999,27 @@ export function mountChartWorkspace(
       setReplayPlayButtonIcon(playBtn, false)
     }
 
+    /**
+     * An open trade cannot be taken back to before it was opened: closing it there would book
+     * an older price, and a profit that never happened. Says so and returns true when `index` would.
+     */
+    function goingBackBlocked(index: number): boolean {
+      const opened = Math.max(...replayAccount.getPositions().map((pos) => pos.entryTime))
+      const bars = replay.getBars()
+      if (!Number.isFinite(opened) || !bars.length || index >= replay.getState().index) return false
+      const at = Math.min(Math.max(1, index), bars.length)
+      if (Number(bars[at - 1]!.time) + transportStepSec(bars, at) > opened) return false
+      showReplayToast('Close your open trade first. The replay cannot go back to before it was opened.', 'error')
+      return true
+    }
+
     /** Seek replay cursor; scrolls into view only when viewport is not locked. */
     async function seekReplayToIndex(
       index: number,
       loadingMsg: string | false = 'Updating chart…',
       opts?: { fit?: boolean; preserveView?: boolean },
     ) {
+      if (goingBackBlocked(index)) return
       const tickTv = isTickTvReplay()
       const preserveStepView = opts?.preserveView === true
       const holdView =
@@ -8124,9 +8127,9 @@ export function mountChartWorkspace(
       )
     }
 
-    function stepReplayBy(delta: number) {
+    function stepReplayBy(delta: 1 | -1) {
       const base = replayStepWanted ?? replay.getState().index
-      const next = Math.max(1, base + delta)
+      const next = steppedIndex(base, delta)
       if (next === base) return
       replayStepWanted = next
       replayStepAskedAt = Date.now()
@@ -8143,14 +8146,25 @@ export function mountChartWorkspace(
             await new Promise((r) => setTimeout(r, quiet))
             continue
           }
-          if (replayStepWanted > replay.getBars().length && canLoadMoreBars('after')) {
+          // A step over several bars can be cut short by the last one loaded, so look further first.
+          const jumpSec = replayJumpSec()
+          const loaded = replay.getBars().length
+          if (
+            (jumpSec == null ? replayStepWanted > loaded : replayStepWanted >= loaded) &&
+            canLoadMoreBars('after')
+          ) {
             // Stop at the edge if the download fails, instead of trying again for every click.
             if (!(await loadMoreBars('after'))) {
               showMoreBarsFailed()
               replayStepWanted = Math.min(replayStepWanted, replay.getBars().length)
+              if (state.disposed) return
+            } else {
+              if (state.disposed) return
+              if (jumpSec != null) {
+                replayStepWanted = alignedReplayIndex(replay.getBars(), replayStepWanted, jumpSec)
+              }
+              continue
             }
-            if (state.disposed) return
-            continue
           }
           const target = Math.min(replayStepWanted, replay.getBars().length)
           replayStepWanted = target
@@ -8317,7 +8331,7 @@ export function mountChartWorkspace(
       const stepBars = replay.getBars()
       if (!stepBars.length) return 1
 
-      const replayStepSec = effectiveReplayStepSec(stepBars, replayPick.stepSec ?? 60)
+      const replayStepSec = replayStepBarSec(stepBars, replayPick)
       const chartStepSec = chartPick.stepSec ?? 60
       const pickIdx = Math.max(0, Math.min(maxPickBarIndex(), Math.round(chartPickIdx)))
 
@@ -8330,7 +8344,7 @@ export function mountChartWorkspace(
       const cursorEndSec = atLiveFormingEdge
         ? cursorEndSecForStepIndex(stepBars, replayStepSec, replay.getState().index)
         : chartBar
-          ? Number(chartBar.time) + chartStepSec
+          ? barBucketEndSec(Number(chartBar.time), chartStepSec)
           : 0
 
       if (cursorEndSec <= 0) return Math.max(1, pickIdx + 1)
@@ -8405,13 +8419,8 @@ export function mountChartWorkspace(
             if (px > xMid) lo = mid + 1
             else hi = mid
           }
-          let candidate = Math.max(0, Math.min(maxIdx, lo))
-          if (candidate > 0) {
-            const xPrev = lineXAtBarIndex(candidate - 1)
-            const xCur = lineXAtBarIndex(candidate)
-            if (xPrev != null && xCur != null && px < (xPrev + xCur) / 2) candidate -= 1
-          }
-          return candidate
+          // Lines sit on the right edge of their candle, so this is the candle under the pointer.
+          return Math.max(0, Math.min(maxIdx, lo))
         }
       }
 
@@ -8522,7 +8531,7 @@ export function mountChartWorkspace(
         else hi = mid - 1
       }
       const bounds = { lo, hi: Math.max(lo, hi) }
-      if (scissorsPickCache) scissorsPickCache.bounds = bounds
+      if (scissorsPickCache && !state.tvChart.isRefilling()) scissorsPickCache.bounds = bounds
       return bounds
     }
 
@@ -8600,7 +8609,8 @@ export function mountChartWorkspace(
     /** X in chart-host pixels — snapped to split after candle (TV) or logical index (LWC). */
     function lineXAtBarIndex(idx: number): number | null {
       if (state.tvChart) {
-        if (selectBarChartActive && scissorsPickCache) {
+        const measurable = !state.tvChart.isRefilling()
+        if (selectBarChartActive && scissorsPickCache && measurable) {
           const cached = scissorsPickCache.lineXByIdx.get(idx)
           if (cached != null) return cached
         }
@@ -8620,7 +8630,7 @@ export function mountChartWorkspace(
         if (x == null && bar && chartStepSec >= 60) {
           x = state.tvChart.lineXAtBarTimeSec(scissorsBarOpenSec(bar), offset)
         }
-        if (x != null && selectBarChartActive && scissorsPickCache) {
+        if (x != null && selectBarChartActive && scissorsPickCache && measurable) {
           scissorsPickCache.lineXByIdx.set(idx, x)
         }
         return x
@@ -8844,9 +8854,9 @@ export function mountChartWorkspace(
       const lo = Math.min(prevIdx, rawIdx)
       if (hi - lo !== 1) return rawIdx
 
-      // Tick remapped zones keep prior special-case guard.
+      // Candles are picked by the one under the pointer; only the tick zone needs holding back.
       const tickZone = isTickTvPickZone(rawIdx) || isTickTvPickZone(prevIdx)
-      if (tickZone && !isTickTvReplay()) return rawIdx
+      if (!tickZone || !isTickTvReplay()) return rawIdx
 
       const hostRect = chartHost.getBoundingClientRect()
       const px = clientX - hostRect.left
@@ -8889,7 +8899,23 @@ export function mountChartWorkspace(
       })
     }
 
+    /** Runs `fn` once the chart has its candles back; positions read before that are wrong. */
+    function whenScissorsMeasurable(fn: () => void) {
+      if (!selectBarChartActive) return
+      if (!state.tvChart?.isRefilling()) {
+        fn()
+        return
+      }
+      requestAnimationFrame(() => whenScissorsMeasurable(fn))
+    }
+
     function syncSelectBarFromPointer(clientX: number, clientY: number) {
+      if (state.tvChart?.isRefilling()) {
+        // Remembered, so the line appears under the pointer as soon as the candles are back.
+        lastPointerClientX = clientX
+        lastPointerClientY = clientY
+        return
+      }
       if (!pointerInSelectBarPlot(clientX, clientY)) {
         // Leave plot — hide scissors chrome until the pointer returns.
         setSelectBarPointerInChart(false)
@@ -9014,6 +9040,7 @@ export function mountChartWorkspace(
           : isDecoupledReplay()
             ? replayCutIndexFromScissorsPick(lastSnappedSliceIndex)
             : lastSnappedSliceIndex + 1
+      if (apply && goingBackBlocked(cutIndex)) apply = false
       const savedViewport = apply ? captureLockedChartViewport() : null
       if (apply) {
         // Cover the chart before the faded area goes, so the later candles never flash back.
@@ -9175,8 +9202,7 @@ export function mountChartWorkspace(
       // After force paint, TV coordinates settle a frame later — rebind + verify splits.
       if (state.tvChart) {
         requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (!selectBarChartActive) return
+          requestAnimationFrame(() => whenScissorsMeasurable(() => {
             bindSelectBarPointerTracking()
             setSelectBarScissorsCursor(true)
             refreshScissorsPickCache()
@@ -9200,7 +9226,7 @@ export function mountChartWorkspace(
             } else {
               setSelectBarPointerInChart(false)
             }
-          })
+          }))
         })
       }
       chartCursorUi?.refresh()
@@ -9281,10 +9307,13 @@ export function mountChartWorkspace(
         if (!pointerInSelectBarPlot(e.clientX, e.clientY)) return
         e.preventDefault()
         e.stopPropagation()
-        const hostRect = chartHost.getBoundingClientRect()
-        updateSelectBarLabel(e.clientX)
-        syncSelectBarLineAtIndex(pickStableIdx, e.clientY - hostRect.top)
-        closeSelectBarChartMode(true)
+        const { clientX, clientY } = e
+        whenScissorsMeasurable(() => {
+          const hostRect = chartHost.getBoundingClientRect()
+          updateSelectBarLabel(clientX)
+          syncSelectBarLineAtIndex(pickStableIdx, clientY - hostRect.top)
+          closeSelectBarChartMode(true)
+        })
       }
 
       const targets: EventTarget[] = [window, chartHost]
